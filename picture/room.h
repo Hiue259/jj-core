@@ -1072,6 +1072,7 @@ static std::wstring odaBaskaYazi() {
 }
 // The first field that is still empty, by its name; nothing: a press of the main button does what it says
 static std::wstring odaEksikYazi;
+static bool odaOnde();
 static bool isimSayfada() { return isimSayfa.hal && isimSekmesi(ozRenk, odaSekme); } // the purchase stands there and not the form
 static std::wstring odaEksikBul() {
   if (isimSayfada()) return L"";
@@ -1108,7 +1109,13 @@ static std::wstring isimNotu() { // the price comes from the length; no node is 
   }
   bool geri = false;
   const int hal = yarimHal(ad, parolaYer, &geri);
-  if (hal == YI_SURER) return geri ? D(L"Bu ismi başkası aldı. Depozitonu geri getirir; yeni para çıkmaz.") : D(L"Yarım kalan alımı bitirir; yeni depozito kilitlenmez.");
+  if (hal == YI_SURER) {
+    int kalan = -1;
+    for (const YarimIsim& y : yarimListe(parolaYer))
+      if (y.ad == ad && y.hesap == parolaYer.hesap && yarimNe(y) == YI_SURER) kalan = y.kalan;
+    const std::wstring soz = geri ? D(L"Bu ismi başkası aldı. Depozitonu geri getirir; yeni para çıkmaz.") : D(L"Yarım kalan alımı bitirir; yeni depozito kilitlenmez.");
+    return kalan < 0 ? soz : soz + L" " + yerKoy(D(L"Kalan süre: {1} blok; geçerse depozito yanar."), std::to_wstring(kalan));
+  }
   const std::wstring bedel = genis(miktarYaz(isimBedeli(ad.size()), ondalik()));
   if (const std::string s = isimSatiri(odaIsimListe, ad); !s.empty() && ayniKasa(odaListeYer, parolaYer)) {
     const size_t a = s.find("(account ");
@@ -1116,9 +1123,10 @@ static std::wstring isimNotu() { // the price comes from the length; no node is 
     return h == parolaYer.hesap ? yerKoy(D(L"Bu isim senin. Bir yıl uzatmak {1} JJ."), bedel) : yerKoy(D(L"Bu isim zaten senin: {1}. Uzatmak için o hesabı seç."), hesapSoz(h));
   }
   if (hal == YI_BEKLER) return D(L"Bu ismin kaydı gönderildi; ağın yazması bekleniyor.");
+  if (hal == YI_ALIYOR) return D(L"Bu cüzdan bu ismi şu an başka bir pencerede alıyor; bitmesini bekle.");
   int h = 0;
   if (const int baska = yarimBaska(ad, parolaYer, h); baska != YI_YOK)
-    return yerKoy(baska == YI_BEKLER ? D(L"Bu ismi {1} alıyor; ağın yazması bekleniyor.") : D(L"Bu ismi {1} almaya başladı. O alımı sürdürmek için o hesabı seç."), hesapSoz(h));
+    return yerKoy(baska == YI_BEKLER || baska == YI_ALIYOR ? D(L"Bu ismi {1} zaten alıyor; bitmesini bekle.") : D(L"Bu ismi {1} almaya başladı. O alımı sürdürmek için o hesabı seç."), hesapSoz(h));
   return yerKoy(D(L"Bir yılı {1} JJ. Boşta olup olmadığı ancak alınca belli olur."), bedel);
 }
 static bool odaNedenVar() { return !odaParolaSoz.empty() && odaParolaAcik && ozParola && !GetWindowTextLengthW(ozParola) && !odaIste_(); } // why it was emptied: said before anything else that is missing
@@ -1147,7 +1155,7 @@ static std::vector<IsimAdim> isimAdimlari(const IsimYol& yol) {
   if (!yol.tek) {
     l.push_back({D(L"Ön kayıt hazırlanıyor"), D(L"Ön kayıt gönderildi"), L""});
     l.push_back({D(L"Ağ ön kaydı bekletiyor"), D(L"Ağ ön kaydı bekletti"),
-                 yol.adim == 1 ? std::wstring(D(L"Bir bloğa girmesi bekleniyor")) : yerKoy(D(L"{1} / {2} blok geçti, ismin bu sırada gizli"), std::to_wstring(yol.blok), std::to_wstring(yol.blokEn))});
+                 yol.adim == 1 ? std::wstring(D(L"Bir bloğa girmesi bekleniyor")) : !yol.blokEn ? yerKoy(D(L"Kalan blok: {1}. İsmin bu sırada gizli"), std::to_wstring(yol.kalan)) : yerKoy(D(L"{1} / {2} blok geçti, ismin bu sırada gizli"), std::to_wstring(yol.blok), std::to_wstring(yol.blokEn))});
     l.push_back({D(L"İsim ağa açıklanıyor"), D(L"İsim ağa açıklandı"), L""});
   }
   l.push_back({yol.uzar ? D(L"Ağ ismin süresini uzatıyor") : D(L"Ağ ismi sana yazıyor"), L"", yol.adim >= 4 ? D(L"Bir sonraki blokta görünür") : L""});
@@ -1657,13 +1665,17 @@ static void odaSecimSil() { // it was written on: a new choice is asked about ag
   odaSecilen = -1;
   odaYenile();
 }
+static bool odaDugmeBak() { // the word on the main button is another one by now
+  wchar_t dugme[100] = L"";
+  GetWindowTextW(ozAna, dugme, 100);
+  if (!wcscmp(dugme, anaDugmeYazisi())) return false;
+  odaYerlesim(); // it is as wide as its word
+  return true;
+}
 static void odaEksikBak() { // a field has changed: the button and the note beside it follow
   if (!odaDC || odaSonuyor) return;
   static std::wstring not_;
-  wchar_t dugme[100] = L"";
-  GetWindowTextW(ozAna, dugme, 100);
-  const bool baska = wcscmp(dugme, anaDugmeYazisi()) != 0;
-  if (baska) odaYerlesim(); // the button is as wide as its word
+  const bool baska = odaDugmeBak();
   if (baska | (std::exchange(not_, isimNotu()) != not_) | (odaEksikBul() != odaEksikYazi)) odaYenile();
 }
 static const std::wstring& odaDurumBu() { return odaDurumYazi; }
@@ -1893,15 +1905,17 @@ static void odaListeKur(const std::string& komut, const std::string& c, const Ka
     for (const YarimIsim& b : yarimListe(yer)) {
       if (isimSayfa.hal == 1 && b.ad == isimSayfa.ad) continue;
       const int ne = yarimNe(b);
-      if (ne == YI_BEKLER && !isimSatiri(c, b.ad).empty()) continue; // the network has written it: it stands below
-      OdaSatir r{genis(b.ad) + L".jj", ne == YI_BEKLER ? D(L"ağın yazması bekleniyor") : ne == YI_YENI ? D(L"yarım kaldı, süresi geçti") : b.geri ? D(L"depozito geri alınabilir") : D(L"yarım kaldı"), L"", 0.f, ne == YI_BEKLER};
+      const bool surer = ne == YI_BEKLER || ne == YI_ALIYOR;
+      if (surer && !isimSatiri(c, b.ad).empty()) continue; // the network has written it: it stands below
+      OdaSatir r{genis(b.ad) + L".jj", ne == YI_BEKLER ? D(L"ağın yazması bekleniyor") : ne == YI_ALIYOR ? D(L"başka bir pencerede alınıyor") : ne == YI_YENI ? D(L"yarım kaldı, süresi geçti") : b.geri ? D(L"depozito geri alınabilir") : D(L"yarım kaldı"), L"", 0.f, surer};
+      if (yarimKesik(b) && b.kalan >= 0) r.sag = std::to_wstring(b.kalan) + D(L" blok"); // so long it can still be finished
       if (b.hesap != yer.hesap) r.orta += L"   \u00B7   " + hesapAdi(b.hesap);
-      else if (ne != YI_BEKLER) r.metin = genis(b.ad); // a click writes it into the form
+      else if (!surer) r.metin = genis(b.ad); // a click writes it into the form
       y.push_back(r);
     }
     if (!y.empty() && odaSatirlar.empty() && kalan.find(L"HATA: ") == std::wstring::npos) kalan.clear(); // "you have no name yet"
     odaSatirlar.insert(odaSatirlar.begin(), y.begin(), y.end());
-    if (!y.empty()) haberGeri(HB_YARIM, 3);
+    if (!y.empty() ? odaOnde() : yarimKesikYok(yer)) haberGeri(HB_YARIM, 3); // it was seen here, or nothing is cut off any more. A room behind another program has shown it to nobody (WM_ACTIVATE)
   }
   if (komut == "balance" && !odaSatirlar.empty()) { // if the account has a name it stands next to the address
     DWORD kod = 0;
@@ -1947,7 +1961,6 @@ static void odaSonucYaz(const std::wstring& y) { // a second result comes above 
 static void odaDurumSil() { // for a list; a result that came while it was read stays
   odaDurumYazi = odaSonucDurur() ? odaSonucSoz : std::wstring();
 }
-static bool odaOnde();
 static void isHaberi(int renk);
 static void isHaberVer(int renk);
 static bool haberDuruyor(int kutu, int oda);
@@ -2933,6 +2946,10 @@ static void isimTamam() { // the user has read it
 static void yarimGeldi(bool ilk) { // WM_APP + 18
   static bool soyle = false;
   soyle |= ilk;
+  if (yarimKesikYok(simdikiKasa())) { // finished, taken, or of another wallet
+    soyle = false;
+    haberGeri(HB_YARIM, 3);
+  }
   if (!yarimGoster) return;
   const bool burada = ozPencere && ozRenk == 3 && !odaSonuyor;
   if (burada && (odaAciliyor || odaOkuyor || beklenen > 0 || odaIste || !IsWindowEnabled(ozPencere))) return; // asked again (yarimDongu)
@@ -2944,7 +2961,7 @@ static void yarimGeldi(bool ilk) { // WM_APP + 18
   }
   if (std::exchange(soyle, false) && !(burada && odaOnde())) {
     gunluk("haber: yarim isim");
-    haberVer(3, L"JJ", D(L"Yarım kalan bir isim alımı var."), HB_YARIM);
+    haberVer(3, L"JJ", D(L"Yarım kalan bir isim alımı var. Bitirmek için süre sınırlı."), HB_YARIM);
   }
 }
 // The purchase of a name has ended. Its result belongs to the room of the names and is never lost: that room shows it, or it waits there, and the room that is open says so, or a notice does
@@ -2977,7 +2994,8 @@ static bool isimSonucAl(std::string& c, DWORD& k) {
   }
   if (c.empty()) return false;
   isBit(3, "name-register", k, odaSozu(c, k)); // not bought: the name waits in its field again
-  isimSayfa.hal = isimSayfa.hal && (!k || belirsiz || isimYolu().adim) ? 2 : 0; // refused before anything can have gone to the node: the form with the sentence below it, and no page
+  const IsimYol yol = isimYolu();
+  isimSayfa.hal = isimSayfa.hal && (!k || belirsiz || yol.kilitli || yol.adim == 4) ? 2 : 0; // refused before anything can have gone to the node: the form with the sentence below it, and no page
   isimSayfa.soz = odaSozu(c, k);
   isimSayfa.alindi = !k;
   isimListeTazele();
@@ -3007,6 +3025,7 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     odaGorulmedi = false;
     haberGeri(HB_SONUC, ozRenk);
   }
+  if (m == WM_ACTIVATE && LOWORD(w) != WA_INACTIVE && ozRenk == 3 && odaListeTur == "names" && !yarimListe(odaListeYer).empty()) haberGeri(HB_YARIM, 3); // its line stands in the list
   if (odakGeri(h, m, w, odaOdakTut)) return 0;
   switch (m) {
   case WM_ERASEBKGND: return 1;
@@ -3199,7 +3218,8 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
         hesapOnce = -1; // the user's choice: it stays
         parolaYer.hesap = hesapNo(); // chosen in this window, next to the password
         if (!parolaYer.hesap) odaAnaKutu = false;
-        odaYenile(); // its name stands above the number
+        if (odaDC && !odaSonuyor) odaDugmeBak(); // a purchase that was cut off goes on for its own account only
+        odaYenile();                             // its name stands above the number
       }
     } else if (kim == IDCANCEL) odaKapat();
     return 0;

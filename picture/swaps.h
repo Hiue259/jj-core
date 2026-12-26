@@ -1499,6 +1499,7 @@ static int takasAdimlar(const std::wstring& adimlar) {
     } else if (ne == L"odasoz") gunluk("takas-dene: oda soz: %s", dar(odaDurumYazi).c_str());
     else if (ne == L"odayaz") odaDurum(v);
     else if (ne == L"hesap") seciliHesap = _wtoi(v.c_str());
+    else if (ne == L"hesapyaz") SetWindowTextW(ozHesap, v.c_str()); // the same in the field of the room that is open
     else if (ne == L"kilitle") EnableWindow(ozPencere, v == L"1");
     else if (ne == L"isimsonuc") {
       {
@@ -1553,14 +1554,14 @@ static int takasAdimlar(const std::wstring& adimlar) {
       if (!ozPencere || !ozAna) return 8;
       SendMessageW(ozPencere, WM_COMMAND, GetDlgCtrlID(ozAna), (LPARAM)ozAna);
     } else if (ne == L"isimsayfa") isimSayfaYaz();
-    else if (ne == L"yarimbak" || ne == L"yarimsatir") { // the form for a name: what the button and the note say about the one that is typed (yarimbak), or chosen in the list (yarimsatir: number of the line)
+    else if (ne == L"yarimbak" || ne == L"yarimsatir" || ne == L"yarimoku") { // the form for a name: what the button and the note say about the one that is typed (yarimbak), or chosen in the list (yarimsatir: number of the line), or stands there (yarimoku)
       if (!ozPencere || ozRenk != 3) {
         ozellikAc(3);
         don(5000);
       }
       if (!ozPencere || !ozAna) return 8;
       if (ne == L"yarimbak") SetWindowTextW(ozAlan[0], v.c_str());
-      else {
+      else if (ne == L"yarimsatir") {
         const int no = _wtoi(v.c_str());
         for (const OdaSatirYer& y : std::vector<OdaSatirYer>(odaSatirYeri))
           if (y.i == no) {

@@ -449,9 +449,9 @@ static const Ceviri HATA_CUMLE[] = {
     {"this chain takes no second step for names now. Nothing was sent.", "Ağ şu an isim ön kayıtlarını tamamlamıyor. Hiçbir şey gönderilmedi."},
     {"a deposit of * JJ is more than an amount on this chain can be. Nothing was sent.", "{1} JJ depozito bu ağda olamayacak kadar büyük. Hiçbir şey gönderilmedi."},
     {"the deposit that is kept for *.jj is more than an amount on this chain can be. Nothing was sent. *", "{1}.jj için saklanan depozito bu ağda olamayacak kadar büyük. Hiçbir şey gönderilmedi."},
-    {"*name-commits.json cannot be read, so nothing in it is used and nothing was sent. *", "Yarım kalan isimlerin yazıldığı dosya okunamıyor. Hiçbir şey gönderilmedi."},
+    {"* cannot be read, so nothing in it is used and nothing was sent. *", "Yarım kalan isimlerin yazıldığı dosya okunamıyor. Hiçbir şey gönderilmedi."},
     {"*would lose what finishes a purchase, or could not be read again; it stays as it is. Nothing was sent.", "Yarım kalan isimlerin yazıldığı dosya güvenle yazılamadı; olduğu gibi duruyor. Hiçbir şey gönderilmedi."},
-    {"the commitment is neither pending nor in a recent block *", "İsim ön kaydı ağda bulunamadı. Aynı ismi yeniden al."},
+    {"the commitment is neither pending nor in a recent block *", "İsim ön kaydı ağda bulunamadı. Aynı ismi yeniden al: aynı ön kayıt yeniden gönderilir, ikinci bir depozito kilitlenmez."},
     {"*.jj was registered first by *; your deposit is refunded *",
      "{1}.jj ismini senden önce {2} aldı. Depozitonun tamamı sonraki blokta geri gelir; yalnız ön kaydın ağ ücreti gitti."},
     {"no keystore: ?  *", "Düğüm cevap vermiyor. Hangi ağ olduğu bilinmeden cüzdan açılmaz."},
@@ -569,7 +569,6 @@ static const Ceviri SONUC_CUMLE[] = {
     {"the second step of your purchase of *.jj is sent: your deposit comes back in the next block if *",
      "{1}.jj için ikinci adım gönderildi. Öteki kayıt senin ön kaydından sonraysa depoziton sonraki blokta geri gelir."},
     {"what became of your own purchase of *.jj is not known: *", "{1}.jj için kendi alımının ne olduğu bu düğümde görülemiyor; ön kaydın duruyor."},
-    {"the earlier commitment is no longer usable*", ""},
     {"step 2/2: *.jj revealed (* JJ burned, *",
      "{1}.jj için kayıt gönderildi; {2} JJ yakılır. Bir sonraki blokta senin olur. O arada başkası aldıysa depoziton geri gelir."},
     {"earlier commitment revealed for *.jj * (* JJ burned); *",
@@ -663,8 +662,6 @@ template <size_t N> static bool cevir(const std::string& l, const Ceviri (&t)[N]
 static std::string agIstek(const wchar_t* yontem, const std::wstring& yol, const std::string& govde);
 static std::string hataTurkce(const std::string& en) {
   std::string o;
-  if (const size_t j = en.find(" (the commitment is kept in "); en.rfind("cannot reach ", 0) == 0 && j != std::string::npos) // the reason, and what it means for the deposit
-    return hataTurkce(en.substr(0, j)) + D(" İsim için ayırdığın depozito kilitli duruyor. Ağ dönünce aynı ismi yeniden al: ikinci bir depozito olmadan biter. Bunun için belli sayıda blok var; geçerse depozito yanar.");
   if (en.rfind("cannot reach ", 0) == 0) { // no node: the reason is written if it is known
     if (jsonCoz(jsonAlan(agIstek(L"GET", L"/status", ""), 0, "hata")) == "opening")
       return D("Düğüm açılıyor, zincir okunuyor. Birkaç dakika sonra yeniden dene.");

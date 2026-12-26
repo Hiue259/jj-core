@@ -45,6 +45,11 @@ static void haberIleri() { // the next one, if none is on the screen
     haberSira.erase(haberSira.begin());
     kutuKart(ne);
   }
+  // of a purchase that was cut off: not on the way into the room that lists it, which takes it back once it stands there
+  if (ozPencere && ozRenk == 3 && !odaSonuyor && odaOnde()) {
+    std::stable_partition(haberSira.begin(), haberSira.end(), [](const Haber& h) { return !(h.kutu & HB_YARIM); });
+    if (!haberSira.empty() && (haberSira[0].kutu & HB_YARIM)) return;
+  }
   if (haberSira.empty() || !haberGonder(haberSira[0].ust, haberSira[0].yazi)) return; // not taken (the taskbar is gone): it waits for haberBak or tepsiKoy
   haberBu = haberSira[0];
   haberSira.erase(haberSira.begin());

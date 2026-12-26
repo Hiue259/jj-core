@@ -1458,6 +1458,74 @@ static int kendiniDene(const std::wstring& yol) {
       bak("a click while another notice waits: each opens its own room", bir && ozPencere && ozRenk == (once ? 2 : 1) && haberVar && hedef() == -1 && haberSira.empty());
       kapa();
     }
+    { // a purchase that was cut off, and the room that lists it
+      const bool arkada0 = denemeArkada;
+      denemeArkada = false;
+      temiz();
+      bak("the room of the names is entered", gir(3) && odaOnde());
+      KasaYeri kasa;
+      kasa.yol = L"C:\\x\\k.json", kasa.ag = "x-1", kasa.belli = true;
+      KasaYeri baska = kasa;
+      baska.yol = L"C:\\y\\k.json";
+      auto bilinen = [&](const KasaYeri& y, std::vector<YarimIsim> l) {
+        std::lock_guard<std::mutex> k(yarimKilit);
+        yarimYer = y;
+        yarimlar = l;
+      };
+      auto isim_ = [](const char* durum) {
+        YarimIsim y;
+        y.ad = "abcde", y.durum = durum, y.depozito = 100000000, y.kalan = 90;
+        return y;
+      };
+      auto soyle = [] {
+        haberSira.clear();
+        haberVar = haberVerildi = false;
+        haberSira.push_back(Haber{3, HB_YARIM, L"JJ", L"cut off"});
+      };
+      const std::string yok = "You have no name yet. Register one: name-register <name>\r\n";
+      soyle();
+      haberIleri();
+      const bool bekler = haberSira.size() == 1 && !haberVar;
+      haberSira.push_back(Haber{-1, 0, L"JJ", L"other"});
+      haberIleri();
+      const bool oteki = haberVar && hedef() == -1 && haberSira.size() == 1 && haberSira[0].kutu == HB_YARIM;
+      denemeArkada = true;
+      haberVar = haberVerildi = false;
+      haberIleri();
+      bak("cut off: no notice comes up over the room that lists it, and it holds up no other one", bekler && oteki && haberVar && haberBu.kutu == HB_YARIM);
+      bilinen(kasa, {isim_("ready")});
+      denemeArkada = true;
+      soyle();
+      odaListeKur("names", yok, kasa);
+      const bool durur = haberSira.size() == 1, satir = odaSatirlar.size() == 1 && odaSatirlar[0].sag == L"90" + std::wstring(D(L" blok"));
+      denemeArkada = false;
+      SendMessageW(ozPencere, WM_ACTIVATE, WA_ACTIVE, 0);
+      const bool gorundu = haberSira.empty();
+      soyle();
+      odaListeKur("names", yok, kasa);
+      bak("the room lists it: its notice goes when the room is in front, and not while another program is", durur && gorundu && haberSira.empty());
+      bak("and its line says how many blocks are left", satir);
+      denemeArkada = true;
+      for (const char* durum : {"sent", "burned"}) {
+        bilinen(kasa, {isim_(durum)});
+        bak(("nothing can be cut off or saved any more: " + std::string(durum)).c_str(), yarimKesikYok(kasa));
+      }
+      bilinen(kasa, {});
+      soyle();
+      odaListeKur("names", yok, kasa);
+      const bool bitti = haberSira.empty();
+      bilinen(baska, {isim_("ready")});
+      soyle();
+      odaListeKur("names", yok, kasa);
+      const bool baskasi = haberSira.empty();
+      bilinen(KasaYeri{}, {});
+      soyle();
+      odaListeKur("names", yok, kasa);
+      bak("it was finished, or is of another wallet: the notice goes. Not before a list was read", bitti && baskasi && haberSira.size() == 1);
+      bilinen(KasaYeri{}, {});
+      denemeArkada = arkada0;
+      kapa();
+    }
     temiz();
     // the swap desk: before the others, and gone when the desk is opened or the question is
     ileti(WM_APP + 12, 1, 0);
@@ -2576,7 +2644,7 @@ static int kendiniDene(const std::wstring& yol) {
   {
     denemeKay = 30000;
     const bool vardi = agVar;
-    std::vector<AgNot> notlar{{D(L"Tek başına."), D(L"JJ ağı bu bilgisayarda çalışmıyor. Başlat menüsündeki JJ ile aç."), L"netsh advfirewall firewall add rule name=JJ dir=in action=allow protocol=TCP localport=7801"},
+    std::vector<AgNot> notlar{{D(L"Düğüme ulaşılamıyor."), D(L"JJ ağı bu bilgisayarda çalışmıyor. Başlat menüsündeki JJ ile aç."), L"netsh advfirewall firewall add rule name=JJ dir=in action=allow protocol=TCP localport=7801"},
                               {D(L"Bu bir gösteri."), D(L"Bu birkaç dakika sürebilir. Düğüm hazır olunca bakiyen ve isimlerin görünür."), L""}};
     std::string surum = "0.2.0";
     std::swap(agSurum, surum);
@@ -3566,7 +3634,7 @@ static int kendiniDene(const std::wstring& yol) {
       const struct {
         const char* ek;
         int ne;
-      } T[] = {{"\"state\":\"ready\"", YI_SURER}, {"\"state\":\"waiting\"", YI_SURER}, {"\"state\":\"sent\"", YI_BEKLER}, {"\"state\":\"busy\"", YI_BEKLER},
+      } T[] = {{"\"state\":\"ready\"", YI_SURER}, {"\"state\":\"waiting\"", YI_SURER}, {"\"state\":\"sent\"", YI_BEKLER}, {"\"state\":\"busy\"", YI_ALIYOR},
                {"\"state\":\"burned\"", YI_YENI}, {"\"state\":\"past\"", YI_YENI}, {"\"state\":\"burned\",\"owner\":\"jj1x\"", YI_YOK}, {"\"state\":\"refused\"", YI_YOK},
                {"\"state\":\"unsent\"", YI_YOK}, {"\"state\":\"own\"", YI_YOK}, {"\"state\":\"taken\",\"depositBack\":true,\"owner\":\"jj1x\"", YI_SURER},
                {"\"state\":\"taken\",\"depositBack\":false,\"owner\":\"jj1x\"", YI_YOK}, {"\"state\":\"unknown\",\"why\":\"blocks\"", YI_SURER}, {"\"state\":\"unknown\",\"why\":\"behind\"", YI_SURER},
@@ -3607,6 +3675,21 @@ static int kendiniDene(const std::wstring& yol) {
         yol &= isimYol.adim == a.adim && isimYol.blok == a.blok && isimYol.blokEn == a.en;
       }
       bak("the purchase of a name: every step from the lines of the wallet program", yol);
+      isimYolBasla(false); // one that goes on: it is not said how many blocks there are in all
+      isimSatirGeldi("resuming the earlier commitment for abcde.jj");
+      isimSatirGeldi("commitment mined in block 8; waiting for 2 more block(s)...");
+      const std::wstring kalan2 = isimAdimlari(isimYol)[1].alt;
+      isimSatirGeldi("commitment mined in block 8; waiting for 1 more block(s)...");
+      bak("a purchase that goes on: only the blocks that are still to come are counted", kalan2 == yerKoy(D(L"Kalan blok: {1}. İsmin bu sırada gizli"), L"2") && isimAdimlari(isimYol)[1].alt == yerKoy(D(L"Kalan blok: {1}. İsmin bu sırada gizli"), L"1") && isimYol.kilitli);
+      isimYolBasla(false);
+      isimSatirGeldi("asking the chain for the earlier commitment for abcde.jj");
+      const bool sorar = isimYol.adim == 3 && !isimYol.kilitli;
+      isimSatirGeldi("step 1/2: commitment for abcde.jj sent (fee 0,001 JJ, deposit 1,00 JJ locked); the name stays hidden until it is 3 blocks deep");
+      const bool yeniden = isimYol.adim == 1 && isimYol.kilitli;
+      isimYolBasla(false);
+      isimSatirGeldi("asking the chain for the earlier commitment for abcde.jj");
+      isimSatirGeldi("the second step of your purchase of abcde.jj is sent: your deposit comes back in the next block if the other registration came after your commitment");
+      bak("the chain is asked about an earlier purchase: no deposit of this one is locked, and a second step that was sent counts as sent", sorar && yeniden && isimYol.adim == 4 && !isimYol.kilitli);
       isimYolBasla(false);
       bak("the price of a name comes from its length", isimBedeli(1) == 50000000000 && isimBedeli(4) == 500000000 && isimBedeli(5) == 100000000 && isimBedeli(32) == 100000000);
     }
@@ -4429,8 +4512,7 @@ static int kendiniDene(const std::wstring& yol) {
       const std::vector<uint32_t> temel0 = odaTemel;
       uint32_t* const px0 = odaPx;
       std::vector<uint32_t> tuval;
-      const std::string uzun = "a-name-of-thirty-two-letters-abc", gonderildi = "step 2/2: " + uzun + ".jj revealed (500,00 JJ burned, processed in the next block). Your page: x";
-      auto ile = [&](const wchar_t* y) { return yerKoy(y, genis(uzun)); };
+      const std::string uzun = "a-name-of-thirty-two-letters-abc";
       auto cuzdanSozu = [](const std::string& c, DWORD kod) { return odaSozu(turkceCikti("name-register", c, kod), kod); };
       struct Sayfa {
         const char* ne;
@@ -4443,6 +4525,9 @@ static int kendiniDene(const std::wstring& yol) {
         y.adim = adim, y.blok = blok, y.blokEn = en, y.uzar = y.tek = uzar;
         return y;
       };
+      IsimYol kalanli = yolu_(2, 0, 0, false), kilitli = yolu_(3, 3, 3, false);
+      kalanli.kalan = 2, kilitli.kilitli = true;
+      const std::string uzak = "ERROR: cannot reach node: http://127.0.0.1:1";
       const std::vector<Sayfa> sayfalar = {
           {"begins", 1, yolu_(0, 0, 0, false), L""},
           {"sent", 1, yolu_(1, 0, 3, false), L""},
@@ -4450,10 +4535,16 @@ static int kendiniDene(const std::wstring& yol) {
           {"told", 1, yolu_(3, 3, 3, false), L""},
           {"written", 1, yolu_(4, 3, 3, false), yerKoy(D(L"Cüzdandan haber var: {1} odası."), OZELLIK[0].baslik)},
           {"extended", 1, yolu_(4, 0, 0, true), L""},
-          {"yours", 2, yolu_(4, 3, 3, false), ile(D(L"{1}.jj artık senin. Bir yıl boyunca cüzdanının, mesajının, mailinin ve sayfanın adresi bu."))},
-          {"longer", 2, yolu_(4, 0, 0, true), ile(D(L"{1}.jj bir yıl uzadı."))},
-          {"somebody else", 2, yolu_(4, 3, 3, false), ile(D(L"HATA: {1}.jj alınamadı: sen beklerken başkası aldı. Depoziton geri geldiyse bakiyende görünür."))},
-          {"nobody", 2, yolu_(4, 3, 3, false), cuzdanSozu(gonderildi, 0) + genis(D("\nAğ bunu daha göstermedi. İsim soldaki listede görününce senindir."))},
+          {"yours", 2, yolu_(4, 3, 3, false), genis(isimSonSozu(IS_SENIN, uzun) + isimEskisi("the deposit of 500,00 JJ of the earlier purchase of " + uzun + ".jj is burned: its commitment in block 123456 is too old\r\n"))},
+          {"longer", 2, yolu_(4, 0, 0, true), genis(isimSonSozu(IS_UZADI, uzun))},
+          {"not longer yet", 2, yolu_(4, 0, 0, true), genis(isimSonSozu(IS_UZAMADI, uzun))},
+          {"somebody else", 2, yolu_(4, 3, 3, false), genis(isimSonSozu(IS_BASKASI, uzun))},
+          {"nobody", 2, yolu_(4, 3, 3, false), genis(isimSonSozu(IS_YOK, uzun, true))},
+          {"no answer", 2, yolu_(3, 3, 3, false), genis(isimSonSozu(IS_BILINMIYOR, uzun, true))},
+          {"goes on", 1, kalanli, L""},
+          {"locked", 2, kilitli, genis(isimKesikSozu(turkceCikti("name-register", uzak, 1), uzak, kilitli))},
+          {"locked, no word", 2, kilitli, genis(isimKesikSozu(turkceCikti("name-register", "", 1), "", kilitli))},
+          {"not locked", 0, yolu_(3, 0, 0, false), genis(isimKesikSozu(turkceCikti("name-register", uzak, 1), uzak, yolu_(3, 0, 0, false)))},
           {"cut off", 2, yolu_(2, 1, 3, false), cuzdanSozu("ERROR: the second step of the earlier purchase of " + uzun + ".jj was sent, and what became of it is too far back to be seen; if it never got into a block, its deposit of 500,00 JJ is burned. No new deposit was locked. To lock a new one and buy the name: x", 1)},
           {"refused", 0, yolu_(0, 0, 0, false), cuzdanSozu("ERROR: the deposit of 500,00 JJ of the earlier purchase of " + uzun + ".jj is burned: its commitment in block 123456 is too old. No new deposit was locked. To lock a new one and buy the name: x", 1)}};
       std::string ustunde, disarida;

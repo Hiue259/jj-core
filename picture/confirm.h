@@ -630,7 +630,10 @@ static bool onayHazirla(std::vector<std::string>& kalan, Onay& o, std::wstring& 
       o.uyari = bos ? D(L"İsmin bedeli yakılır, geri gelmez. İsim bir yıl senin olur.")
                     : D(L"Bu isim kayıtlı. Seninse bir yıl uzar ve bedeli yakılır; başkasınınsa hiçbir şey gönderilmez.");
       o.kilit = bos && !sifir("nameCommitHeight");
-      if (bos) yarimYetis(o.yer);
+      if (o.kilit && !yarimYetis(o.yer)) { // another account can have begun to buy it, and nothing but this list says so
+        hata = D(L"HATA: Bu cüzdanın yarım kalan isim alımları okunamadı. İkinci bir depozito kilitlenmesin diye hiçbir şey gönderilmedi. Birazdan yeniden dene.");
+        return false;
+      }
       int h = 0;
       const std::wstring bedel = genis(miktarYaz(yerel, ondalik()));
       const int baska = bos ? yarimBaska(i, o.yer, h) : YI_YOK, bizim = yarimHal(i, o.yer);
@@ -643,7 +646,7 @@ static bool onayHazirla(std::vector<std::string>& kalan, Onay& o, std::wstring& 
         o.uyari = o.ozel;
       }
       if (baska != YI_YOK && o.kilit) { // first of all
-        const std::wstring soz = yerKoy(baska == YI_BEKLER ? D(L"DİKKAT: bu ismi {2} zaten alıyor; ağın yazması bekleniyor. Burada alırsan bir depozito daha kilitlenir: {1} JJ.")
+        const std::wstring soz = yerKoy(baska == YI_BEKLER || baska == YI_ALIYOR ? D(L"DİKKAT: bu ismi {2} zaten alıyor. Burada alırsan bir depozito daha kilitlenir: {1} JJ.")
                                                            : D(L"DİKKAT: bu ismi {2} almaya başladı. O hesabı seçersen o alım kaldığı yerden sürer. Burada alırsan bir depozito daha kilitlenir: {1} JJ."), bedel, hesapSoz(h));
         o.ozel = o.ozel.empty() ? soz : soz + L" " + o.ozel;
         o.uyari = soz + L" " + o.uyari;
