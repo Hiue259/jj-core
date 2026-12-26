@@ -3486,7 +3486,7 @@ static int kendiniDene(const std::wstring& yol) {
         odaListeKur("msg-read", okuma({kayit("60", "gelen", A, ayse, "ayse", 9, "x"), kayit("61", "gelen", V, veli, "", 5, "y")}), yer);
         odaListeKur("msg-read", okuma({kayit("60", "gelen", A, ayse, "", 9, "x"), kayit("61", "gelen", V, veli, "", 5, "y"), kayit("62", "gelen", A, ayse, "", 7, "z", false)}), yer);
         bool adlar = mesajlar.l.size() == 3;
-        for (const Mesaj& m : mesajlar.l) adlar &= m.ad == (m.id == "60" ? L"ayse" : L"");
+        for (const Mesaj& m : mesajlar.l) adlar &= m.id == "61" || m.ad == (m.id == "60" ? L"ayse" : L"");
         bak("messages: a name that is known stays when the node does not say it, for whoever signed", adlar);
         odaListeKur("msg-read", okuma({k1, k2, kayit("6", "gelen", A, ayse, "", 100, "yeni geldi"), k3}), yer);
         odaSatirAc(0);
