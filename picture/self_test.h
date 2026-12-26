@@ -2699,6 +2699,10 @@ static int kendiniDene(const std::wstring& yol) {
       satir("{\"tamam\":false,\"hata\":\"" + std::string(k) + "\"}");
       bak("session: it is not opened: the message has not gone, and the room hears why", !moVar() && olan.size() == 2 && olan[0].olan == MO_GITMEDI && olan[0].no == no && olan[1].olan == MO_KAPANDI && olan[1].neden == MO_ACILMADI && olan[1].kod == k);
     }
+    for (const char* k : {"yeni", "eski", "yok", "bilinmiyor"}) { // PROTOCOL.md, "Messages"
+      ac(false);
+      bak("session: it opens whatever the node says of the own mailbox, also nothing", satir(ilk("1800003000000", k)) && moHazir && moKutu == k);
+    }
     // reading
     ac();
     bak("session: a reading that the user asks for says that the user is there, once a minute", moOku(true, 62000) == 2 && moOku(true, 63000) == 3 && [&] {
@@ -2736,6 +2740,13 @@ static int kendiniDene(const std::wstring& yol) {
     bak("session: it has gone", bir(MO_GITTI) && olan[0].zaman == saat + 1);
     satir(to(1, "\"kopya\":true,\"id\":\"0123456789abcdef\""));
     bak("session: and there is a copy", olan.size() == 2 && olan[1].olan == MO_KOPYA && olan[1].id == "0123456789abcdef" && moIsler.empty());
+    ac();
+    moGonder(o, "a", 1000);
+    bak("session: a yes with the number of another line is no yes to this one", !satir(to(2, "\"tamam\":true,\"zaman\":1800000000001")) && !moVar() && olan.size() == 2 && olan[0].olan == MO_BILINMEZ);
+    ac();
+    moGonder(o, "a", 1000);
+    satir(to(1, "\"tamam\":true,\"zaman\":1800000000001"));
+    bak("session: after the yes no word can take it back", !satir(to(1, "\"hata\":\"ret\"")) && !moVar() && olan.size() == 3 && olan[0].olan == MO_GITTI && olan[1].olan == MO_KOPYA && !olan[1].kopyaBelli);
     ac();
     moGonder(o, "a", 1000);
     satir(to(1, "\"tamam\":true,\"zaman\":1800000000001"));
@@ -2812,13 +2823,14 @@ static int kendiniDene(const std::wstring& yol) {
       const bool vardi = moPostasi.size() == 1;
       moKapat(MO_ISTEK);
       moPosta(moNesil - 1, s, false);
+      const bool gec = moPostasi.empty(); // a line that came too late
       ac();
       moOku(false, 1000);
       satir(to(1, "\"mesajlar\":[{\"metin\":\"a\"}],\"son\":true"));
       const bool okundu = bir(MO_OKUNDU);
       moKapat(MO_ISTEK);
       bak("session: a reading that the room has not shown yet goes with it", okundu && olan.size() == 2 && olan[0].olan == MO_OKUNAMADI && olan[0].mesaj.empty());
-      bak("session: no text of it stays between the threads", vardi && moPostasi.empty());
+      bak("session: no text of it stays between the threads", vardi && gec && moPostasi.empty());
     }
     moKapat(MO_ISTEK);
     if (oku) CloseHandle(oku);

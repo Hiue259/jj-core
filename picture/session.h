@@ -192,7 +192,7 @@ static bool moSatir(const std::string& s, ULONGLONG simdi, long long saat) {
     moBiter = jsonTam(d["biter"]);
     moBosluk = jsonTam(d["bosluk"]);
     moEnCok = jsonAdet(d["enCok"]);
-    if (!tamam || !tamAdres(moAdres) || (moKutu != "yeni" && moKutu != "eski" && moKutu != "yok") || moBiter <= saat || moBiter - saat > 3660000 || moBosluk <= 0 || moEnCok <= 0) return false;
+    if (!tamam || !tamAdres(moAdres) || (moKutu != "yeni" && moKutu != "eski" && moKutu != "yok" && moKutu != "bilinmiyor") || moBiter <= saat || moBiter - saat > 3660000 || moBosluk <= 0 || moEnCok <= 0) return false;
     moHazir = true;
     moSon = moKullanim = simdi;
     kayit("mesaj oturumu acildi");
