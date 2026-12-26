@@ -157,7 +157,7 @@ static void konusmaOkundu() {
   std::vector<std::pair<std::string, long long>> z;
   for (size_t i : mesajKisi[odaAcikSatir].l)
     if (!mesajlar.l[i].giden) z.push_back({mesajlar.l[i].zarf, mesajlar.l[i].zaman});
-  kutuZarf(z, true);
+  if (odaOnde()) kutuZarf(z, true); // else the notice about it stays, and it is read when the user is back (oturumOnde)
 }
 static void konusmaGoster(int i) { // the row i is opened, at its newest end
   odaAcikSatir = i;
@@ -232,7 +232,7 @@ static void mesajListeKur(const std::string& c, const KasaYeri& yer) { // the an
         if (!m.giden) gelen.push_back({m.zarf, m.zaman});
         else if (m.kisi == mesajlar.adres) atlanan.push_back({m.zarf, m.zaman}); // to ourselves: it lies in our own box, and we have written it
       for (const std::string& a : mesajlar.atlanan) atlanan.push_back({a, 0});
-      kutuZarf(gelen, false);  // it stands here: no news any more, but not read either
+      if (odaOnde()) kutuZarf(gelen, false); // it stands here: no news any more, but not read either
       kutuZarf(atlanan, true); // nobody has to open it
     }
     mesajSatirlari();

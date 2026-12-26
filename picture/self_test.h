@@ -2736,6 +2736,11 @@ static int kendiniDene(const std::wstring& yol) {
     bak("session: it has gone", bir(MO_GITTI) && olan[0].zaman == saat + 1);
     satir(to(1, "\"kopya\":true,\"id\":\"0123456789abcdef\""));
     bak("session: and there is a copy", olan.size() == 2 && olan[1].olan == MO_KOPYA && olan[1].id == "0123456789abcdef" && moIsler.empty());
+    ac();
+    moGonder(o, "a", 1000);
+    satir(to(1, "\"tamam\":true,\"zaman\":1800000000001"));
+    satir(to(1, "\"kopya\":false,\"id\":\"0123456789abcdef\""));
+    bak("session: an id without a copy: the node did not say", olan.size() == 2 && olan[1].olan == MO_KOPYA && olan[1].id == "0123456789abcdef" && !olan[1].kopyaBelli && moVar());
     for (const std::string& s : {to(2, "\"tamam\":true"), to(1, "\"tamam\":true"), to(1, "\"kopya\":true"), to(1, "\"mesajlar\":[]"), std::string("{\"tamam\":true}"), to(1, "\"tamam\":true,\"zaman\":1") + "x", std::string("{\"bitti\":\"?\"}")}) {
       ac();
       moGonder(o, "a", 1000);
@@ -3585,6 +3590,134 @@ static int kendiniDene(const std::wstring& yol) {
       for (const char* c : {"{\"tamam\":false,\"hata\":\"dolu\"}", "{\"tamam\":false,\"hata\":\"bilinmiyor\"}", "{\"tamam\":false,\"hata\":\"yeni\"}", "{\"tamam\":false}", "{}", "{\"tamam\":true}"})
         bak("messages: anything else: not known whether it went", sonuc(c, 1, b2) == "1?");
       bak("messages: a sentence is read as before", sonuc("ERROR: x\n", 1, b2) == "-");
+      // messages that stay open, as the room shows them
+      {
+        bak("open messages: the full address behind a jj1 one", tamAdresi(kendi) == "302a300506032b6570032100" + std::string(64, '0') && tamAdresi(ayse).substr(24, 20) == "08421084210842108421" && tamAdres(tamAdresi(ayse)) && tamAdresi(kendi.substr(0, 61) + "f").empty() && tamAdresi("ayse").empty());
+        HANDLE boru = nullptr;
+        const std::string biter = std::to_string(simdi + 3000000);
+        auto acik = [&] {
+          oturumKapat();
+          if (boru) CloseHandle(boru);
+          CreatePipe(&boru, &moYaz, nullptr, 2 * MO_BORU);
+          moYeri = simdikiKasa();
+          moNo = 0;
+          moSon = GetTickCount64();
+          const bool iyi = moSatir("{\"tamam\":true,\"biter\":" + biter + ",\"bosluk\":900000,\"enCok\":4000,\"kutu\":\"yeni\",\"adres\":\"" + std::string(88, 'c') + "\"}", GetTickCount64(), simdi);
+          oturumDagit();
+          return iyi;
+        };
+        auto der = [&](std::string s) { // the program answers the last line
+          while (!s.empty() && isspace((unsigned char)s.back())) s.pop_back();
+          const bool iyi = moSatir("{\"to\":" + std::to_string(moNo) + "," + s.substr(1), GetTickCount64(), simdi);
+          oturumDagit();
+          return iyi;
+        };
+        auto gorunur = [](HWND h) { return (GetWindowLongW(h, GWL_STYLE) & WS_VISIBLE) != 0; };
+        auto yazi = [] { return gorunen(genis(alanOku(ozCikti), 2000)); };
+        mesajSil();
+        odaListeSil();
+        odaAcikSatir = -1;
+        odaDurumYazi.clear();
+        SetWindowTextW(ozParola, L"");
+        SetWindowTextW(ozAlan[0], genis(kendi).c_str());
+        SetWindowTextW(ozAlan[1], L"taslak");
+        odaSekmeSec(0);
+        odaYenile();
+        bak("open messages: none is open: the password is missing", odaEksikYazi == D(L"Kasa parolas\u0131") && odaParolaAcik && gorunur(ozParola) && odaKapatYeri.right == 0);
+        bak("open messages: opened", acik() && moAcik(simdikiKasa()));
+        bak("open messages: nothing is missing, and no field asks for the password", odaEksikYazi.empty() && !odaParolaAcik && odaAcikForm && !gorunur(ozParola) && gorunur(ozHesap));
+        bak("open messages: until when, and the way to end it", odaKapatYeri.right > odaKapatYeri.left && oturumYazi().find(saatDakika(simdi + 3000000)) != std::wstring::npos);
+        oturumYenile(false);
+        bak("open messages: read without being asked", moIsler.size() == 1 && der(hepsi) && odaSatirlar.size() == 3 && !konusmaAcik() && mesajYeri == moYeri);
+        SetWindowTextW(ozAlan[1], L"taslak");
+        oturumYenile(true);
+        der(okuma({kayit("90", "gelen", A, ayse, "", 9000, "eski"), kayit("91", "gelen", V, veli, "", 50, "en yeni"), kayit("92", "gelen", A, ayse, "", 1, "imzasiz", false)}));
+        bak("open messages: a notice leads to the newest one that was not read", mesajAcikKim() == V && kutuOkunduMu("z91") && !kutuOkunduMu("z90") && alanOku(ozAlan[1]) == "taslak");
+        denemeArkada = true;
+        oturumYenile(false);
+        der(okuma({kayit("91", "gelen", V, veli, "", 50, "en yeni"), kayit("93", "gelen", V, veli, "", 1, "arkadayken")}));
+        oturumOnde();
+        const bool gorulmedi = konusma.size() == 2 && !kutuOkunduMu("z93");
+        denemeArkada = false;
+        oturumOnde();
+        bak("open messages: what comes while the user is in another program is read when he is back", gorulmedi && kutuOkunduMu("z93"));
+        // sending
+        DWORD kod = 0;
+        std::string y;
+        bool belirsiz = false;
+        denemeBeklerken = [&] {
+          der("{\"tamam\":true,\"zaman\":" + std::to_string(simdi) + "}");
+          der("{\"kopya\":true,\"id\":\"0123456789abcdef\"}");
+        };
+        std::string c = oturumIsi({"msg-send", kendi, "taslak"}, "", kod, simdikiKasa());
+        bak("open messages: sent without a password, to the full address", !kod && mesajSonucu(c, kod, y, &belirsiz) && !kod && !belirsiz && sonGiden.kopya && sonGiden.id == "0123456789abcdef" && sonGiden.zaman == simdi && sonGiden.alici == tamAdresi(kendi));
+        denemeBeklerken = [&] {
+          der("{\"tamam\":true,\"zaman\":" + std::to_string(simdi) + "}");
+          moKapat(MO_SUSTU);
+          oturumDagit();
+        };
+        c = oturumIsi({"msg-send", kendi, "taslak"}, "", kod, simdikiKasa());
+        bak("open messages: it has gone, and of its copy nothing is known", mesajSonucu(c, kod, y, &belirsiz) && !kod && !belirsiz && !sonGiden.kopya && !sonGiden.kopyaBelli && genis(y, 500).find(D(L"Kopyasının saklanıp saklanmadığı bilinmiyor.")) != std::wstring::npos);
+        for (const bool belli : {true, false}) {
+          acik();
+          denemeBeklerken = [&] {
+            der("{\"tamam\":true,\"zaman\":" + std::to_string(simdi) + "}");
+            der(std::string("{\"kopya\":false") + (belli ? "}" : ",\"id\":\"0123456789abcdef\"}"));
+          };
+          c = oturumIsi({"msg-send", kendi, "taslak"}, "", kod, simdikiKasa());
+          bak("open messages: no copy, or not known whether there is one", mesajSonucu(c, kod, y, &belirsiz) && !kod && !sonGiden.kopya && sonGiden.kopyaBelli == belli);
+        }
+        for (const char* k : {"uzun", "dolu"}) {
+          acik();
+          denemeBeklerken = [&] { der("{\"hata\":\"" + std::string(k) + "\"}"); };
+          belirsiz = false;
+          c = oturumIsi({"msg-send", kendi, "taslak"}, "", kod, simdikiKasa());
+          bak("open messages: refused, or not known", mesajSonucu(c, kod, y, &belirsiz) && kod == 1 && belirsiz == !strcmp(k, "dolu") && moVar());
+        }
+        // it ends while a message is on its way
+        acik();
+        oturumYenile(false);
+        der(hepsi);
+        odaSatirAc(0);
+        odaIsler[1].clear();
+        isVer(1, "msg-send", 0, {genis(kendi), L"giden metin", L""});
+        isBit(1, "msg-send", 0, L"");
+        belirsiz = false;
+        denemeBeklerken = [&] {
+          moKapat(MO_AYRILDI);
+          oturumDagit();
+        };
+        c = oturumIsi({"msg-send", kendi, "taslak"}, "", kod, simdikiKasa());
+        bak("open messages: the user leaves the computer while one is sent: not known", mesajSonucu(c, kod, y, &belirsiz) && kod == 1 && belirsiz && !moVar());
+        bak("open messages: and everything that was read is gone from the room, and why", !mesajVar && mesajlar.l.empty() && odaSatirlar.empty() && !konusmaAcik() && gorunur(ozCikti) && yazi().find(D(L"Bilgisayardan ayr\u0131ld\u0131n.")) == 0 && yazi().find(L"selam") == std::wstring::npos);
+        bak("open messages: nor does a text of it stay with the jobs", odaIsler[1].size() == 1 && odaIsler[1][0].alan[1].empty());
+        bak("open messages: what was not sent stays, and the password is asked for", alanOku(ozAlan[1]) == "taslak" && !alanOku(ozAlan[0]).empty() && odaParolaAcik && gorunur(ozParola) && odaKapatYeri.right == 0);
+        odaIsler[1].clear();
+        c = oturumIsi({"msg-send", kendi, "taslak"}, "", kod, simdikiKasa());
+        belirsiz = false;
+        bak("open messages: closed, and no password: not sent, for certain", mesajSonucu(c, kod, y, &belirsiz) && kod == 1 && !belirsiz);
+        // the button, and another account
+        acik();
+        oturumYenile(false);
+        der(hepsi);
+        SendMessageW(ozPencere, WM_LBUTTONDOWN, 0, MAKELPARAM((odaKapatYeri.left + odaKapatYeri.right) / 2, (odaKapatYeri.top + odaKapatYeri.bottom) / 2));
+        bak("open messages: ended with a click", !moVar() && odaSatirlar.empty() && odaParolaAcik);
+        acik();
+        SetWindowTextW(ozHesap, L"1");
+        bak("open messages: another account needs its password", odaParolaAcik && odaEksikYazi == D(L"Kasa parolas\u0131"));
+        moSaat(GetTickCount64());
+        oturumDagit();
+        bak("open messages: and ends those of the first one", !moVar());
+        SetWindowTextW(ozHesap, L"0");
+        std::set<std::wstring> sozler;
+        for (int n = MO_AYRILDI; n < MO_ACILMADI; n++) sozler.insert(oturumNeden(n, ""));
+        bak("open messages: a sentence for each reason", sozler.size() == MO_ACILMADI - MO_AYRILDI && !sozler.count(L"") && !*oturumNeden(MO_ISTEK, ""));
+        oturumKapat();
+        moYaz = nullptr;
+        if (boru) CloseHandle(boru);
+        moHaberler.clear();
+        odaIsler[1].clear();
+      }
       // everything goes with the room
       mesajSil();
       odaListeSil();

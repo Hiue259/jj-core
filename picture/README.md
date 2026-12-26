@@ -80,6 +80,7 @@ One program in parts. `jj.cpp` includes them in this order, and each uses what t
 | `records.h` | real records at the tips |
 | `passage.h`, `room.h` | going into a colour, the room, choosing a network |
 | `messages.h`, `conversation.h` | messages as the wallet program gives them · the room of messages: people, and the conversation with one of them |
+| `talk.h` | those messages in the room: until when they are open, the button that ends it, and what is wiped when it ends |
 | `session.h` | messages that stay open for a while: the process of the wallet program that goes on without the password, its lines, and the one way it ends |
 | `edges.h` | from room to room: the edges, the way over the seam, the text that waits |
 | `news.h` | notices of Windows: one way for all of them, one at a time; the title is JJ, the text one short sentence that says what has happened |

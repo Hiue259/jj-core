@@ -51,6 +51,7 @@ static bool moAcik(const KasaYeri& y) { return moHazir && moVar() && moYeri == y
 static std::mutex moPostaKilit;
 static std::map<LPARAM, std::string> moPostasi;
 static int moPostaNesil = 0;       // whose lines are still taken
+static HWND moPencere; // who takes the lines if there is no picture: a trial that opens only a room
 static void moPosta(int nesil, std::string& s, bool son) { // son: the pipe has ended
   static LPARAM no = 0;
   LPARAM bu;
@@ -60,7 +61,8 @@ static void moPosta(int nesil, std::string& s, bool son) { // son: the pipe has 
     bu = ++no;
     moPostasi[bu] = s;
   }
-  if (!ana || !PostMessageW(ana, WM_APP + 16, son ? -nesil : nesil, bu)) gunluk("oturum: satir verilemedi");
+  const HWND h = ana ? ana : moPencere;
+  if (!h || !PostMessageW(h, WM_APP + 16, son ? -nesil : nesil, bu)) gunluk("oturum: satir verilemedi");
 }
 // The one way to end a session, whatever the reason: at once, with every text that was kept for it
 static void moKapat(int neden, const std::string& kod = "", bool hicbiri = false) { // hicbiri: the program has said that what still waited did not go out
@@ -240,7 +242,8 @@ static bool moSatir(const std::string& s, ULONGLONG simdi, long long saat) {
   } else {
     if (d["kopya"] != "true" && d["kopya"] != "false") return false;
     h.olan = MO_KOPYA;
-    if (d["kopya"] == "true") h.id = jsonCoz(d["id"]);
+    h.id = jsonCoz(d["id"]);
+    h.kopyaBelli = d["kopya"] == "true" || h.id.empty(); // an id without a copy: the node did not say
   }
   if (son) moIsler.pop_front(); // before the room hears it: it may ask for the next thing at once
   const int nesil = moNesil;
@@ -288,7 +291,7 @@ static bool moAc(const std::string& parola, const KasaYeri& yer) { // false: the
     oldu = AssignProcessToJobObject(grup, pi.hProcess) && WriteFile(u[1], g.data(), (DWORD)g.size(), &n, nullptr) && n == g.size() && ResumeThread(pi.hThread) != (DWORD)-1;
     if (!oldu) TerminateProcess(pi.hProcess, 998);
     CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess); // it ends soon, and the second one goes on: the end is the end of the pipe
+    if (!oldu) CloseHandle(pi.hProcess);
   }
   if (bos != INVALID_HANDLE_VALUE) CloseHandle(bos);
   for (int i : {0, 3})
@@ -308,7 +311,7 @@ static bool moAc(const std::string& parola, const KasaYeri& yer) { // false: the
     std::lock_guard<std::mutex> k(moPostaKilit);
     moPostaNesil = nesil;
   }
-  isci("mesaj oturumu", [nesil, cikti = u[2]] {
+  isci("mesaj oturumu", [nesil, cikti = u[2], acan = pi.hProcess] { // acan ends soon, and the second one goes on: the end is the end of the pipe
     std::string bir;
     Silen birSil(bir);
     char t[8192];
@@ -324,6 +327,9 @@ static bool moAc(const std::string& parola, const KasaYeri& yer) { // false: the
       SecureZeroMemory(t, n);
     }
     CloseHandle(cikti);
+    DWORD kod = 0;
+    if (WaitForSingleObject(acan, 1000) == WAIT_OBJECT_0 && GetExitCodeProcess(acan, &kod)) cikisYaz("msg-room", kod);
+    CloseHandle(acan);
     std::string son;
     moPosta(nesil, son, true);
   });

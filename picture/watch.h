@@ -78,6 +78,8 @@ static void parolaBekci(ULONGLONG simdi, bool ayrildi) {
     kasaBekci.ayrildi = false;
   }
   moSaat(simdi);
+  oturumDagit();
+  oturumOnde();
   odaEksikBak(); // the end of a job in the background is no event of a field
 }
 static void ayrilisBak(UINT m, WPARAM w) { // what Windows says to the main window
@@ -85,6 +87,7 @@ static void ayrilisBak(UINT m, WPARAM w) { // what Windows says to the main wind
     gunluk("bekci: bilgisayardan ayrilindi (%u, %u)", m, (unsigned)w);
     parolaBekci(GetTickCount64(), true);
     moKapat(MO_AYRILDI); // at once, also behind an open question or a job
+    oturumDagit();
   }
 }
 static bool oturumDinlenir = false; // Windows says to the main window when the session is locked or left

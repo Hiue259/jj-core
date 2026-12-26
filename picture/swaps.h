@@ -1554,15 +1554,16 @@ static int takasAdimlar(const std::wstring& adimlar) {
       if (!isimSuruyor) return 9;
       odaEksikBak();
       gunluk("takas-dene: isim, eksik: %s.", dar(odaEksikYazi).c_str());
-    } else if (ne == L"gonder" || ne == L"mesaj") {
+    } else if (ne == L"gonder" || ne == L"mesaj" || ne == L"posta") {
       static bool mesaj;
       static DWORD mesajBas;
-      mesaj = ne == L"mesaj";
-      ozellikAc(mesaj ? 1 : 0);
+      mesaj = ne != L"gonder"; // or a mail
+      ozellikAc(ne == L"posta" ? 2 : mesaj ? 1 : 0);
       don(1500);
       if (!ozPencere || !ozAna) return 8;
       SetWindowTextW(ozAlan[0], v.c_str());
       SetWindowTextW(ozAlan[1], L"1.5");
+      if (ozAlan[2]) SetWindowTextW(ozAlan[2], L"x");
       SetWindowTextW(ozParola, denemeParola.c_str());
       gonderKalan = i <= adimlar.size() ? adimlar.substr(i) : L"";
       const size_t sonra = gonderKalan.find(L";sonra;");

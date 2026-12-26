@@ -70,6 +70,7 @@ using std::max;
 #include "room.h"
 #include "conversation.h"
 #include "session.h"
+#include "talk.h"
 #include "edges.h"
 #include "news.h"
 #include "notices.h"
