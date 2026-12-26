@@ -187,6 +187,9 @@ static void oturumYenile(bool yeniye) { // the room has opened, or something new
   if (yeniye) oturumYeniye = true;
   moOku(false, GetTickCount64());
 }
+static void oturumOdada() { // the room is there; one that has read already, before that, does not need it twice
+  if (!mesajVar) oturumYenile(false);
+}
 static void oturumOnde() { // the conversation that is open got something while the user was in another program: read when he is back
   if (!konusmaAcik() || mesajYeri.hesap || !odaOnde()) return;
   for (size_t i : mesajKisi[odaAcikSatir].l)

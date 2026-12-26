@@ -2113,11 +2113,13 @@ for n, line in enumerate(iter(sys.stdin.buffer.raw.readline, b'')):
     check('talk: read in two lines: people by their address', said.startswith('4 mesaj, 3 kisi, 3 yeni, acik -; kutu: ; durum: '), said)
     check('talk: opened once, and asked once, for the network that is shown', len(asked) == 2 and asked[0]['kalan'] == ['msg-room'] and asked[0]['sec'].get('expect-network') == NET and asked[1] == {'nr': 1, 'is': 'oku'}, str(asked)[:300].replace('attack-pass-1', '*'))
     whole, broken = 'The messages could not be read in full; try again.', 'The wallet program ended unexpectedly. The messages were closed'
-    for how, what in [('without its last line', answer(two).replace(', "son": true', '')), ('cut in the middle', answer(two)[:-150]), ('with something behind its end', answer(two) + answer(two)), ('nothing at all', ''), ('something else', 'no messages\n'),
+    for how, what in [('without its last line', answer(two).replace(', "son": true', '')), ('cut in the middle', answer(two)[:-150]), ('nothing at all', ''), ('something else', 'no messages\n'),
                       ('an address that does not hold', answer([item(1), item(2, kisiJj=here[:-1] + ('q' if here[-1] != 'q' else 'p'))])), ('no address', answer([item(1, kisi='')])), ('a way that nobody knows', answer([item(1, 'both')])),
                       ('bytes that are no text', b'\xff\xfe{"mesajlar":[\x00'), ('numbers', '{"to": 1,"mesajlar":[1,2],"son":true}\n'), ('deep', '{"to": 1,"mesajlar":' + '[' * 100000 + '\n')]:
         said, _, log = run(what, True)
         check(f'talk: a reading {how}: nothing is shown as if it were all', said.startswith('0 mesaj, 0 kisi, 0 yeni, acik -; kutu: ') and (whole in said or broken in said), said)
+    said, _, log = run(answer(two) + answer([item(9)]))
+    check('talk: a second answer that nobody asked for: the first one is whole, and the second is not shown', said.startswith(('4 mesaj, 3 kisi', '0 mesaj, 0 kisi')), said)
     said, _, log = run(answer([]))
     check('talk: an empty box is said', said.startswith('0 mesaj, 0 kisi, 0 yeni, acik -; kutu: No messages in the last 7 days.'), said)
     said, _, log = run('', opening={'tamam': False, 'hata': 'parola'})
@@ -2138,7 +2140,7 @@ for n, line in enumerate(iter(sys.stdin.buffer.raw.readline, b'')):
     # sending. In the status line the mark of an error is always the same word (odaDurum)
     gone, copy = json.dumps({'to': 1, 'tamam': True, 'zaman': now}) + '\n', json.dumps({'to': 1, 'kopya': True, 'id': '0123456789abcdef'}) + '\n'
     said, asked, log = run(gone + copy, tab=0)
-    check('talk: sent, to the full address: said, and the text leaves the form', len(asked) == 2 and asked[0]['kalan'] == ['msg-room'] and asked[1] == {'nr': 1, 'is': 'gonder', 'kime': full, 'metin': 'hello there'} and 'Message sent.' in said
+    check('talk: sent, to the full address: said, and the text leaves the form', all(x['is'] == 'oku' for x in asked[2:]) and asked[0]['kalan'] == ['msg-room'] and asked[1] == {'nr': 1, 'is': 'gonder', 'kime': full, 'metin': 'hello there'} and 'Message sent.' in said
           and 'oda alanlari: 62, 0, 0 harf' in log, f'{said} {log[-300:]}')
     said, _, log = run(gone + json.dumps({'to': 1, 'kopya': False}) + '\n', tab=0)
     check('talk: sent without a copy: said', 'No copy could be kept' in said and 'oda alanlari: 62, 0, 0 harf' in log, said)

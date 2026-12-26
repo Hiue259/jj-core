@@ -2795,7 +2795,9 @@ static int kendiniDene(const std::wstring& yol) {
     }
     ac();
     moGonder(o, "a", 1000);
+    denemeOturum = true;
     ayrilisBak(WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK);
+    denemeOturum = false;
     bak("session: the computer is left: it ends at once, and the message is not called unsent", !moVar() && olan.size() == 2 && olan[0].olan == MO_BILINMEZ && olan[1].neden == MO_AYRILDI);
     ac();
     moYeri.hesap++;
@@ -3629,6 +3631,8 @@ static int kendiniDene(const std::wstring& yol) {
         bak("open messages: until when, and the way to end it", odaKapatYeri.right > odaKapatYeri.left && oturumYazi().find(saatDakika(simdi + 3000000)) != std::wstring::npos);
         oturumYenile(false);
         bak("open messages: read without being asked", moIsler.size() == 1 && der(hepsi) && odaSatirlar.size() == 3 && !konusmaAcik() && mesajYeri == moYeri);
+        oturumOdada();
+        bak("open messages: read already: not a second time when the room is there", moIsler.empty());
         SetWindowTextW(ozAlan[1], L"taslak");
         oturumYenile(true);
         der(okuma({kayit("90", "gelen", A, ayse, "", 9000, "eski"), kayit("91", "gelen", V, veli, "", 50, "en yeni"), kayit("92", "gelen", A, ayse, "", 1, "imzasiz", false)}));
@@ -3667,6 +3671,12 @@ static int kendiniDene(const std::wstring& yol) {
           c = oturumIsi({"msg-send", kendi, "taslak"}, "", kod, simdikiKasa());
           bak("open messages: no copy, or not known whether there is one", mesajSonucu(c, kod, y, &belirsiz) && !kod && !sonGiden.kopya && sonGiden.kopyaBelli == belli);
         }
+        acik();
+        denemeBeklerken = [&] { oturumKapat(); };
+        c = oturumIsi({"msg-send", kendi, std::string(MO_BORU, 'x')}, "", kod, simdikiKasa());
+        bak("open messages: a text that no line holds is not given to the program, and that is said", kod == 1 && c.find("\"uzun\"") != std::string::npos && moIsler.empty() && moVar());
+        c = oturumIsi({"msg-send", "ayse", "taslak"}, "", kod, simdikiKasa());
+        bak("open messages: nor one to an address that is none", kod == 1 && c.find("\"adres\"") != std::string::npos && moIsler.empty() && moVar());
         for (const char* k : {"uzun", "dolu"}) {
           acik();
           denemeBeklerken = [&] { der("{\"hata\":\"" + std::string(k) + "\"}"); };
@@ -3705,18 +3715,23 @@ static int kendiniDene(const std::wstring& yol) {
         acik();
         SetWindowTextW(ozHesap, L"1");
         bak("open messages: another account needs its password", odaParolaAcik && odaEksikYazi == D(L"Kasa parolas\u0131"));
+        denemeBeklerken = [&] { oturumKapat(); };
+        c = oturumIsi({"msg-send", kendi, "taslak"}, "", kod, simdikiKasa());
+        denemeBeklerken = nullptr;
+        bak("open messages: nothing of another account goes through the open one", kod == 1 && c.find("bitti") != std::string::npos && moIsler.empty() && moVar());
         moSaat(GetTickCount64());
         oturumDagit();
         bak("open messages: and ends those of the first one", !moVar());
         SetWindowTextW(ozHesap, L"0");
         std::set<std::wstring> sozler;
         for (int n = MO_AYRILDI; n < MO_ACILMADI; n++) sozler.insert(oturumNeden(n, ""));
-        bak("open messages: a sentence for each reason", sozler.size() == MO_ACILMADI - MO_AYRILDI && !sozler.count(L"") && !*oturumNeden(MO_ISTEK, ""));
+        bak("open messages: a sentence for each reason", sozler.size() == MO_ACILMADI - MO_AYRILDI && !sozler.count(L"") && !sozler.count(oturumNeden(MO_ACILMADI, "")) && !*oturumNeden(MO_ISTEK, ""));
         oturumKapat();
         moYaz = nullptr;
         if (boru) CloseHandle(boru);
         moHaberler.clear();
         odaIsler[1].clear();
+        SetWindowTextW(ozParola, L"abc"); // as it stood before
       }
       // everything goes with the room
       mesajSil();

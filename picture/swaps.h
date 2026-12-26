@@ -1465,6 +1465,7 @@ static int takasAdimlar(const std::wstring& adimlar) {
     if (ne == L"kapat") PostMessageW(ana, WM_APP + 11, 0, 0);
     else if (ne != L"oturum" && ne.rfind(L"oturum", 0) == 0) { // the messages that stay open: oturumac:<password>, oturumoku, oturumyaz:<text>, oturumbekle:<what is to happen>, oturumkilit (Windows is locked), oturumkapat
       static std::vector<int> olanlar;
+      denemeOturum = true;
       auto al = [] {
         for (MoHaber h; moAl(h);) {
           olanlar.push_back(h.olan);

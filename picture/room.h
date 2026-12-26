@@ -1061,6 +1061,7 @@ static std::wstring oturumYazi();
 static void oturumKapat();
 static void oturumBurada();
 static void oturumYenile(bool yeniye);
+static void oturumOdada();
 static RECT odaKapatYeri{0, 0, 0, 0}; // "Şimdi kapat"
 static bool odaAcikForm = false;      // a sentence stands where the password would be
 #ifdef JJ_DENETIM
@@ -2931,7 +2932,7 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
       }
     } else {
       odaBosBak(); // not over an answer that was faster than the room
-      oturumYenile(false);
+      oturumOdada();
     }
     odaYenile();
     if (std::any_of(odaKalan.begin(), odaKalan.end(), [](const OdaKalan& k) { return k.oda == ozRenk || k.buraya; }) && !odaDurumYazi.empty()) { // before the warnings of the list
@@ -3284,7 +3285,9 @@ static int ozellikDene(int renk, const std::wstring& png,
     std::map<std::string, bool> g1, g2;
     kayitOku(g1, g2, true);
   }
+#ifdef JJ_DENETIM
   oturumDenemesi();
+#endif
   ozellikAc(renk);
   MSG m;
   DWORD bit = GetTickCount() + (DWORD)bekle;
