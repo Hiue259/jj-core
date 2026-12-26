@@ -846,7 +846,7 @@ static const struct { const wchar_t *tr, *en; } DIL_GENIS[] = {
   { L"DİKKAT: ağ ücreti alışılandan çok yüksek ve geri gelmez. ", L"CAUTION: the network fee is far above the usual one and does not come back. " },
   { L"Bir ödeme ya da isim işi daha onay bekliyor ya da yeni onaylandı. Önce açık pencereleri bitir. Bu istek gönderilmedi.", L"Another payment or name job waits for your yes, or was just approved. Finish the open windows first. This request was not sent." },
   { L"Kutuda mail yok.", L"No mail in the mailbox." },
-  { L"Açık, en geç {1}", L"Open, until {1} at the latest" },
+  { L"Açık, en geç {1}", L"Open until {1}" },
   { L"Şimdi kapat", L"Close now" },
   { L"Mesajlar açık, parola gerekmiyor. Bu anahtarla ödeme yapılamaz.", L"Messages are open, no password needed. This key cannot make payments." },
   { L"Kasa parolası (mesajlar en çok bir saat açık kalır)", L"Keystore password (messages stay open, an hour at most)" },
