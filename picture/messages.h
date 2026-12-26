@@ -12,6 +12,7 @@ struct MesajOkuma {
   bool gidenEksik = false, dahaVar = false;
   std::string kutu, adres;          // adres: our own, of the account that was read
   int enCok = 0;
+  bool oturum = false, eskiAnahtar = false; // from the process that stays open, which has the keys of two periods only (talk.h)
 };
 static std::wstring yerKoy(std::wstring s, const std::wstring& v);
 struct MesajKisi {
@@ -49,7 +50,7 @@ static std::wstring mesajNeden(const std::string& k, int enCok = 0) { // the rea
   if (k == "kasa") return D(L"Kasa dosyası okunamadı.");
   if (k == "saat") return D(L"Bilgisayarın saati yanlış görünüyor.");
   if (k == "uzun") return enCok > 0 ? yerKoy(D(L"Mesaj çok uzun; en çok {1} bayt olabilir."), std::to_wstring(enCok)) : std::wstring(D(L"Mesaj çok uzun."));
-  if (k == "eski-cuzdan") return D(L"Alıcının cüzdan programı eski.");
+  if (k == "eski-cuzdan") return D(L"Alıcının cüzdan programı eski; ona yalnız kasa parolanla yazabilirsin.");
   if (k == "kutu-yok") return D(L"Alıcının henüz posta kutusu yok.");
   if (k == "dugum") return D(L"JJ düğümü cevap vermedi.");
   if (k == "ag") return D(L"Düğüm başka bir JJ ağında.");
@@ -111,6 +112,8 @@ static bool mesajOku(const std::string& c, MesajOkuma& o, std::string& kod) { //
     if (d.count("adres")) o.adres = jsonCoz(d["adres"]);
     if (d.count("kutu")) o.kutu = jsonCoz(d["kutu"]);
     if (d.count("enCok")) o.enCok = jsonAdet(d["enCok"]);
+    o.oturum |= d["oturum"] == "true";
+    o.eskiAnahtar |= d["eskiAnahtar"] == "true";
     son = d["son"] == "true";
   }
   return son;

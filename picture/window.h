@@ -411,6 +411,7 @@ static bool kasaAyrildi();
 static void oturumDinle(HWND h);
 static void ayrilisBak(UINT m, WPARAM w);
 static void oturumDagit(); // talk.h
+static void oturumTam(int no);
 static void oturumYenile(bool yeniye);
 static void moGeldi(int w, LPARAM no);
 struct AgSecenek {
@@ -654,6 +655,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
   case WM_APP + 14: haberGeldi(); return 0; // a notice from another thread
   case WM_APP + 15: zincirKart(w != 0); return 0; // JJ or a name has come (said by zincirHaber)
   case WM_APP + 16: moGeldi((int)w, l); oturumDagit(); return 0; // a line of the messages that stay open (session.h)
+  case WM_APP + 17: oturumTam((int)w); return 0; // the reading behind a message that was sent with the password (talk.h)
   case WM_APP + 7:
     if (haberTiklandi(LOWORD(l))) return 0;
     if (LOWORD(l) == WM_RBUTTONUP) menuAc(true);

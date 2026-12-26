@@ -11,6 +11,15 @@ struct Balon {
 static std::vector<Balon> konusma;
 static int konusmaBoy = 0, konusmaKay = 0, konusmaUst = 0, konusmaAlt = 0; // height of the whole · how far it is moved up from its newest end · the place where it is seen
 static bool konusmaAcik() { return odaAcikSatir >= 0 && odaAcikSatir < (int)odaSatirlar.size() && odaSatirlar[odaAcikSatir].tur == 1 && odaAcikSatir < (int)mesajKisi.size(); }
+static MesajOkuma mesajTam; // the reading that was made with the password, as long as the messages stay open: the process that stays open cannot read all of it again
+static KasaYeri mesajTamYeri;
+static bool mesajTamVar = false;
+static void mesajTamSil() {
+  for (Mesaj& m : mesajTam.l) sil(m.metin);
+  mesajTam = MesajOkuma();
+  mesajTamYeri = KasaYeri();
+  mesajTamVar = false;
+}
 static void mesajSil() {
   for (Mesaj& m : mesajlar.l) sil(m.metin);
   mesajlar = MesajOkuma();
@@ -210,6 +219,13 @@ static void mesajListeKur(const std::string& c, const KasaYeri& yer) { // the an
   odaListeYer = yer;
   odaListeTur = "msg-read";
   odaListeBas = 0;
+  if (oldu && o.oturum && mesajTamVar && mesajTamYeri == yer) {
+    std::set<std::string> var;
+    for (const Mesaj& m : o.l) var.insert(m.id);
+    for (const Mesaj& m : mesajTam.l)
+      if (!var.count(m.id)) o.l.push_back(m);
+    o.dahaVar = mesajTam.dahaVar || (o.dahaVar && !o.eskiAnahtar); // what it cannot open stands here already
+  }
   const std::string kim = oldu && mesajYeri == yer ? mesajAcikKim() : "";
   if (oldu && mesajVar && mesajYeri == yer) { // an empty name can be one that the node did not say in time: the one that is known stays
     std::map<std::string, std::wstring> ad;

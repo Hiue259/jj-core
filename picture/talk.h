@@ -1,7 +1,9 @@
 // ---------------------------------------------------------------- the messages that stay open (session.h), as the room uses them
-// A password that is given in the room of messages opens the session, for reading and for sending; while it is open nothing is asked for. What it answers is put together as the short run of the
-// wallet program would have said it (messages.h), so that everything behind it is the same: what is certain, what is not, what the closing window asks, a room that was left meanwhile.
-static const wchar_t* oturumNeden(int neden, const std::string& kod) { // why it ended; empty: the user wanted it
+// A password that is given in the room of messages goes to the short run of the wallet program, as everywhere. It reads with every key that the account ever had; the session has two. So one whole
+// reading comes first, always, and then the session is opened with the same password. A message is sent before all that, and what became of it is said at once: its reading goes on behind it.
+// While the session is open nothing is asked for. What it answers is put together as the short run would have said it (messages.h), so that everything behind it is the same: what is certain, what
+// is not, what the closing window asks, a room that was left meanwhile.
+static const wchar_t* oturumNeden(int neden) { // why it ended; empty: the user wanted it
   switch (neden) {
   case MO_ISTEK: return L"";
   case MO_AYRILDI: return D(L"Bilgisayardan ayrıldın.");
@@ -13,13 +15,16 @@ static const wchar_t* oturumNeden(int neden, const std::string& kod) { // why it
   case MO_SUSTU: return D(L"Cüzdan programı cevap vermedi.");
   case MO_COKTU: return D(L"Cüzdan programı beklenmedik biçimde kapandı.");
   }
-  return kod == "surec" || kod.empty() ? D(L"Cüzdan programı mesajları açamadı.") : L"";
+  return L"";
 }
-static bool oturumVar(const KasaYeri& yer) { return moAcik(yer); }
+static std::string oturumEskiKime; // what stands in the form for a recipient whose program does not know the key of the session: this one is written to with the password
+static bool oturumVar(const KasaYeri& yer) {
+  return moAcik(yer) && (oturumEskiKime.empty() || !ozPencere || ozRenk != 1 || odaSekme || kucukYaz(alanOku(ozAlan[0])) != oturumEskiKime);
+}
 static bool oturumda() { // the form that is shown needs no password
   if (ozRenk != 1 || !ozPencere) return false;
   parolaYeriYazi(); // the place of an empty field follows the picture's choice
-  return moAcik(parolaYer);
+  return oturumVar(parolaYer);
 }
 static std::wstring oturumYazi() { // beside the title of the list; another account in the form ends it (moSaat)
   return moHazir ? yerKoy(D(L"Açık, en geç {1}"), saatDakika(moBiter)) : std::wstring();
@@ -45,14 +50,21 @@ static std::string oturumOkunan(MoHaber& h) { // a reading, as `msg-read` would 
   }
   s += "],\"gosterilmeyen\":[";
   for (const std::string& a : h.atlanan) s += (&a != &h.atlanan[0] ? "," : "") + jsonMetin(a);
-  return s + "],\"son\":true,\"gidenEksik\":" + (h.gidenEksik ? "true" : "false") + ",\"dahaVar\":" + (h.dahaVar ? "true" : "false") + ",\"kutu\":" + jsonMetin(moKutu) + ",\"adres\":" + jsonMetin(moAdres) +
+  return s + "],\"son\":true,\"oturum\":true,\"eskiAnahtar\":" + (moEskiAnahtar ? "true" : "false") + ",\"gidenEksik\":" + (h.gidenEksik ? "true" : "false") + ",\"dahaVar\":" + (h.dahaVar ? "true" : "false") + ",\"kutu\":" + jsonMetin(moKutu) + ",\"adres\":" + jsonMetin(moAdres) +
          ",\"enCok\":" + std::to_string(moEnCok) + "}\n";
 }
 static void oturumBitti(const MoHaber& h) { // the one way in which it leaves the room: nothing that was read stays. An unsent text and its recipient do
   for (OdaIs& s : odaIsler[1]) // the texts of what has gone; those that did not go are still in the form
     if (!s.surer && s.soz.empty()) sil(s.alan[1]);
   oturumYeniye = false;
+  oturumEskiKime.clear();
+  mesajTamSil();
   if (ozRenk != 1 || !ozPencere) return;
+  if (h.neden == MO_ACILMADI) { // what was read with the password stays, as it would without a session
+    odaDurumYazi += (odaDurumYazi.empty() ? L"" : L"\n") + mesajNeden(h.kod.empty() ? "surec" : h.kod) + L" " + D(L"Mesajlar açık tutulamıyor; her seferinde parola gerekir.");
+    if (odaDC && !odaSonuyor) odaYenile();
+    return;
+  }
   const bool vardi = mesajVar;
   if (vardi) {
     mesajSil();
@@ -60,7 +72,7 @@ static void oturumBitti(const MoHaber& h) { // the one way in which it leaves th
     odaListeBas = 0;
     odaAcikSatir = -1;
     if (ozCikti) {
-      const std::wstring n = oturumNeden(h.neden, h.kod);
+      const std::wstring n = oturumNeden(h.neden);
       odaBosYazi.clear();
       MoveWindow(ozCikti, odaCiktiYeri.left, odaCiktiYeri.top, odaCiktiYeri.right - odaCiktiYeri.left, odaCiktiYeri.bottom - odaCiktiYeri.top, FALSE);
       SetWindowTextW(ozCikti, (n + (n.empty() ? L"" : L" ") + D(L"Mesajlar kapandı ve buradan silindi. Yeniden okumak için kasa parolanı yaz.")).c_str());
@@ -96,12 +108,11 @@ static void oturumDagit() { // what has happened goes to whoever waits for it, a
       oturumBekleyen = nullptr;
       SetEvent(b->bitti);
     };
-    auto neden = [&] { // the word for one that did not begin: why the session could not be opened, else that it has ended
+    auto neden = [&] { // the word for it, and why the session has ended if it has
       mesajBittiNeden.clear();
       for (const MoHaber& s : moHaberler)
         if (s.olan == MO_KAPANDI) {
-          if (s.neden == MO_ACILMADI) return s.kod.empty() ? std::string("surec") : s.kod;
-          mesajBittiNeden = oturumNeden(s.neden, s.kod);
+          mesajBittiNeden = oturumNeden(s.neden);
           break;
         }
       return h.kod;
@@ -109,6 +120,7 @@ static void oturumDagit() { // what has happened goes to whoever waits for it, a
     switch (h.olan) {
     case MO_ACIK:
       if (ozRenk == 1 && ozPencere && odaDC && !odaSonuyor) {
+        if (oturumda()) SetWindowTextW(ozParola, L""); // its field goes: half of one that was being typed would be taken for the whole
         odaYerlesim();
         odaYenile();
       }
@@ -148,17 +160,91 @@ static void oturumKapat() { // "Şimdi kapat"
   moKapat(MO_ISTEK);
   oturumDagit();
 }
-// msg-read and msg-send of the room (cuzdanKomutu), with the answer that the short run would have written. The keys and the mouse are dropped meanwhile, as with every job; what ends the session is
+// ---- with the password: the short run, and then the session
+static int oturumSira = 0;       // goes up when the user leaves the computer, and with each reading that a session will follow
+static std::string oturumParola; // of a message that has gone, until its reading is there
+static KasaYeri oturumParolaYeri;
+struct OturumArka {
+  std::string girdi, cevap;
+  DWORD kod = 1;
+};
+static std::shared_ptr<OturumArka> oturumArka;
+static bool oturumAc(const std::string& c, DWORD kod, const std::string& parola, const KasaYeri& yer) { // c: what the reading with the password has brought. false: it is none, and nothing is opened
+  MesajOkuma o;
+  std::string neden;
+  if (kod || !mesajOku(c, o, neden)) return false;
+  mesajTamSil();
+  mesajTam = std::move(o);
+  mesajTamYeri = yer;
+  mesajTamVar = true;
+  if (!moAc(parola, yer)) {
+    MoHaber h;
+    h.neden = MO_ACILMADI;
+    oturumBitti(h);
+  }
+  return true;
+}
+static int oturumOnce(bool okuma) { // the short run begins
+  if (okuma) {
+    oturumKapat(); // of another account, or one that is of no use any more: its texts go before the new ones come
+    sil(oturumParola);
+    oturumSira++;
+  }
+  return oturumSira;
+}
+static bool oturumArdindan(bool okuma, int sira, const std::string& c, DWORD kod, const std::string& parola, const KasaYeri& yer) { // it has ended. false: what it has read is not shown any more
+  if (sira != oturumSira) {
+    if (okuma) mesajBittiNeden = oturumNeden(MO_AYRILDI);
+    return !okuma;
+  }
+  if (okuma) {
+    oturumAc(c, kod, parola, yer);
+    return true;
+  }
+  size_t i = 0;
+  if (kod || moVar() || jsonAlan(mesajSatiri(c, i), 0, "tamam") != "true") return true;
+  oturumArka = std::make_shared<OturumArka>();
+  oturumArka->girdi = cuzdanGirdi({"msg-read"}, parola, ",\"as\":\"lines\"", yer);
+  sil(oturumParola);
+  oturumParola = parola;
+  oturumParolaYeri = yer;
+  isci("mesaj okuma", [is = oturumArka, no = ++oturumSira, h = ana ? ana : moPencere] {
+    is->cevap = cuzdanUcretli(std::move(is->girdi), is->kod, 0, [](const std::wstring&) { return false; });
+    PostMessageW(h, WM_APP + 17, (WPARAM)no, 0);
+  });
+  return true;
+}
+static void oturumTam(int no) { // WM_APP + 17
+  if (no != oturumSira || !oturumArka) return; // another one was begun, or the user has left the computer
+  const std::shared_ptr<OturumArka> is = std::move(oturumArka);
+  std::string parola;
+  parola.swap(oturumParola);
+  Silen parolaSil(parola), cevapSil(is->cevap);
+  const KasaYeri yer = oturumParolaYeri;
+  if (moVar() || baskaYer(yer)) return;
+  if (!oturumAc(is->cevap, is->kod, parola, yer)) return kayit("mesajlar gonderildikten sonra okunamadi, kod %lu", is->kod);
+  if (ozRenk != 1 || !ozPencere || !odaHazir || odaSonuyor || !(simdikiKasa() == yer)) return;
+  mesajListeKur(is->cevap, yer);
+  odaYenile();
+}
+static void oturumAyrildi() { // Windows is locked, the session was left, or it sleeps
+  oturumSira++;
+  sil(oturumParola);
+  oturumArka.reset();
+  moKapat(MO_AYRILDI);
+  oturumDagit();
+  if (!mesajVar) return;
+  MoHaber h; // nothing was open, and something stands there all the same
+  h.neden = MO_AYRILDI;
+  oturumBitti(h);
+}
+// msg-read and msg-send of the room without a password (cuzdanKomutu), with the answer that the short run would have written. The keys and the mouse are dropped meanwhile, as with every job; what ends the session is
 // heard at once
-static std::string oturumIsi(const std::vector<std::string>& kalan, const std::string& parola, DWORD& kod, const KasaYeri& yer) {
+static std::string oturumIsi(const std::vector<std::string>& kalan, DWORD& kod, const KasaYeri& yer) {
   kod = 1;
   const bool okuma = kalan[0] == "msg-read";
-  auto olmadi = [&](const char* neden) { return std::string(okuma ? "{\"hata\":\"" : "{\"tamam\":false,\"hata\":\"") + neden + "\"}\n"; };
-  if (!moAcik(yer)) {
-    if (parola.empty()) return olmadi("bitti");
-    oturumKapat(); // of another account, or one that is of no use any more: its texts go before the new ones come
-    if (!moAc(parola, yer)) return olmadi("surec");
-  }
+  auto olmadi = [&](const char* neden) { return std::string(okuma ? "{\"hata\":\"" : "{\"tamam\":false,\"hata\":\"") + neden + "\",\"enCok\":" + std::to_string(moEnCok) + "}\n"; };
+  if (!moAcik(yer)) return olmadi("bitti");
   OturumIs b;
   if (!okuma) b.kime = tamAdresi(kalan[1]);
   b.no = okuma ? moOku(true, GetTickCount64()) : moGonder(b.kime, kalan[2], GetTickCount64());
@@ -177,10 +263,19 @@ static std::string oturumIsi(const std::vector<std::string>& kalan, const std::s
   arkada([&] { WaitForSingleObject(b.bitti, INFINITE); }); // session.h ends whatever is silent for too long
   CloseHandle(b.bitti);
   kod = b.kod;
+  if (size_t i = 0; !okuma && kod && jsonCoz(jsonAlan(mesajSatiri(b.cevap, i), 0, "hata")) == "eski-cuzdan" && ozRenk == 1 && ozPencere) {
+    oturumEskiKime = kucukYaz(alanOku(ozAlan[0]));
+    odaYerlesim(); // the field for the password is there
+  }
   return std::move(b.cevap);
 }
 static void oturumBurada() { // the user types or clicks in the room
-  if (moHazir && odaHazir && oturumda()) moBurada(GetTickCount64());
+  if (!moHazir || !odaHazir) return;
+  if (odaAcikForm != (OZELLIK[1].parola[odaSekme] && oturumda())) { // another recipient
+    odaYerlesim();
+    odaYenile();
+  }
+  if (oturumda()) moBurada(GetTickCount64());
 }
 static void oturumYenile(bool yeniye) { // the room has opened, or something new is in the box: read again without being asked. yeniye: a notice leads there
   if (ozRenk != 1 || !ozPencere || !moAcik(simdikiKasa())) return;
@@ -195,12 +290,14 @@ static void oturumOnde() { // the conversation that is open got something while 
   for (size_t i : mesajKisi[odaAcikSatir].l)
     if (!mesajlar.l[i].giden && !kutuOkunduMu(mesajlar.l[i].zarf)) return konusmaOkundu();
 }
+static bool oturumSurer() { return oturumArka || (moVar() && !moHazir); }
 #ifdef JJ_DENETIM
 static void oturumDenemesi() { // for a trial that opens only a room: takes the lines and looks at the clock as the window of the picture does
   WNDCLASSW s{};
   s.hInstance = ornek;
   s.lpszClassName = L"JJOturumDenemesi";
   s.lpfnWndProc = [](HWND h, UINT m, WPARAM w, LPARAM l) -> LRESULT {
+    if (m == WM_APP + 17) return oturumTam((int)w), 0;
     if (m != WM_APP + 16 && m != WM_TIMER) return DefWindowProcW(h, m, w, l);
     if (m == WM_TIMER) moSaat(GetTickCount64());
     else moGeldi((int)w, l);

@@ -3267,6 +3267,7 @@ static std::wstring denemeDon; // check build: with the password typed this file
 static std::wstring denemeArada; // check build: stands in the last field when the wallet is at work
 static int denemeOda = -1; // check build: this room is opened while the wallet works for another one
 static void oturumDenemesi();
+static bool oturumSurer();
 static int ozellikDene(int renk, const std::wstring& png,
                        int bekle) { // check build: opens the room, after "bekle" ms writes stage and fields into one image (transparent places grey)
   if (sabit.empty()) {
@@ -3359,7 +3360,7 @@ static int ozellikDene(int renk, const std::wstring& png,
       bit = GetTickCount() + 90000;
       int bos = 0;
       while (GetTickCount() < bit && bos < 100) {
-        bos = isimSuruyor ? 0 : bos + 1;
+        bos = isimSuruyor || oturumSurer() ? 0 : bos + 1;
         while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
           TranslateMessage(&m);
           DispatchMessageW(&m);

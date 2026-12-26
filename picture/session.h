@@ -25,7 +25,7 @@ struct MoIs { // a line of ours that has no last answer yet
   MoHaber h;                       // a reading comes in several lines
   size_t gelen = 0;
 };
-static const ULONGLONG MO_ACILIS = 120000, MO_SUSKUN = 90000, MO_BURADA_ARA = 60000;
+static const ULONGLONG MO_ACILIS = 120000, MO_SUSKUN = 100000, MO_BURADA_ARA = 60000;
 static const size_t MO_SATIR = 1 << 20, MO_OKUMA = 16 << 20, MO_BORU = 256 << 10; // one line of the program, one whole reading, and what the pipe to it holds: we never wait for it
 static HANDLE moYaz = nullptr, moGrup = nullptr;
 static int moNesil = 0, moNo = 0;
@@ -35,7 +35,8 @@ static ULONGLONG moKullanim = 0;   // when we last said that the user is there
 static KasaYeri moYeri;            // the wallet that it was opened for
 static std::string moAdres, moKutu;
 static long long moBiter = 0, moBosluk = 0;
-static int moEnCok = 0;            // the longest text, in bytes; a guide, the program decides
+static int moEnCok = 0;            // the longest text, in bytes
+static bool moEskiAnahtar = false; // the mailbox had named an older key: what lies under it is in a reading with the password only, and every reading here says that there is more
 static std::deque<MoIs> moIsler;
 static std::deque<MoHaber> moHaberler; // what has happened and the room has not taken yet; it may ask for the next thing or open another session while it takes them
 static void moSoyle(MoHaber h) { moHaberler.push_back(std::move(h)); }
@@ -84,6 +85,7 @@ static void moKapat(int neden, const std::string& kod = "", bool hicbiri = false
   moKutu.clear();
   moBiter = moBosluk = 0;
   moEnCok = 0;
+  moEskiAnahtar = false;
   kayit("mesaj oturumu kapandi, neden %d %s", neden, mesajKelime(kod) ? kod.c_str() : "");
   for (MoHaber& h : moHaberler) // a reading that was not shown yet goes with the session
     if (h.olan == MO_OKUNDU) {
@@ -160,7 +162,7 @@ static int moOku(bool kullanici, ULONGLONG simdi) { // kullanici: the user has a
   return moIste(MO_OKU, "\"oku\"");
 }
 static int moGonder(const std::string& kime, const std::string& metin, ULONGLONG simdi) { // kime: the whole address, the one that was shown
-  if (!tamAdres(kime) || metin.empty()) return 0;
+  if (!tamAdres(kime) || metin.empty() || (moHazir && metin.size() > (size_t)moEnCok)) return 0;
   std::string m = jsonMetin(metin), g;
   Silen mSil(m), gSil(g);
   g.reserve(m.size() + 200);
@@ -192,6 +194,7 @@ static bool moSatir(const std::string& s, ULONGLONG simdi, long long saat) {
     moBiter = jsonTam(d["biter"]);
     moBosluk = jsonTam(d["bosluk"]);
     moEnCok = jsonAdet(d["enCok"]);
+    moEskiAnahtar = d["eskiAnahtar"] == "true";
     if (!tamam || !tamAdres(moAdres) || (moKutu != "yeni" && moKutu != "eski" && moKutu != "yok" && moKutu != "bilinmiyor") || moBiter <= saat || moBiter - saat > 3660000 || moBosluk <= 0 || moEnCok <= 0) return false;
     moHazir = true;
     moSon = moKullanim = simdi;
@@ -201,6 +204,8 @@ static bool moSatir(const std::string& s, ULONGLONG simdi, long long saat) {
     moSoyle(std::move(h));
     return !moVar() || moVer();
   }
+  if (d["to"] == "null" && (d["hata"] == "\"uzun\"" || d["hata"] == "\"kayit\"") && !moIsler.empty() && std::count_if(moIsler.begin(), moIsler.end(), [](const MoIs& i) { return i.verildi; }) == 1)
+    d["to"] = std::to_string(moIsler.front().no); // it could not read which line that was: it is this one if no other is on its way
   if (moIsler.empty() || !moIsler.front().verildi || !tamMi(d["to"]) || jsonTam(d["to"]) != moIsler.front().no) return false; // it does one at a time, in the order in which it was asked
   moSon = simdi;
   MoIs& i = moIsler.front();
@@ -226,6 +231,7 @@ static bool moSatir(const std::string& s, ULONGLONG simdi, long long saat) {
     i.h.gidenEksik |= d["gidenEksik"] == "true";
     i.h.dahaVar |= d["dahaVar"] == "true";
     if (const int n = jsonAdet(d["enCok"])) moEnCok = n;
+    moEskiAnahtar |= d["eskiAnahtar"] == "true";
     if (const std::string k = jsonCoz(d["kutu"]); k == "yeni" || k == "eski" || k == "yok") moKutu = k;
     son = d["son"] == "true"; // without it a program that was stopped half way would look like a short list
     if (son) {
