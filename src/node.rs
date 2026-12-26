@@ -38,6 +38,7 @@ use crate::peers::{PeerSet, PeerSettings};
 use crate::headers::Id;
 use crate::chain::{name_end, name_taken, block_hash, block_hash_legacy, find_work, full, height_of, work_ok, name_price, rx_blob, rx_enough, sha, Config, State, Chain, BIND_BITS, UNIT, MIN_FEE, THRESHOLD, RX_NONCE_OFFSET};
 use serde_json::{json, Map, Value};
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -293,12 +294,14 @@ impl Rng {
 struct Turns { round: Vec<String>, about: HashMap<String, About>, longest: Duration, all_mute: bool }
 /// What is known of one peer. missed: how often in a row it did not give its block, `last_miss` the last time, `fetch_from` the end of its pause. mute: how often
 /// in a row it named no tip, slow: how often it took long over it since its last quick one, `ask_from` the end of the pause for either. useful: when it last gave a good block; a name alone is not worth anything, it costs nothing. awaited: its block, whose
-/// chain is being fetched
+/// chain is being fetched. ahead: how often in a row its block was from the future
 #[derive(Default)]
-struct About { missed: usize, last_miss: Option<Instant>, fetch_from: Option<Instant>, mute: usize, slow: usize, ask_from: Option<Instant>, useful: Option<Instant>, awaited: Option<String> }
+struct About { missed: usize, ahead: usize, last_miss: Option<Instant>, fetch_from: Option<Instant>, mute: usize, slow: usize, ask_from: Option<Instant>, useful: Option<Instant>, awaited: Option<String> }
 impl Turns {
     /// After the first time there is no pause: one request can always go wrong
     const PAUSES: [u64; 4] = [0, 60, 120, 120];
+    /// So many blocks from the future in a row, without a good one between them, are no miss
+    const AHEAD: usize = 2;
     /// No longer than this for a peer without a tip: what it said last counts for 90 seconds (`Node::live`)
     const MUTE: u64 = 60;
     /// After this long without another miss the next one is a first one again
@@ -354,6 +357,9 @@ impl Turns {
     }
     /// What came of asking for the block `tip`. None: it did not come. Some(None): taken; Some(Some(why)): what the node said to it (`serve_block`)
     fn asked(&mut self, peer: &str, tip: &str, came: Option<Option<&str>>, now: Instant) {
+        // Once, it is the clock of a miner. A block from the future is refused before its work is looked at, so it costs nothing to make a new one each time. If the own
+        // clock is behind, no peer is of use, and then a pause means nothing (`may_fetch`)
+        let again = came == Some(Some("time-ahead")) && { let a = self.about.entry(peer.into()).or_default(); a.ahead += 1; a.ahead > Self::AHEAD };
         match came {
             Some(None) => self.served(peer, now),
             // the blocks before it are being fetched: when it is here, it was a good one
@@ -361,7 +367,7 @@ impl Turns {
             // This node ends, or its clock is behind the one of the miner, or the block came from somebody else in the meantime (then only the hash in the
             // answer was looked at, and anybody can write that): it says nothing about the peer
             // It has its turn now, or waits for it: what came of that is told at the end of the turn
-            Some(Some("closed" | "time-ahead" | "exists" | "in-turn")) => {}
+            Some(Some("closed" | "time-ahead" | "exists" | "in-turn")) if !again => {}
             _ => {
                 let a = self.about.entry(peer.into()).or_default();
                 if a.last_miss.map_or(true, |t| now.saturating_duration_since(t) >= Self::FORGOTTEN) { a.missed = 0; }
@@ -376,7 +382,7 @@ impl Turns {
         let a = self.about.entry(peer.into()).or_default();
         // it was paused in this very turn, for the slow tip before the block
         if a.mute == 0 && !other { a.ask_from = None; }
-        (a.missed, a.last_miss, a.fetch_from, a.useful, a.awaited) = (0, None, None, Some(now), None);
+        (a.missed, a.ahead, a.last_miss, a.fetch_from, a.useful, a.awaited) = (0, 0, None, None, Some(now), None);
     }
 }
 impl About { fn of_use(&self, now: Instant) -> bool { self.useful.map_or(false, |t| now.saturating_duration_since(t) < Turns::USEFUL) } }
@@ -392,10 +398,37 @@ const MARGIN: i64 = 1000;
 /// Is our newest block so old that the node had better not mine on it yet (`Node::hold`)? A block made now is new, and the ceiling is then hardly more than `MARGIN`
 /// above it: if the network is further ahead than that, this node never follows it again. Half of `MARGIN`, because a network can be quicker than planned
 fn is_old(passed: i64, block_time: f64) -> bool { passed as f64 > (MARGIN / 2) as f64 * block_time.max(1.0) }
-/// `block_of` gives an answer twice its 3 seconds: if it took so long and did not come, something came all the time, or the line is slow
+/// The thread that asks all peers for their tips waits so long for a block, with everything before the answer: if it did not come by then, something came all the time, or the line is slow
 const SLOW_BLOCK: Duration = Duration::from_secs(6);
-/// A block by its hash from a peer; None if the peer does not give it, or gives something else
-fn block_of(peer: &str, hash_: &str) -> Option<Value> { peer_json(&format!("{}/block/{}", peer, hash_), 3000).filter(|b| b["hash"].as_str() == Some(hash_)) }
+/// A block by its hash from a peer; None if the peer does not give it until `end`, or gives something else
+fn block_of(peer: &str, hash_: &str, end: Instant) -> Option<Value> { peer_http::json_until(&format!("{}/block/{}", peer, hash_), end).filter(|b| b["hash"].as_str() == Some(hash_)) }
+/// The time that one peer has for its votes: the list and the blocks named in it together. The signatures are handed on before a block is asked for, and a block
+/// that needs longer is fetched after the tip is named (`Turns`)
+struct VoteTime { left: Cell<Duration> }
+impl VoteTime {
+    const MOST: Duration = Duration::from_secs(10);
+    fn new() -> VoteTime { VoteTime { left: Cell::new(Self::MOST) } }
+    fn spend<T>(&self, ask: impl FnOnce(Instant) -> T) -> T {
+        let begin = Instant::now();
+        let r = ask(begin + self.left.get());
+        self.left.set(self.left.get().saturating_sub(begin.elapsed()));
+        r
+    }
+}
+/// Whom to ask next for votes: by chance, but one that took long over it is left out for a minute, as long as there is another one
+#[derive(Default)]
+struct VotePeers { rest: HashMap<String, Instant> }
+impl VotePeers {
+    const SLOW: Duration = Duration::from_secs(5);
+    const REST: Duration = Duration::from_secs(60);
+    fn next_(&mut self, peers: &[String], r: &mut Rng, now: Instant) -> Option<String> {
+        self.rest.retain(|p, t| *t > now && peers.contains(p));
+        let mut l: Vec<&String> = peers.iter().filter(|p| !self.rest.contains_key(*p)).collect();
+        if l.is_empty() { l = peers.iter().collect(); }
+        if l.is_empty() { None } else { Some(l[(r.next_() % l.len() as u64) as usize].clone()) }
+    }
+    fn took(&mut self, peer: &str, time: &VoteTime, now: Instant) { if time.left.get() <= VoteTime::MOST - Self::SLOW { self.rest.insert(peer.into(), now + Self::REST); } }
+}
 
 /// Votes for so many blocks are in one answer of `/finality-votes`; whoever sends more is not read further
 const VOTES_LISTED: usize = 4;
@@ -3022,7 +3055,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                 // This thread waits a few seconds for the block. If something came all that time, or the block is here already, the peer has its turn: that has a
                 // thread of its own, and as much time as the line needs
                 let begin = Instant::now();
-                let came = if fetching1.lock().unwrap().has(&tip) { None } else { Some(block_of(&peer, &tip)) };
+                let came = if fetching1.lock().unwrap().has(&tip) { None } else { Some(block_of(&peer, &tip, begin + SLOW_BLOCK)) };
                 if let (None, _) | (Some(None), true) = (&came, begin.elapsed() >= SLOW_BLOCK) {
                     if let Some(height) = answer.as_ref().and_then(height_of) {
                         let (g, a) = mpsc::channel();
@@ -3054,12 +3087,15 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
         if d.finality_on {
             let (main2, peers2, busy2, finality_height2, tip2) = (main_.clone(), common_peers.clone(), d.busy.clone(), finality_height.clone(), tip_height.clone());
             std::thread::spawn(move || {
-                let mut r = Rng::new_();
+                let (mut r, mut turns) = (Rng::new_(), VotePeers::default());
                 loop {
                     std::thread::sleep(Duration::from_millis(2000));
-                    let peer = match pick(&peers2, &mut r) { Some(e) => e, None => continue };
-                    let list = peer_json(&format!("{}/finality-votes?after={}", peer, finality_height2.load(Ordering::Relaxed)), 3000).and_then(|v| v.as_array().cloned()).unwrap_or_default();
-                    votes_from(&main2, &peer, &list, &busy2, &tip2, |h| block_of(&peer, h));
+                    let l = peers2.lock().unwrap().clone();
+                    let Some(peer) = turns.next_(&l, &mut r, Instant::now()) else { continue };
+                    let (time, url) = (VoteTime::new(), format!("{}/finality-votes?after={}", peer, finality_height2.load(Ordering::Relaxed)));
+                    let list = time.spend(|end| peer_http::json_until(&url, end)).and_then(|v| v.as_array().cloned()).unwrap_or_default();
+                    votes_from(&main2, &peer, &list, &busy2, &tip2, |h| time.spend(|end| block_of(&peer, h, end)));
+                    turns.took(&peer, &time, Instant::now());
                 }
             });
         }
@@ -3725,6 +3761,17 @@ mod tests {
         for why in ["hash", "bad-pow", "settled", "time-far-ahead"] { assert_eq!(paused(Some(Some(why))), (true, 2), "refused: {why}"); }
         assert_eq!(paused(Some(None)), (false, 0), "a good one starts anew");
         for why in ["time-ahead", "closed", "exists", "unknown-parent", "in-turn"] { assert_eq!(paused(Some(Some(why))), (false, 1), "{why} says nothing about the peer"); }
+        // one block from the future after the other: from the third on it is a miss like any other, until it gives a good one
+        let mut t = Turns::new(600_000);
+        t.served("good", now);
+        for (missed, may) in [(0, true), (0, true), (1, true), (2, false)] { t.asked("x", "h", Some(Some("time-ahead")), now); assert_eq!((t.about["x"].missed, t.may_fetch(&l, "x", now)), (missed, may)); }
+        t.served("x", now);
+        t.asked("x", "h", Some(Some("time-ahead")), now);
+        assert!(t.about["x"].missed == 0 && t.may_fetch(&l, "x", now));
+        // the own clock is behind: nobody has given a good block, and all are asked
+        let mut t = Turns::new(600_000);
+        for p in ["x", "good"] { for _ in 0..5 { t.asked(p, "h", Some(Some("time-ahead")), now); } }
+        assert!(l.iter().any(|p| t.may_fetch(&l, p, now)));
         // the chain below it is fetched: its block is remembered, and when it is here, the peer has served it
         let mut t = Turns::new(600_000);
         t.asked("x", "h", None, now);
@@ -3828,6 +3875,25 @@ mod tests {
         assert!(round(&mut t, &l, &mut r, now) == "liar slow" && t.all_mute);
         t.spoke("slow");
         assert!(!t.all_mute && t.about["liar"].ask_from.is_none());
+    }
+    #[test]
+    fn one_time_for_a_list_of_votes_and_its_blocks() {
+        let (now, l, mut r) = (Instant::now(), list_of("slow quick"), Rng(7));
+        let time = VoteTime::new();
+        let first = time.spend(|end| { std::thread::sleep(Duration::from_millis(300)); end });
+        let second = time.spend(|end| end.saturating_duration_since(Instant::now()));
+        assert!(first > now + VoteTime::MOST - SEC(1) && second <= VoteTime::MOST - Duration::from_millis(300), "{second:?}");
+        let used = |s: u64| VoteTime { left: Cell::new(VoteTime::MOST.saturating_sub(SEC(s))) };
+        let mut t = VotePeers::default();
+        let mut asked = |t: &mut VotePeers, l: &[String], at: Instant| { let mut a: Vec<String> = (0..60).filter_map(|_| t.next_(l, &mut r, at)).collect(); a.sort(); a.dedup(); a.join(" ") };
+        t.took("slow", &used(4), now);
+        assert_eq!(asked(&mut t, &l, now), "quick slow");
+        t.took("slow", &used(5), now);
+        assert_eq!((asked(&mut t, &l, now + SEC(59)), asked(&mut t, &l[..1], now)), ("quick".into(), "slow".into()));
+        assert_eq!(asked(&mut t, &l, now + SEC(60)), "quick slow");
+        // all are slow: the own line, and all are asked
+        for p in ["slow", "quick"] { t.took(p, &used(10), now); }
+        assert_eq!((asked(&mut t, &l, now), asked(&mut t, &[], now)), ("quick slow".into(), String::new()));
     }
     #[test]
     fn a_paused_peer_is_asked_when_no_other_is_of_use() {
