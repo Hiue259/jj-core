@@ -15,6 +15,22 @@ const NEW_PER_ROUND: usize = 5;
 const LOOKS_PER_ROUND: usize = 20;
 const LOOK_AGAIN: Duration = Duration::from_secs(60);
 
+/// The node was started with `--offers 0`. Only the board is missing there: swaps go on
+pub(super) const NO_OFFERS: &str = "this node carries no offers: agree by hand (swap-ask, swap-lock, swap-pay), or use another node";
+/// What a node answers when it is asked for its offers
+pub(super) fn ask_board(node_: &str) -> Outcome<Value> {
+    // a refusal has its reason in the answer (`get_json` gives none)
+    let (code, b) = crate::client::request("GET", &format!("{}/offers", node_), None, 5000).unwrap_or_default();
+    let v: Value = serde_json::from_slice(&b).unwrap_or_default();
+    match v["hata"].as_str() {
+        Some("no-offers") => Err(NO_OFFERS.into()),
+        Some("swaps") => Err("this JJ network has no swaps yet, so there are no offers.".into()),
+        _ if code == 200 => Ok(v),
+        _ => Err(format!("cannot reach node: {}", node_)),
+    }
+}
+/// None of the nodes that this one talks to carries offers: what is on its board was posted there, and nobody elsewhere sees it
+pub(super) fn none_carries(v: &Value) -> bool { v["peers"].as_i64().map_or(false, |n| n > 0) && v["carrying"] == 0 }
 // ---------------------------------------------------------------- the own offers
 pub(super) fn post_offer(node_: &str, p: &Posted) -> Outcome<()> {
     let v = send_to(&format!("{}/offer", node_), &p.json()).ok_or_else(|| format!("cannot reach node: {}", node_))?;
@@ -23,6 +39,7 @@ pub(super) fn post_offer(node_: &str, p: &Posted) -> Outcome<()> {
         "balance" => "there are not enough JJ at this address for all that you offer. Nothing was posted.".into(),
         "full" => "the board is full. Try again later.".into(),
         "swaps" => "this JJ network has no swaps yet, so there are no offers.".into(),
+        "no-offers" => NO_OFFERS.into(),
         n => format!("the node did not take the offer: {}", n),
     })
 }
@@ -57,6 +74,7 @@ fn tell(node_: &str, t: &Value) -> Outcome<Outcome<()>> {
         "full" => "too many people are taking offers at the moment, or this one, or you have taken five. Try again in twenty minutes, or agree by hand: swap-ask, swap-lock, swap-pay.".into(),
         "balance" => "there are not enough JJ at your address for this.".into(),
         "swaps" => "this JJ network has no swaps yet, so there are no offers.".into(),
+        "no-offers" => NO_OFFERS.into(),
         "declined" => "the maker has declined you for this offer. Take another one, or wait until the maker changes it.".into(),
         "time" => "the clock of this computer is ahead. Set it right and try again.".into(),
         "expired" => "it took too long: twenty minutes are over.".into(),
@@ -191,7 +209,10 @@ impl Desk<'_> {
         let answer = crate::client::request("GET", &format!("{}/takes/{}", self.node_, me), None, 5000).and_then(|(_, b)| serde_json::from_slice::<Value>(&b).ok()).unwrap_or_default();
         // A node that does not answer, or not with a list, has not said that it holds nothing: then everything stays as it is. A network without swaps has none
         let silent = !answer["takes"].is_array() && answer["hata"] != "swaps";
-        if silent { open += 1; talk.say("node", "", "Your JJ node does not answer. What is open here stays open, and this program asks again."); } else { talk.said.remove("node"); }
+        // a node without a board does not know either what became of a take; but it will not say it later, so nothing is asked for here on the strength of one
+        let none = answer["hata"] == "no-offers";
+        if none { if watch || kept.iter().any(|k| self.before_payment(k)) || !talk.waits.is_empty() { talk.say("board", "", "This node carries no offers, so no take and no answer to one can come through it. What is locked goes on. To wait for one, use another node."); } }
+        else if silent { open += 1; talk.say("node", "", "Your JJ node does not answer. What is open here stays open, and this program asks again."); } else { talk.said.remove("node"); }
         let list = answer["takes"].as_array().cloned().unwrap_or_default();
         let nos: Vec<Value> = answer["declined"].as_array().cloned().unwrap_or_default();
         let mut waiting: Vec<(String, Option<Take>, Step)> = Vec::new();
@@ -300,7 +321,7 @@ impl Desk<'_> {
             talk.questions.push(Question { number: talk.count, key, take, step, fee });
         }
         // the node says nothing: a question from the board stays until its time is over or this wallet has said yes to it
-        if silent { for q in &talk.questions { if q.take.as_ref().map_or(false, |t| t.until() > now && !locked(t) && !kept.iter().any(|k| k.notes.get("take") == Some(&json!(t.id())))) { alive.insert(q.key.clone()); } } }
+        if silent && !none { for q in &talk.questions { if q.take.as_ref().map_or(false, |t| t.until() > now && !locked(t) && !kept.iter().any(|k| k.notes.get("take") == Some(&json!(t.id())))) { alive.insert(q.key.clone()); } } }
         for q in talk.questions.iter().filter(|q| !alive.contains(&q.key)) { out!(self, "{}  Number {} is not open any more.", date_text(now), q.number); }
         talk.questions.retain(|q| alive.contains(&q.key));
         // an own offer that stands is a reason to stay on
