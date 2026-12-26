@@ -971,9 +971,19 @@ def swaps(p, node, mine):
     gone(p, DESK)
 
 
+def password(p, o):
+    """typed where it is asked for: not in the room of messages while they are open"""
+    if user.IsWindowVisible(user.GetDlgItem(o, PASS)):
+        fill(p, o, PASS, PASSWORD, 'password')
+
+
+def stays_open(p, o):
+    step(p, 'the messages stay open: no password is asked for any more', lambda: not user.IsWindowVisible(user.GetDlgItem(o, PASS)), 90)
+
+
 def read_box(p, o):
     tab(p, o, 1, 'inbox')
-    fill(p, o, PASS, PASSWORD, 'password')
+    password(p, o)
     press(p, o, MAIN, 'read')
     d = user.GetDlgItem(o, PASS)
     step(p, 'the inbox is read, and the password is gone from its field', lambda: text_of(d, 0xE, 0, None) == 0, 90)
@@ -1003,6 +1013,8 @@ def letters(p, node, n, mine, count, fields):
     tab(p, o, 1, 'inbox')
     main_button(p, o, 'the inbox, without the password')
     read_box(p, o)
+    if n == 1:
+        stays_open(p, o)
     before = node.status()[count]
     # the picture counts every eight seconds, and what it has not counted when the box is read stays unread
     counted = lambda: len(re.findall({1: r'(?:okunmamis|inbox:) [1-9]', 2: r'(?:okunmamis|inbox:) .*, [1-9]\d* (?:unread )?mail'}[n], written()))  # noqa: E731
@@ -1010,7 +1022,7 @@ def letters(p, node, n, mine, count, fields):
     tab(p, o, 0, 'write')
     for i, t in enumerate([mine, *fields]):
         fill(p, o, FIELD + i, t, f'field {i + 1}')
-    fill(p, o, PASS, PASSWORD, 'password')
+    password(p, o)
     press(p, o, MAIN, 'send')
     step(p, 'the node has it', lambda: node.status().get(count, 0) > before, 90)
     answers(p, 'after sending')
@@ -1156,13 +1168,13 @@ def to_a_name(p, node, mine, other):
     before = count()
     for i, t in enumerate((MEANWHILE, 'to a name')):
         fill(p, o, FIELD + i, t, f'field {i + 1}')
-    fill(p, o, PASS, PASSWORD, 'password')
+    password(p, o)
     press(p, o, MAIN, 'send')
     says(p, 'it shows whose name that is', {'tr': f'{MEANWHILE} şu adres:\n', 'en': f'{MEANWHILE} is this address:\n'}[language] + mine)
     step(p, 'and asks for the password again', lambda: text_of(user.GetDlgItem(o, PASS), 0xE, 0, None) == 0)
     time.sleep(4)
     c.said(count() == before, 'nothing was sent yet', f'{before} {count()}')
-    fill(p, o, PASS, PASSWORD, 'password')
+    password(p, o)
     press(p, o, MAIN, 'send')
     step(p, 'the node has it', lambda: (count() or 0) > before, 90)
     read_box(p, o)
