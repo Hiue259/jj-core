@@ -1167,7 +1167,7 @@ def to_a_name(p, node, mine, other):
     step(p, 'the node has it', lambda: (count() or 0) > before, 90)
     read_box(p, o)
     list_has_lines(p, o, 'something stands in the inbox')
-    opened_letter(p, o, 'to a name')
+    opened_talk(p, o, mine, 'to a name')
     c.said(count() == before + 1, 'exactly one message was sent', f'{before} {count()}')
     leave(p, o)
 

@@ -211,6 +211,13 @@ static void mesajListeKur(const std::string& c, const KasaYeri& yer) { // the an
   odaListeTur = "msg-read";
   odaListeBas = 0;
   const std::string kim = oldu && mesajYeri == yer ? mesajAcikKim() : "";
+  if (oldu && mesajVar && mesajYeri == yer) { // an empty name can be one that the node did not say in time: the one that is known stays
+    std::map<std::string, std::wstring> ad;
+    for (const Mesaj& m : mesajlar.l)
+      if (m.imza && !m.ad.empty()) ad[m.kisi] = m.ad;
+    for (Mesaj& m : o.l)
+      if (m.imza && m.ad.empty() && ad.count(m.kisi)) m.ad = ad[m.kisi];
+  }
   mesajSil();
   odaListeSil();
   odaAcikSatir = -1;
