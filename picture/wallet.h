@@ -436,7 +436,7 @@ static const Ceviri HATA_CUMLE[] = {
     {"file not found: *", "Dosya okunamadı: {1}"},
     // a file with the 24 words that is refused. wallet_cli.rs, mnemonic_from_file; nothing of the file is in these
     {"line * of the file holds something that is neither a word of the list nor a number from 1 to 24*",
-     "Dosyanın {1}. satırında listedeki kelimelerden ya da 1-24 arası sayılardan olmayan bir şey var: başlık, not, görünmeyen bir işaret ya da yanlış yazılmış bir kelime. O satırı yeniden yaz."},
+     "Dosyanın {1}. satırında listedeki kelimelerden ya da 1-24 arası sayılardan olmayan bir şey var: başlık, not, görünmeyen bir işaret ya da yanlış yazılmış bir kelime. Başlığı ya da notu sil; kelimeyse o satırı yeniden yaz."},
     {"the file holds fewer than 24 words*",
      "Dosyada 24 kelimeden az var. Cüzdanın 24 kelimesinin hepsi dosyada olmalı."},
     {"the file holds more than 24 words*",
@@ -455,7 +455,6 @@ static const Ceviri HATA_CUMLE[] = {
      "Dosyadaki 24 kelime birbirini tutmuyor: biri yanlış ya da sıra başka. Sütunlardan yazdıysan sıra yukarıdan aşağı da olabilir, soldan sağa da. Tahmin etme; yazdığın kâğıda bak."},
     {"the file is not plain text in UTF-8*",
      "Dosya düz metin (UTF-8) değil. Word gibi bir programın belgesi okunmaz; kelimeleri düz metin olarak kaydet."},
-    {"no valid 24 words found in the file*", "Dosyada geçerli 24 kelime bulunamadı (kelimeler eksiksiz ve sırayla olmalı)."},
     {"wrong number of words", "Kelime sayısı yanlış; 24 kelime olmalı."},
     {"the words do not match (bad checksum)", "Kelimeler birbirini tutmuyor; biri yanlış ya da sırası karışmış."},
     {"a word is not in the list", "Kelimelerden biri listede yok."},
@@ -485,6 +484,7 @@ static const Ceviri HATA_CUMLE[] = {
     {"node rejected the payment: *", "Düğüm ödemeyi kabul etmedi: {k1}."},
     {"node rejected it: *", "Düğüm kabul etmedi: {k1}."},
     {"node rejected the file: *", "Düğüm dosyayı kabul etmedi: {k1}."},
+    {"node rejected the file *: *", "Düğüm {1} dosyasını kabul etmedi: {k2}."},
     {"node rejected the site: *", "Düğüm siteyi kabul etmedi: {k1}."},
     {"node rejected the mail: *", "Düğüm maili kabul etmedi: {k1}."},
     {"node rejected the message: *", "Düğüm mesajı kabul etmedi: {k1}."},
@@ -539,6 +539,7 @@ static const Ceviri SONUC_CUMLE[] = {
     {"no messages", "Mesaj yok."},
     {"no mail in the mailbox", "Kutuda mail yok."},
     {"your mailbox is open. Your mail address: *", "Posta kutun açık. Mail adresin: {1}"},
+    {"Your site is live (1 file, * KB). Address: *", "Siten yayında (1 dosya, {1} KB). Adresi: {2}"},
     {"Your site is live (* files, * KB). Address: *", "Siten yayında ({1} dosya, {2} KB). Adresi: {3}"},
     {"Your page is live. Address: *", "Sayfan yayında. Adresi: {1}"},
     {"You have no name yet. *", "Henüz ismin yok. Bir isim yaz, parolanı gir, al."},
@@ -630,7 +631,10 @@ static void cokmeKaydi(const std::string& komut, const std::string& c, DWORD kod
   if (kod <= 3) kayit("cuzdan: %s olmadi: cikis kodu %lu, %d karakter cikti", komut.c_str(), kod, (int)c.size());
 }
 // the whole output. Lines of lists (accounts, names, messages and mail) stay as they are: odaListeKur reads them; the text of messages and mail is not touched.
-static std::string turkceCikti(const std::string& komut, const std::string& c, DWORD kod) {
+// belirsiz: nobody knows whether it went: the wallet says so, or it was stopped, or it ended without a word. For what goes out once and cannot be taken back; a purchase is known to the wallet, which goes on with it
+static std::string turkceCikti(const std::string& komut, const std::string& c, DWORD kod, bool* belirsiz = nullptr) {
+  const bool gider = kod && (komut == "send" || komut == "name-transfer" || komut == "msg-send" || komut == "mail-send");
+  bool bilinmez = gider && kod == 998;
   const bool kayit = !kod && (komut == "msg-read" || komut == "mail-read" || komut == "history");
   std::string s, o;
   size_t i = 0;
@@ -645,6 +649,7 @@ static std::string turkceCikti(const std::string& komut, const std::string& c, D
       continue;
     }
     if (l.empty() || l.rfind("Keystore password", 0) == 0 || l.rfind("Type the password again", 0) == 0) continue;
+    bilinmez |= gider && l.rfind("ERROR: NOT KNOWN: ", 0) == 0;
     if (l.rfind("ERROR: ", 0) == 0) s += "HATA: " + hataTurkce(l.substr(7)) + "\r\n";
     else if ((kod >= 998 && l.rfind("HATA: ", 0) == 0) /* our own (calistirIs) */ || (komut == "balance" && (l.rfind("account ", 0) == 0 || l.rfind("chain height", 0) == 0)) ||
              (komut == "names" && l.find(".jj  (account ") != std::string::npos) || (komut == "address" && l.rfind("jj1", 0) == 0))
@@ -655,10 +660,12 @@ static std::string turkceCikti(const std::string& komut, const std::string& c, D
   }
   if (s.empty() && kod) {
     cokmeKaydi(komut, c, kod);
-    s = komut == "send" || komut == "name-transfer" || komut == "name-register" // it can have ended after the node took it
+    bilinmez |= gider;
+    s = gider || komut == "name-register" // it can have ended after the node took it
             ? D("HATA: Cüzdan programı sonucu söylemeden kapandı. Bir şeyin gönderilip gönderilmediği bilinmiyor; yeniden denemeden önce Hareketler'e bak.\r\n")
             : D("HATA: İş tamamlanamadı; ayrıntısı günlükte.\r\n");
   }
+  if (belirsiz) *belirsiz = bilinmez;
   return s;
 }
 static int olc(int v) { return MulDiv(v, GetDpiForSystem(), 96); }
