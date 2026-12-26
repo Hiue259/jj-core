@@ -83,8 +83,8 @@ fn nothing_passes_through_it() {
 
     n.start(0, &ends, &["--offers", "1"]);
     until("the offer comes through", 60, || n.get(2, "/offers")["offers"].as_array().map_or(false, |l| l.len() == 1));
-    let v = n.get(2, "/offers");
-    assert_eq!((&v["peers"], &v["carrying"]), (&json!(1), &json!(1)));
+    // the offer is sent without being asked for, and can be here before the next tip of the one that sent it
+    until("its tip says so too", 60, || { let v = n.get(2, "/offers"); v["peers"] == 1 && v["carrying"] == 1 });
 }
 
 /// A peer that writes down what it is asked. It says that it carries no offers: from then on nobody sends it one, or asks for one, until it says otherwise
