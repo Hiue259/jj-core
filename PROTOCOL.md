@@ -304,11 +304,11 @@ an older one of the same account shows messages from a session as "signature inv
 
     {"tamam":true,"biter":<ms>,"bosluk":<ms>,"enCok":…,"kutu":…,"adres":…,"eskiAnahtar":…}      or      {"tamam":false,"hata":"<code>"}
 
-`biter`: the session ends then. `bosluk`: or after so long without use. `eskiAnahtar`: true if the mailbox that the node had before this opening named neither the key of this epoch nor the one of the epoch before (see `oku`).
-`kutu` as above, also `bilinmiyor`: the session can be used all the same. The codes: `parola`, `kasa`, `dugum`, `ag` as above; `kayit`, also for a record in one line that cannot be read, if `"msg-room"` stands in it (with
-any other the wallet waits for the end of the input); `saat`: the clock of this computer is off, and no permission is signed by it; and `surec`: the second process could not be started.
+`biter`: the session ends then. `bosluk`: or after so long without use. `eskiAnahtar`: true if messages of the last days may lie under a key that the session does not have (see `oku`).
+`kutu` as above, also `bilinmiyor`: the session can be used all the same, and `eskiAnahtar` false means then that it is not known. The codes: `parola`, `kasa`, `dugum`, `ag` as above; `kayit`, also for a record in one line that cannot be read, if `"msg-room"` stands in it (with
+any other the wallet waits for the end of the input); `saat`: the clock of this computer is more than an hour away from the one of the node or of its peers, and no permission is signed by it (if `/time` gives no answer there is nothing to compare with, and the session begins); and `surec`: the second process could not be started.
 
-The first process opens the keystore, makes a random key, lets the account permit it for this hour, wipes the seed and the account key, starts a second process and ends. The second one goes on with the same input and output. It has the new key,
+The first process opens the keystore, makes a random key, lets the account permit it for this hour, lets go of the seed and the account key, starts a second process and ends within seconds. The second one goes on with the same input and output. It has the new key,
 the permission and the mailbox secrets of this epoch and the one before, handed over through a pipe of its own; not the password, the words, the seed or the account key. So it can write and read
 messages, and can neither pay nor give another permission. The session is over when the output ends, not when the first process does. Whoever starts the first process hands on the three standard handles and no other: on Windows the second one would inherit it.
 
@@ -317,15 +317,15 @@ looked at.
 
 | Question | Answer |
 |---|---|
-| `{"nr":1,"is":"oku"}` | the lines of `msg-read --as lines`, each with `to`; `hata` `dugum` if the node did not answer. It begins with the newest day each time and has 50 seconds, 40 of them for what came in, and 5 more for all names; `msg-read` has more. Only the keys of the present and the previous epoch are asked with: what was sealed to an older one, or to the constant one, is in `msg-read` only. With `eskiAnahtar`, `dahaVar` is therefore true in every reading of this session: read once with `msg-read`. The next session does not say it again, since by then the mailbox names the new key |
+| `{"nr":1,"is":"oku"}` | the lines of `msg-read --as lines`, each with `to`; `hata` `dugum` if the node did not answer. It begins with the newest day each time and has 50 seconds, 40 of them for what came in, and 5 more for all names; `msg-read` has more. Only the keys of the present and the previous epoch are asked with: what was sealed to an older one, or to the constant one, is in `msg-read` only. The last line has `eskiAnahtar` too, since a session can find it out later. While it is true, `dahaVar` is true: read once with `msg-read`. It is true while the mailbox names an epoch older than these two, or a later one, as published or, in `onceki`, as replaced so late that messages can still be there; a wallet cannot tell when in an epoch a key was replaced, so it can be true for nothing. The constant key cannot be named in `onceki`: that it was published is said by the one session whose opening replaces it, and not at all if another command replaced it |
 | `{"nr":2,"is":"gonder","kime":"<address, 88 hex digits>","metin":"…"}` | first `{"to":2,"tamam":true,"alici":…,"zaman":…}` when the node holds the message, then `{"to":2,"kopya":…,"id":…}`; or one `{"to":2,"hata":"<code>"}` |
 | `{"nr":3,"is":"burada"}` | `{"to":3,"tamam":true}`: the user is there |
-| `{"nr":4,"is":"bitir"}` | none, the session ends |
+| `{"nr":4,"is":"bitir"}` | none, the session ends, when its turn comes: what was asked before it is answered first, and a `gonder` among it goes out. To end at once, close the input |
 
 `kutu` in a reading is the one of the opening. As long as that is not `yeni`, the session looks again before each reading.
 
 The codes of `gonder` are those of `msg-send` (`uzun` with `enCok`), and two more, with which nothing went out: `eski-cuzdan` (the recipient's mailbox has no `izin1`: send this one with the password) and `bitti` (the session is about to end).
-A line that cannot be read gets `kayit`, and one that is not looked at `uzun` with `enCok`; `to` is null then. Neither ends the session. The next line of an answer comes within 90 seconds, or something is wrong. For a question that waits behind another one they begin when that one has had its last line.
+A line that is no JSON object with a whole number `nr` gets `kayit`, and one that is not looked at `uzun` with `enCok`; `to` is null then. One with an `is` that is none of these four gets `kayit` with its `nr`. None of them ends the session. The next line of an answer comes within 90 seconds, or something is wrong. For a question that waits behind another one they begin when that one has had its last line.
 
 Before the process ends by itself it prints `{"bitti":"<why>"}`: `bos` (15 minutes without `gonder` or `burada`; a reading does not count, and a line counts when it comes), `sure` (the hour is over), `istek` (`bitir`), `saat` (the
 clock was set back by more than a minute; by less, `gonder` can say `saat` for that long), `ag` (the node is on another network now; it is asked before every `oku` and `gonder`).
@@ -334,7 +334,7 @@ What an end means for a `gonder`:
 
 - A message that was already given to the node gets its first answer before `bitti`, for which the session waits up to 90 seconds after its time; if none comes by then, the answer is `bilinmiyor`. **So a `gonder` without a first answer when `bitti` comes did not go out**, also one that waited behind it.
 - After `tamam` without a line with `kopya` the message is sent, and whether there is a copy is not known.
-- The session also ends when its input closes, within three seconds and without a word. So does one whose output nobody reads, 30 seconds after its time. Where the output ends without `bitti`, a `gonder` without an answer is not known: it may have gone out.
+- The session also ends when its input closes, within three seconds and without a word. One whose output nobody reads ends 30 seconds after its time, or after those 90 seconds if a message was on its way. So the process, and with it the key, can be there for two minutes beyond `biter`. Where the output ends without `bitti`, a `gonder` without an answer is not known: it may have gone out.
 
 ## Epoch mailboxes and capabilities
 

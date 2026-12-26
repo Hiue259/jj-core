@@ -280,7 +280,7 @@ Not protected:
   account appeared and that a message followed, and can guess who wrote it. Reading once before you write (`msg-read`, `mailbox-open`) separates the two.
 - **A message posted again.** Anybody can take an envelope from a node and post it again. The wallet compares the signed time with the day it lies under and shows
   a message once: within its day a second post changes nothing, and one of the last hour of a day counts on the next day too; on a later day it is shown as "signature invalid". For mail there is no such rule.
-- **A session.** While the message room of the picture is open without the password, a process holds a random key that may sign messages of this account for an hour, and the mailbox secrets of
+- **A session.** While the message room of the picture is open without the password, a process holds a random key that may sign messages of this account for an hour (the process can stay two minutes longer, the permission does not), and the mailbox secrets of
   the present 30-day period and the one before. Whoever reads its memory can write messages that bear a time in that hour, and deliver them for as long as readers ask for that day, about eight
   days; and can open the messages and mail, received and sent, that nodes hold for those two keys, and new ones until the wallet publishes the key of the next period. They cannot pay, move a name, publish a mailbox or
   give such a permission: the account key was never in that process. They can also put messages into the list of what you sent, as if you had written them to somebody. Closing the session early takes nothing of this back:

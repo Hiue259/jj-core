@@ -161,8 +161,9 @@ impl Input {
 }
 
 /// The record of a program that calls the wallet (`JJ_INPUT=json`), and what came after its first line. Read past the buffer of `std::io::stdin`, which keeps
-/// what went through it and cannot be wiped. Every buffer here is.
+/// what went through it and cannot be wiped. Every buffer here is, and so is what a record held that is refused (`strict::json`).
 fn record() -> Outcome<(Value, Option<std::sync::mpsc::Receiver<String>>)> {
+    use crate::strict::wipe;
     use zeroize::Zeroizing;
     #[cfg(windows)]
     let handle = std::os::windows::io::AsHandle::as_handle(&std::io::stdin()).try_clone_to_owned();
@@ -194,10 +195,6 @@ fn record() -> Outcome<(Value, Option<std::sync::mpsc::Receiver<String>>)> {
     if g["kalan"].is_array() { return Ok((g, None)); }
     wipe(&mut g);
     Err("input is not JSON, or a key stands in it twice".into())
-}
-/// Every text in it: one of them is the password
-fn wipe(v: &mut Value) {
-    match v { Value::String(s) => zeroize::Zeroize::zeroize(s), Value::Array(l) => l.iter_mut().for_each(wipe), Value::Object(o) => o.values_mut().for_each(wipe), _ => {} }
 }
 
 // ---------------------------------------------------------------- the network fee
@@ -666,6 +663,8 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
     let offline = ["", "create", "restore", "words", "mnemonic", "address", "mine"].contains(&command.as_str());
     if !offline { if let Some(w) = plain_http_warning(&node_) { eprintln!("{}", w); } }
     let no: u32 = pick.get("account").and_then(|x| x.parse().ok()).unwrap_or(0);
+    // before the first question to the node
+    if command == "msg-room" && input.lines_.is_some() { session::watch(); }
     let net = Net::new(&node_, pick.get("expect-network"))?;
     if !offline && pick.contains_key("expect-network") { net.name()?; }
     // a keystore that does not belong to the node's network is refused here, before the password is asked
@@ -1231,7 +1230,6 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
         // messages without the password being asked again, for a program with a window: PROTOCOL.md, "A session"
         "msg-room" => {
             if input.lines_.is_none() { return Err("msg-room: only for a program that talks to it through a pipe (JJ_INPUT=json)".into()); }
-            session::watch();
             let unlocked = unlock(&mut input);
             for l in input.lines_.iter_mut().flatten() { zeroize::Zeroize::zeroize(l); }
             let (t, h) = unlocked?;

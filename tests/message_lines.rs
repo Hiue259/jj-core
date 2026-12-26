@@ -402,7 +402,11 @@ fn a_session() {
     let mut code = |v: Value| { let r = s.ask(v.clone()); assert_eq!(r["to"], v["nr"]); r["hata"].as_str().unwrap().to_string() };
     let gonder = |kime: &str, metin: &str| json!({ "nr": 7, "is": "gonder", "kime": kime, "metin": metin });
     assert_eq!(code(gonder(&b.address, "x")), "eski-cuzdan");
+    n.fake().boxes.remove(&b.address);
+    assert_eq!(code(gonder(&b.address, "x")), "kutu-yok");
     n.fake().boxes.insert(b.address.clone(), known);
+    n.fake().silent = vec![format!("/mailbox-of/{}", b.address)];
+    assert_eq!(code(gonder(&b.address, "x")), "dugum");
     for name in ["friend.jj", "", &b.jj()] { assert_eq!(code(gonder(name, "x")), "adres", "{name}"); }
     assert_eq!((code(gonder(&b.address, "")), code(gonder(&b.address, &"x".repeat(9_216))), code(json!({ "nr": 8, "is": "pay" }))), ("adres".into(), "uzun".into(), "kayit".into()));
     // what the node says of a message, as with `msg-send`
@@ -450,15 +454,23 @@ fn a_session_that_does_not_begin_or_ends() {
     // the clock of this computer is wrong: no permission is signed by it
     n.fake().peers = Some(8 * DAY_MS);
     assert_eq!(n.session(&a, PASSWORD).first, json!({ "tamam": false, "hata": "saat" }));
+    // also if the node does not say which mailbox it has
+    n.fake().silent = vec![format!("/mailbox-of/{}", a.address); 2];
+    assert_eq!(n.session(&a, PASSWORD).first, json!({ "tamam": false, "hata": "saat" }));
+    assert!(n.fake().silent.is_empty());
     n.fake().peers = None;
     // something after the record, and a record that cannot be read: an answer, although the pipe stays open
     let record = n.room_record(&a, PASSWORD);
     for bad in [format!("{record}\n{{}}"), record.replacen("{", "{\"sec\":{},", 1), record.replacen("{", "", 1)] {
-        let mut c = n.opener(&bad, Stdio::null());
-        let status = ended(&mut c, 20);
-        let mut out = String::new();
-        c.stdout.take().unwrap().read_to_string(&mut out).unwrap();
-        assert_eq!((went_well(status), serde_json::from_str::<Value>(&out).unwrap()), (false, json!({ "tamam": false, "hata": "kayit" })));
+        let mut s = Session::of(n.opener(&bad, Stdio::null()));
+        assert_eq!((s.first.clone(), s.line()), (json!({ "tamam": false, "hata": "kayit" }), None));
+        assert!(!went_well(ended(&mut s.child, 20)));
+    }
+    // no keystore there, and nobody at the address of the node
+    for (key, other, word) in [("keystore", n.dir.join("none.json").to_string_lossy().to_string(), "kasa"), ("node", "http://127.0.0.1:1".into(), "dugum")] {
+        let mut r: Value = serde_json::from_str(&record).unwrap();
+        r["sec"][key] = json!(other);
+        assert_eq!(Session::of(n.opener(&r.to_string(), Stdio::null())).first, json!({ "tamam": false, "hata": word }));
     }
     // whoever opened it is gone: so is the process, which held the other end of this output
     let mut s = n.session(&a, PASSWORD);
@@ -471,23 +483,24 @@ fn a_session_that_does_not_begin_or_ends() {
 fn a_session_ends_by_the_clock() {
     let (n, a, b) = net("clock");
     n.read(&b);
-    let mut s = Session::of(n.room(&a, 3_000));
+    let mut s = Session::of(n.room(&a, 10_000));
     assert_eq!(s.first["tamam"], true);
     assert_eq!((s.ask(json!({ "nr": 1, "is": "burada" }))["tamam"].clone(), s.line(), s.line()), (json!(true), Some(json!({ "bitti": "sure" })), None));
     assert!(went_well(ended(&mut s.child, 5)));
     // the node has the message and says so only after the end: that is said before the end is
-    n.fake().slow = Some(("/envelope", 8));
-    let (begun, mut s) = (std::time::Instant::now(), Session::of(n.room(&a, 5_000)));
+    n.fake().slow = Some(("/envelope", 20));
+    let (begun, mut s) = (std::time::Instant::now(), Session::of(n.room(&a, 15_000)));
     let first = s.ask(json!({ "nr": 1, "is": "gonder", "kime": b.address, "metin": "just in time" }));
-    assert!(first["to"] == 1 && first["tamam"] == true && begun.elapsed().as_secs() >= 8, "{first}");
+    assert!(first["to"] == 1 && first["tamam"] == true && begun.elapsed().as_secs() >= 20, "{first}");
     let rest: Vec<Value> = std::iter::from_fn(|| s.line()).collect();
     assert_eq!(rest.last(), Some(&json!({ "bitti": "sure" })));
     n.fake().slow = None;
     // the pipe is full, and nobody empties it
-    let mut c = n.room(&a, 3_000);
+    let (begun, mut c) = (std::time::Instant::now(), n.room(&a, 10_000));
     let mut input = c.stdin.take().unwrap();
     let wrote = std::thread::spawn(move || { for i in 0..40_000 { if writeln!(input, "{}", json!({ "nr": i, "is": "burada" })).is_err() { break; } } input });
-    ended(&mut c, 60);
+    // not by `bitti`, which nobody could write, but by the end for that
+    assert!(!went_well(ended(&mut c, 100)) && begun.elapsed().as_secs() >= 35, "{:?}", begun.elapsed());
     drop(wrote.join());
 }
 /// Nobody listens any more, and the node keeps the opener waiting: it ends all the same, and the seed with it. And its error output ends with it, not with the session
@@ -505,7 +518,10 @@ fn the_opener_does_not_stay() {
     drop(s);
     n.fake().boxes.clear();
     n.fake().slow = Some(("/mailbox-of", 100));
-    let mut c = n.opener(&n.room_record(&a, PASSWORD), Stdio::null());
+    let (begun, mut c, mut heard) = (std::time::Instant::now(), n.opener(&n.room_record(&a, PASSWORD), Stdio::null()), Session::of(n.opener(&n.room_record(&a, PASSWORD), Stdio::null())));
+    // with somebody who listens: the answer comes in time
+    assert_eq!((heard.first.clone(), heard.line()), (json!({ "tamam": false, "hata": "dugum" }), None));
+    assert!(begun.elapsed().as_secs() < 75);
     drop(c.stdout.take());
     assert!(!went_well(ended(&mut c, 80)));
 }
@@ -523,7 +539,9 @@ fn a_session_says_that_there_was_an_older_key() {
         assert!(n.send(&a, &b.jj(), "still there?")["tamam"] == true);
         let mut s = n.session(&b, PASSWORD);
         assert_eq!((&s.first["kutu"], &s.first["eskiAnahtar"]), (&json!("yeni"), &json!(true)));
-        for _ in 0..2 { let r = s.ask(oku.clone()); assert_eq!((&r["dahaVar"], &r["mesajlar"], &r["gosterilmeyen"]), (&json!(true), &json!([]), &json!(["c".repeat(88)]))); }
+        for _ in 0..2 { let r = s.ask(oku.clone()); assert_eq!((&r["dahaVar"], &r["eskiAnahtar"], &r["mesajlar"], &r["gosterilmeyen"]), (&json!(true), &json!(true), &json!([]), &json!(["c".repeat(88)]))); }
+        // The mailbox names the new key now, and the earlier one beside it: the next session says it too. The constant key has no number to be named by
+        assert_eq!(n.session(&b, PASSWORD).first["eskiAnahtar"], old != derive_mailbox(&b.seed, 0).1);
         // with the password it is there
         assert!(n.read(&b)["mesajlar"].as_array().unwrap().iter().any(|m| m["metin"] == "still there?"));
     }
@@ -539,7 +557,14 @@ fn a_session_says_that_there_was_an_older_key() {
     let mut s = n.session(&b, PASSWORD);
     assert_eq!(s.first["kutu"], "bilinmiyor");
     let r = s.ask(oku);
-    assert_eq!((&r["kutu"], &r["dahaVar"], r["mesajlar"].as_array().unwrap().len()), (&json!("yeni"), &json!(false), 1));
+    assert_eq!((&r["kutu"], &r["dahaVar"], &r["eskiAnahtar"], r["mesajlar"].as_array().unwrap().len()), (&json!("yeni"), &json!(false), &json!(false), 1));
+    // and finds an older key
+    put(&derive_epoch_mailbox(&b.seed, 0, epoch - 3).1);
+    n.fake().silent = vec![format!("/mailbox-of/{}", b.address); 2];
+    let mut s = n.session(&b, PASSWORD);
+    assert_eq!((&s.first["kutu"], &s.first["eskiAnahtar"]), (&json!("bilinmiyor"), &json!(false)));
+    let r = s.ask(json!({ "nr": 2, "is": "oku" }));
+    assert_eq!((&r["kutu"], &r["dahaVar"], &r["eskiAnahtar"]), (&json!("eski"), &json!(true), &json!(true)));
 }
 /// Every session has a key of its own
 #[test]

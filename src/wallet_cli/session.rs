@@ -6,10 +6,10 @@
 //! password, no words, no seed and no account key, and it does not know where the keystore is.
 //!
 //! It ends when the input closes, after 15 minutes without use, and after an hour at the latest.
-use super::post::{published, reading_lines, Names, Web, READ_AT_MOST};
+use super::post::{out_of_reach, published, reading_lines, Names, Web, READ_AT_MOST};
 use super::*;
 use crate::services::random32;
-use crate::messages::{copy, deliver, fits, longest_text, read, Missing, Permission, Put, Reader, Relay, Signer, To};
+use crate::messages::{clock_is_off, copy, deliver, fits, longest_text, read, Missing, Permission, Put, Reader, Relay, Signer, To};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
@@ -52,12 +52,13 @@ pub(super) fn watch() {
     });
 }
 const START: Duration = Duration::from_secs(12);
-/// Err: the code and the text. The seed and the account key are wiped before anything is started
+/// Err: the code and the text. The seed and the account key are let go before anything is started. Where they were moved from they may still be in memory: this process ends within seconds
 pub(super) fn open(node_: &str, network: &str, t: Zeroizing<[u8; 64]>, h: Account) -> Result<(), (&'static str, String)> {
     let own = post::open_mailbox(node_, &t[..], &h);
-    // the hour of the permission would be another one, perhaps one that is still to come
-    if own.clock_off { return Err(("saat", post::send_error("saat", node_, ""))); }
-    let record = record(node_, network, &t, &h, &own, &Zeroizing::new(random32()), now_());
+    let now = now_();
+    // The hour of the permission would be another one, perhaps one that is still to come. Asked here, since nobody has if the node did not say which mailbox it has
+    if own.clock_off || clock_is_off(&Web::new(node_), now) { return Err(("saat", post::send_error("saat", node_, ""))); }
+    let record = record(node_, network, &t, &h, &own, &Zeroizing::new(random32()), now);
     drop((t, h, own));
     if FIRST.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst).is_err() { std::thread::sleep(Duration::from_secs(5)); std::process::exit(1); }
     start(record.as_bytes()).map_err(|e| ("surec", format!("the room process could not be started: {}", e)))
@@ -159,7 +160,8 @@ impl Given {
         let Some(p) = there else { self.state = "yok"; return };
         let at = self.epochs.iter().position(|(_, s)| mailbox_public_of(s) == p.to.mailbox);
         self.state = if at == Some(0) { "yeni" } else { "eski" };
-        self.older |= at.is_none();
+        let now = now_();
+        self.older |= out_of_reach(at.map(|i| self.epochs[i].0), &p, epoch_of(now, EPOCH_MS), now);
     }
 }
 
@@ -183,6 +185,10 @@ fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.in
 impl Shared {
     fn new(from: i64, until: i64) -> Shared { Shared { times: Mutex::new(Times { from, until, used: from, used_ran: 0 }), state: Mutex::new(State { posting: None, ending: None }), out: Mutex::new(()), said: Condvar::new(), start: Instant::now() } }
     fn ran(&self) -> i64 { self.start.elapsed().as_millis() as i64 }
+    /// A line has come, at this time by both clocks
+    fn came(&self, line: &[u8], wall: i64, ran: i64) {
+        if question(line).map_or(false, |v| shows_use(&v)) { let mut t = held(&self.times); (t.used, t.used_ran) = (wall, ran); }
+    }
     /// One answer. Nobody ends the session while it is written
     fn say(&self, lines: &[String]) {
         let _out = held(&self.out);
@@ -259,10 +265,10 @@ pub(super) fn room(number: &str) -> ! {
                     if g.incomplete || g.state != "yeni" { g.look(); }
                     let web = Web::new(&g.node_);
                     let now = now_();
-                    let clock_off = crate::messages::clock_is_off(&web, now);
+                    let clock_off = clock_is_off(&web, now);
                     match read(&web, &Reader { address: &g.address, epochs: &g.epochs, others: &[], copies: true, network: &g.network }, now, READ_AT_MOST, READING) {
                         // the keys that the published manifest names are not known here, or the days are the wrong ones
-                        Some(mut r) => { if g.incomplete || clock_off { r.cut_short(); } r.more |= g.older; shared.say(&reading_lines(r, &g.address, g.state, Some(to), Names::new(&g.node_, NAMES))) }
+                        Some(mut r) => { if g.incomplete || clock_off { r.cut_short(); } r.more |= g.older; shared.say(&reading_lines(r, &g.address, g.state, Some((to, g.older)), Names::new(&g.node_, NAMES))) }
                         None => failed("dugum"),
                     }
                 }
@@ -321,7 +327,7 @@ fn listen(shared: &'static Shared) -> std::sync::mpsc::Receiver<Option<Vec<u8>>>
     std::thread::spawn(move || {
         let mut input = std::io::BufReader::new(std::io::stdin());
         while let Some(line) = next_line(&mut input) {
-            if line.as_ref().and_then(|l| question(l)).map_or(false, |v| shows_use(&v)) { let ran = shared.ran(); let mut times = held(&shared.times); (times.used, times.used_ran) = (now_(), ran); }
+            if let Some(l) = &line { shared.came(l, now_(), shared.ran()); }
             let _ = tx.send(line);
         }
         drop(tx);
@@ -388,6 +394,16 @@ mod tests {
         for (l, reads, used) in [(r#"{"nr":1,"is":"burada"}"#, true, true), (r#"{"nr":1,"is":"gonder"}"#, true, true), (r#"{"nr":1,"is":"oku"}"#, true, false), (r#"{"nr":1,"is":"bitir"}"#, true, false), (r#"{"is":"burada"}"#, false, false), (r#"{"nr":1.5,"is":"burada"}"#, false, false), ("burada", false, false)] {
             let v = question(l.as_bytes());
             assert_eq!((v.is_some(), v.map_or(false, |v| shows_use(&v))), (reads, used), "{l}");
+        }
+    }
+    #[test]
+    fn use_puts_the_end_off() {
+        let minute = 60_000;
+        for (line, longer) in [(r#"{"nr":1,"is":"burada"}"#, true), (r#"{"nr":1,"is":"gonder"}"#, true), (r#"{"nr":1,"is":"oku"}"#, false), ("burada", false)] {
+            let s = Shared::new(5, 60 * minute);
+            s.came(line.as_bytes(), 5 + 14 * minute, 14 * minute);
+            for (wall, ran) in [(16, 16), (28, 28)] { assert_eq!(held(&s.times).over(5 + wall * minute, ran * minute), if longer { None } else { Some("bos") }, "{line} {wall} {ran}"); }
+            assert_eq!(held(&s.times).over(5 + 29 * minute, 29 * minute), Some("bos"));
         }
     }
     /// A line that is too long, or no text, is a line all the same: only a closed input is an end
