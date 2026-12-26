@@ -2728,6 +2728,57 @@ static int kendiniDene(const std::wstring& yol) {
     bak("the first account has a name: sentences of the wallet", adli(genis(turkceCikti("names", "WARNING: the name a.jj expires in 5 days (account 0); x\r\n", 0))) && adli(genis(hataTurkce("a.jj does not belong to this account (account 0); owner: b"))));
     bak("another account keeps its number", hesapAdi(3) == std::wstring(D(L"Hesap ")) + L"3");
     ac(3);
+    { // what became of a purchase, in the words of the wallet program
+      KasaYeri y;
+      y.ag = "x-1";
+      auto oku = [&](const std::string& ek, std::vector<YarimIsim>& l) {
+        return yarimOku("a line before\r\n{\"type\":\"names-unfinished\",\"network\":\"x-1\",\"height\":9,\"names\":[{\"name\":\"abcde\",\"account\":2,\"owner\":null,\"why\":null,\"depositBack\":null,\"deposit\":{\"coin\":\"JJ\",\"units\":100000000,\"places\":8}," + ek + "}]}\r\n", y, l);
+      };
+      const struct {
+        const char* ek;
+        int ne;
+      } T[] = {{"\"state\":\"ready\"", YI_SURER}, {"\"state\":\"waiting\"", YI_SURER}, {"\"state\":\"sent\"", YI_BEKLER}, {"\"state\":\"busy\"", YI_BEKLER},
+               {"\"state\":\"burned\"", YI_YENI}, {"\"state\":\"past\"", YI_YENI}, {"\"state\":\"burned\",\"owner\":\"jj1x\"", YI_YOK}, {"\"state\":\"refused\"", YI_YOK},
+               {"\"state\":\"unsent\"", YI_YOK}, {"\"state\":\"own\"", YI_YOK}, {"\"state\":\"taken\",\"depositBack\":true,\"owner\":\"jj1x\"", YI_SURER},
+               {"\"state\":\"taken\",\"depositBack\":false,\"owner\":\"jj1x\"", YI_YOK}, {"\"state\":\"unknown\",\"why\":\"blocks\"", YI_SURER}, {"\"state\":\"unknown\",\"why\":\"behind\"", YI_SURER},
+               {"\"state\":\"unknown\",\"why\":\"queue\"", YI_SURER}, {"\"state\":\"unknown\",\"why\":\"nowhere\"", YI_ALINIR}, {"\"state\":\"unknown\",\"why\":\"old\"", YI_YENI},
+               {"\"state\":\"ready\",\"deposit\":{\"units\":99999999}", YI_ALINIR}, {"\"state\":\"ready\",\"deposit\":null", YI_ALINIR}, {"\"state\":\"something new\"", YI_YOK}};
+      bool hepsi = true;
+      for (const auto& t : T) {
+        std::vector<YarimIsim> l;
+        std::string s = t.ek; // the trial's own field replaces the one of the pattern: a key stands only once
+        std::string g = "{\"type\":\"names-unfinished\",\"network\":\"x-1\",\"names\":[{\"name\":\"abcde\",\"account\":2,";
+        if (s.find("\"owner\"") == s.npos) g += "\"owner\":null,";
+        if (s.find("\"deposit\"") == s.npos) g += "\"deposit\":{\"coin\":\"JJ\",\"units\":100000000,\"places\":8},";
+        const bool oldu = yarimOku(g + s + "}]}\n", y, l) && l.size() == 1 && l[0].hesap == 2 && yarimNe(l[0]) == t.ne;
+        if (!oldu) gunluk("yarim isim: %s", t.ek);
+        hepsi &= oldu;
+      }
+      bak("a purchase that was cut off: every state of the wallet program", hepsi);
+      std::vector<YarimIsim> l;
+      const bool kendi_ = oku("\"state\":\"ready\"", l) && l.size() == 1;
+      y.ag = "x-2";
+      bak("a purchase that was cut off: only of the network that was asked for", kendi_ && !oku("\"state\":\"ready\"", l) && l.size() == 1);
+      isimYolBasla(false);
+      bool yol = true;
+      const struct {
+        const char* l;
+        int adim, blok, en;
+      } A[] = {{"step 1/2: commitment for abcde.jj sent (fee 0,001 JJ, deposit 1,00 JJ locked); the name stays hidden until it is 3 blocks deep", 1, 0, 3},
+               {"waiting for the commitment to be mined (chain height 7)...", 1, 0, 3},
+               {"commitment mined in block 8; waiting for 2 more block(s)...", 2, 1, 3},
+               {"commitment mined in block 8; waiting for 1 more block(s)...", 2, 2, 3},
+               {"a line that is not known", 2, 2, 3},
+               {"commitment is 3 blocks deep (block 8)", 3, 3, 3},
+               {"step 2/2: abcde.jj revealed (1,00 JJ burned, processed in the next block). Your page: x", 4, 3, 3}};
+      for (const auto& a : A) {
+        isimSatirGeldi(a.l);
+        yol &= isimYol.adim == a.adim && isimYol.blok == a.blok && isimYol.blokEn == a.en;
+      }
+      bak("the purchase of a name: every step from the lines of the wallet program", yol);
+      isimYolBasla(false);
+      bak("the price of a name comes from its length", isimBedeli(1) == 50000000000 && isimBedeli(4) == 500000000 && isimBedeli(5) == 100000000 && isimBedeli(32) == 100000000);
+    }
     odaListeKur("names", "a.jj  (account 0)  30 days\r\nb.jj  (account 2)  30 days\r\n", simdikiKasa());
     bak("the first account has a name: list", odaSatirlar.size() == 2 && odaSatirlar[0].orta == ana0 && odaSatirlar[1].orta == std::wstring(D(L"hesap ")) + L"2");
     {
@@ -3516,6 +3567,105 @@ static int kendiniDene(const std::wstring& yol) {
       bak("what stands above the tabs is there to its end", ustSigar);
       bak("the label of the account is no wider than its field", etiketSigar);
       ac(2);
+    }
+    // the purchase of a name: no button lies over a line that is drawn, and all of it is inside the room. Every step, and every way it can end; screens and scales
+    {
+      ac(3);
+      const int w0 = penW, h0 = penH, a0 = odaSekmeAlt;
+      const float s0 = penS;
+      const std::vector<uint32_t> temel0 = odaTemel;
+      uint32_t* const px0 = odaPx;
+      std::vector<uint32_t> tuval;
+      const std::string uzun = "a-name-of-thirty-two-letters-abc", gonderildi = "step 2/2: " + uzun + ".jj revealed (500,00 JJ burned, processed in the next block). Your page: x";
+      auto ile = [&](const wchar_t* y) { return yerKoy(y, genis(uzun)); };
+      auto cuzdanSozu = [](const std::string& c, DWORD kod) { return odaSozu(turkceCikti("name-register", c, kod), kod); };
+      struct Sayfa {
+        const char* ne;
+        int hal;
+        IsimYol yol;
+        std::wstring soz;
+      };
+      auto yolu_ = [](int adim, int blok, int en, bool uzar) {
+        IsimYol y;
+        y.adim = adim, y.blok = blok, y.blokEn = en, y.uzar = y.tek = uzar;
+        return y;
+      };
+      const std::vector<Sayfa> sayfalar = {
+          {"begins", 1, yolu_(0, 0, 0, false), L""},
+          {"sent", 1, yolu_(1, 0, 3, false), L""},
+          {"waits", 1, yolu_(2, 1, 3, false), L""},
+          {"told", 1, yolu_(3, 3, 3, false), L""},
+          {"written", 1, yolu_(4, 3, 3, false), yerKoy(D(L"Cüzdandan haber var: {1} odası."), OZELLIK[0].baslik)},
+          {"extended", 1, yolu_(4, 0, 0, true), L""},
+          {"yours", 2, yolu_(4, 3, 3, false), ile(D(L"{1}.jj artık senin. Bir yıl boyunca cüzdanının, mesajının, mailinin ve sayfanın adresi bu."))},
+          {"longer", 2, yolu_(4, 0, 0, true), ile(D(L"{1}.jj bir yıl uzadı."))},
+          {"somebody else", 2, yolu_(4, 3, 3, false), ile(D(L"HATA: {1}.jj alınamadı: sen beklerken başkası aldı. Depoziton geri geldiyse bakiyende görünür."))},
+          {"nobody", 2, yolu_(4, 3, 3, false), cuzdanSozu(gonderildi, 0) + genis(D("\nAğ bunu daha göstermedi. İsim soldaki listede görününce senindir."))},
+          {"cut off", 2, yolu_(2, 1, 3, false), cuzdanSozu("ERROR: the second step of the earlier purchase of " + uzun + ".jj was sent, and what became of it is too far back to be seen; if it never got into a block, its deposit of 500,00 JJ is burned. No new deposit was locked. To lock a new one and buy the name: x", 1)},
+          {"refused", 0, yolu_(0, 0, 0, false), cuzdanSozu("ERROR: the deposit of 500,00 JJ of the earlier purchase of " + uzun + ".jj is burned: its commitment in block 123456 is too old. No new deposit was locked. To lock a new one and buy the name: x", 1)}};
+      std::string ustunde, disarida;
+      int bakilan = 0;
+      for (const Sayfa& s : sayfalar)
+        for (const auto& e : {std::array<int, 3>{1920, 1080, 96}, {1920, 1080, 144}, {2560, 1440, 144}, {3840, 2160, 192}, {1366, 768, 96}, {1366, 768, 120}, {1366, 768, 144}}) {
+          tuval.assign((size_t)e[0] * e[1], 0);
+          odaPx = tuval.data();
+          penW = e[0];
+          penH = e[1];
+          denemeDpi = e[2];
+          penS = std::clamp(std::min(penW / 1920.f, penH / 1080.f), 0.5f, 2.4f);
+          odaSekmeAlt = ow(300) + ow(56);
+          odaTemel.assign(tuval.size(), 0);
+          isimSayfa = {};
+          SetWindowTextW(ozAlan[0], genis(uzun).c_str());
+          isimSayfa.hal = s.hal, isimSayfa.ad = uzun, isimSayfa.yer = parolaYeriYazi(), isimSayfa.soz = s.soz;
+          {
+            std::lock_guard<std::mutex> kl(isimKilit);
+            isimYol = s.yol;
+          }
+          odaDurumYazi = s.soz;
+          odaYerlesim();
+          std::vector<Cizilen> l;
+          cizilenler = &l;
+          odaStatikCiz();
+          cizilenler = nullptr;
+          for (const RECT& r : kenarYazilari()) l.push_back({Gdiplus::RectF((float)r.left, (float)r.top, (float)(r.right - r.left), (float)(r.bottom - r.top)), L"edge"});
+          const std::string nerede = std::string(" [") + s.ne + " " + std::to_string(e[0]) + "@" + std::to_string(e[2]) + ": ";
+          std::vector<RECT> dugmeler = {{penW - ow(334), ow(54), penW - ow(154), ow(98)}, {penW - ow(154) - ow(894), odaSekmeAlt - ow(56), penW - ow(154), odaSekmeAlt - ow(12)}}; // the way out · the tabs
+          if (GetWindowLongW(ozAna, GWL_STYLE) & WS_VISIBLE) {
+            RECT r;
+            GetWindowRect(ozAna, &r);
+            MapWindowPoints(nullptr, ozPencere, (POINT*)&r, 2);
+            dugmeler.push_back(r);
+          }
+          bool sozVar = false;
+          for (const Cizilen& c : l) {
+            bakilan++;
+            sozVar |= !s.soz.empty() && c.yazi.find(gorunen(s.soz)) != std::wstring::npos;
+            const Gdiplus::RectF& r = c.r;
+            if (c.yazi.find(L'{') != std::wstring::npos) disarida += nerede + dar(c.yazi).substr(0, 40) + " is not filled in]";
+            if (r.X < 0 || r.Y < 0 || r.GetRight() > penW + 1 || r.GetBottom() > penH + 1) disarida += nerede + dar(c.yazi).substr(0, 40) + "]";
+            for (const RECT& d : dugmeler)
+              if (r.X < d.right && r.GetRight() > d.left && r.Y < d.bottom && r.GetBottom() > d.top) ustunde += nerede + dar(c.yazi).substr(0, 40) + "]";
+          }
+          for (const RECT& d : dugmeler)
+            if (d.left < 0 || d.top < 0 || d.right > penW || d.bottom > penH) disarida += nerede + "a button]";
+          if (l.size() < 5 || (!s.soz.empty() && !sozVar) || (dugmeler.size() == 3) != (s.hal != 1)) disarida += nerede + "not drawn]";
+        }
+      penW = w0;
+      penH = h0;
+      penS = s0;
+      odaSekmeAlt = a0;
+      denemeDpi = 0;
+      odaTemel = temel0;
+      odaPx = px0; // before anything is written into a field: that draws the room
+      isimSayfa = {};
+      isimYolBasla(false);
+      odaDurumYazi.clear();
+      SetWindowTextW(ozAlan[0], L"");
+      odaYerlesim();
+      odaYenile();
+      bak(("the purchase of a name: no button lies over a line, on any page" + ustunde.substr(0, 600)).c_str(), bakilan > 500 && ustunde.empty());
+      bak(("and every line and button is inside the room, with nothing left to fill in" + disarida.substr(0, 600)).c_str(), disarida.empty());
     }
     // every tab: something is missing, the button is grey; the way out and the wallet's own room are no form
     {

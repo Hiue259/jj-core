@@ -396,7 +396,7 @@ static void odaKapat();
 static void kendiSor();
 static void kapiPenceresiAc();
 static void kutuHaber(int ne);
-enum { HB_MESAJ = 1, HB_MAIL = 2, HB_SONUC = 4, HB_SORU = 8, HB_TAKAS = 16 }; // news.h: a message, a mail, work that has ended, a question of the swap desk, anything else of that desk
+enum { HB_MESAJ = 1, HB_MAIL = 2, HB_SONUC = 4, HB_SORU = 8, HB_TAKAS = 16, HB_YARIM = 32 }; // news.h: a message, a mail, work that has ended, a question of the swap desk, anything else of that desk, a purchase of a name that was cut off
 static void haberVer(int oda, const wchar_t* ust, const std::wstring& y, int kutu = 0);
 static bool haberGeri(int kutu, int oda = -1);
 static void haberGeldi();
@@ -437,6 +437,8 @@ static std::wstring dugumGunlugu() {
 static void dilKur();
 static bool pencereAcik();
 static void isimBitti();
+static void yarimGeldi(bool ilk);
+static void isimAdimiGoster();
 static void kalanSoyle();
 static bool izleniyor();
 static void izleBirak();
@@ -633,11 +635,13 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
   case WM_WTSSESSION_CHANGE: ayrilisBak(m, w); return 0;
   case WM_POWERBROADCAST: ayrilisBak(m, w); return TRUE;
   case WM_APP + 4: kapiPenceresiAc(); return 0;
+  case WM_APP + 15: yarimGeldi(w != 0); return 0; // the purchases that were cut off were read (yarimDongu)
   case WM_APP + 6: kendiSor(); return 0; // the node that belongs to the picture is in a folder that has to be asked about first (kendiDugumum)
   case WM_APP + 12: // a message or mail has come (w), or was read, or another wallet is looked at (l): said by kutuDongu and kutuOkundu
     if (l & 3) haberGeri((int)l & 3);
     kutuHaber((int)w);
     return 0;
+  case WM_APP + 16: isimAdimiGoster(); return 0; // a step of the purchase
   case WM_APP + 13: isimBitti(); return 0; // the purchase of a name has ended
   case WM_APP + 14: haberGeldi(); return 0; // a notice from another thread
   case WM_APP + 7:

@@ -1531,6 +1531,39 @@ static int takasAdimlar(const std::wstring& adimlar) {
       if (!isimSuruyor) return 9;
       odaEksikBak();
       gunluk("takas-dene: isim, eksik: %s.", dar(odaEksikYazi).c_str());
+    } else if (ne == L"sekme") {
+      if (!ozPencere) return 8;
+      SendMessageW(ozPencere, WM_COMMAND, O_DUGME + _wtoi(v.c_str()), 0);
+      don(700);
+    } else if (ne == L"tamam") { // the main button, whatever it says
+      if (!ozPencere || !ozAna) return 8;
+      SendMessageW(ozPencere, WM_COMMAND, GetDlgCtrlID(ozAna), (LPARAM)ozAna);
+    } else if (ne == L"isimsayfa") isimSayfaYaz();
+    else if (ne == L"yarimbak" || ne == L"yarimsatir") { // the form for a name: what the button and the note say about the one that is typed (yarimbak), or chosen in the list (yarimsatir: number of the line)
+      if (!ozPencere || ozRenk != 3) {
+        ozellikAc(3);
+        don(5000);
+      }
+      if (!ozPencere || !ozAna) return 8;
+      if (ne == L"yarimbak") SetWindowTextW(ozAlan[0], v.c_str());
+      else {
+        const int no = _wtoi(v.c_str());
+        for (const OdaSatirYer& y : std::vector<OdaSatirYer>(odaSatirYeri))
+          if (y.i == no) {
+            SendMessageW(ozPencere, WM_LBUTTONDOWN, 0, MAKELPARAM(y.r.left + 20, y.r.top + 20));
+            break;
+          }
+      }
+      wchar_t dugme[100] = L"";
+      GetWindowTextW(ozAna, dugme, 100);
+      std::wstring l;
+      for (const OdaSatir& s : odaSatirlar) l += s.ad + L" (" + s.orta + L") ";
+      gunluk("takas-dene: yarim %s: [%s] [%s] [%s]", alanOku(ozAlan[0]).c_str(), dar(dugme).c_str(), dar(isimNotu()).c_str(), dar(l).c_str());
+    } else if (ne == L"yarimbas") { // and its button is pressed
+      SetWindowTextW(ozParola, denemeParola.c_str());
+      onayBu = {};
+      SendMessageW(ozPencere, WM_COMMAND, GetDlgCtrlID(ozAna), (LPARAM)ozAna);
+      gunluk("takas-dene: yarim soruldu %d, yeniden %d [%s]", !onayBu.beklenen.empty(), onayBu.yeniden, dar(onayBu.uyari).c_str());
     } else if (ne == L"gonder" || ne == L"mesaj") {
       static bool mesaj;
       static DWORD mesajBas;
@@ -1661,7 +1694,7 @@ static int takasAdimlar(const std::wstring& adimlar) {
       doldur(p[2], L"1.5");
       while (adim != 4) don(100);
       don(4000);
-      gunluk("takas-dene: oda sonda: %s", dar(odaDurumYazi).c_str()); // the first question has returned by now
+      gunluk("takas-dene: oda sonda: %s", dar(odaAltYazisi()).c_str()); // the first question has returned by now
     } else if (ne == L"program") denemeCuzdan = v;
     else if (ne == L"agsoruda") { // the folder of a network whose node does not run: a name is bought while the question about it stands there
       AgSecenek b{};

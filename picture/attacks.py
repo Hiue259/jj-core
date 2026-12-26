@@ -9,6 +9,7 @@ import http.server
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -817,6 +818,215 @@ def the_unnamed_chain():
     fresh()
 
 
+def a_name_cut_off():
+    """the purchase of a name ended halfway: what the wallet program says about it, and what the picture offers then"""
+    make_wallet()
+    rules = {'network': NET, 'minFee': 100000, 'feeHeight': 1, 'nameCommitHeight': 1, 'transferHeight': 1}
+    asked = []
+
+    def answers(h, path, body):
+        if path.startswith('/name/'):
+            asked.append(path)
+            return {'bos': True, 'fiyat': 100000000}
+        return {'/rules': rules, '/tip': {'yukseklik': 41, 'tepe': 'aa'}, '/status': status(rulesHash='aa', kural=rules)}.get(path, {})
+    node, kept = Node(answers), work / 'name-commits.json'
+    deposit = lambda n=100000000: {'coin': 'JJ', 'units': n, 'places': 8}
+
+    def begun(name, state, **more):
+        return {'name': name, 'account': 0, 'address': 'jj1x', 'network': NET, 'state': state, 'why': None, 'height': 7, 'wait': 0, 'left': 90, 'deposit': deposit(), 'depositBack': None, 'owner': None, **more}
+
+    def stands_in(names, *says):
+        """says: (the options that have to be there, the lines, the seconds between them, the code) of name-register; the first one that fits"""
+        program = wallet_that_says('ERROR: x')
+        py = work / 'wallet.py'
+        listed = json.dumps({'type': 'names-unfinished', 'network': NET, 'height': 9, 'names': names})
+        py.write_text(py.read_text().replace("    time.sleep(", f"""    if job[0] == 'names-unfinished':
+        print({listed!r} if record['sec'].get('as') == 'json' else 'ERROR: x')
+        sys.exit(0)
+    if job[0] == 'names':
+        print('You have no name yet. Register one: name-register <name>')
+        sys.exit(0)
+    if job[0] == 'name-register':
+        for keys, lines, wait, code in {list(says)!r}:
+            if all(record['sec'].get(k) is True for k in keys):
+                for l in lines:
+                    print(l, flush=True)
+                    time.sleep(wait)
+                sys.exit(code)
+    time.sleep(""", 1))
+        return program
+
+    def go(steps, program, language='tr', seconds=90, at=node):
+        for x in ('sec.txt', 'jobs.txt', 'whole.txt'):
+            (work / x).unlink(missing_ok=True)
+        asked.clear()
+        code, log = picture(at.port, '--takas-tam', 1, '--takas-dene', steps, '--dil', language, '--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--onay-dene', 'dogru', '--cuzdan-programi', program, seconds=seconds)
+        jobs = [json.loads(x) for x in (work / 'whole.txt').read_text().splitlines()] if (work / 'whole.txt').exists() else []
+        how = [json.loads(x) for x in (work / 'sec.txt').read_text().splitlines()] if jobs else []
+        return code, log, [(j[1:], {k: v for k, v in s.items() if k in ('finish', 'new-deposit', 'fee-exact')}) for j, s in zip(jobs, how) if j[0] == 'name-register']
+    said = lambda log: [x.split('takas-dene: ', 1)[1] for x in log.splitlines() if 'takas-dene: yarim ' in x]
+    notices = lambda log: log.count('haber: yarim isim')
+    step2 = 'step 2/2: abcde.jj revealed (1,00 JJ burned, processed in the next block). Your page: x'
+    kept.write_text('{}')
+    try:
+        # it can go on: said at the start, a click in the list writes the name, the button says so, and nothing is asked and no deposit allowed
+        good = stands_in([begun('abcde', 'ready')], (['finish'], ['resuming the earlier commitment for abcde.jj', step2], .3, 0))
+        code, log, bought = go('bekle:4000;yarimsatir:0;yarimbak:xyzab;yarimbak:abcde;yarimbas;bekle:4000;odasoz', good)
+        s = said(log)
+        check('a purchase that was cut off is said at the start, once', code == 0 and notices(log) == 1, f'{code} {notices(log)} {log[-900:]}')
+        check('it stands in the list, and a click writes its name into the form', len(s) == 4 and s[0].startswith('yarim abcde: [Kald') and 'abcde.jj (yar' in s[0], str(s))
+        check('another name is bought as always, with its price beside it, and the node was not asked about it', len(s) == 4 and '[\u0130smi al] [Bir y\u0131l\u0131 1,00 JJ. ' in s[1] and not any('xyzab' in x for x in asked), f'{s} {asked}')
+        check('it goes on without a question and without a new deposit', len(s) == 4 and 'soruldu 0' in s[3] and bought == [(['abcde'], {'finish': True})] and 'isim adimi: 4' in log and any('oda soz: ' in x and 'abcde.jj art\u0131k senin' in x for x in log.splitlines()), f'{s} {bought} {log[-900:]}')
+        # said once: with every block the list is read again and is another one each time, rooms are opened and left, and another network is chosen (it has its own purchase, said once too) and this one again
+        began = time.time()
+        grows = Node(lambda h, path, body: {'/rules': rules, '/tip': {'yukseklik': 41, 'tepe': 'aa'}, '/status': status(rulesHash='aa', kural=rules, yukseklik=41 + int(time.time() - began) // 3)}.get(path, {}))
+        program = stands_in([begun('abcde', 'ready')])
+        py, turns = work / 'wallet.py', work / 'turns.txt'
+        turns.write_text('')
+        whole = json.dumps({'type': 'names-unfinished', 'network': NET, 'height': 9, 'names': [begun('abcde', 'ready')]})
+        py.write_text(py.read_text().replace(f"        print({whole!r} if ", f"        open({str(turns)!r}, 'a').write('x')\n        open({str(work / 'every.txt')!r}, 'a').write(json.dumps(record['sec']) + '\\n')\n        print({whole!r}.replace({NET!r}, record['sec']['expect-network']).replace('\"ready\"', '\"waiting\"' if len(open({str(turns)!r}).read()) % 2 else '\"ready\"') if "))
+        code, log, _ = go('bekle:9000;oda:3;oda:1;oda:3;bekle:4000', program, at=grows)
+        check('it is said once, however often the list is read and whatever room is opened', code == 0 and notices(log) == 1 and log.count('yarim isimler: 1') > 4, f'{code} {notices(log)} {log.count("yarim isimler: 1")} {log[-900:]}')
+        (work / 'every.txt').unlink(missing_ok=True)
+        code, log, _ = go(f'bekle:6000;ag:other-test-1;bekle:5000;ag:{NET};bekle:6000', program, at=grows)
+        names = [json.loads(x).get('expect-network') for x in (work / 'every.txt').read_text().splitlines()] if (work / 'every.txt').exists() else []
+        check('another network is chosen and this one again: it is not said a second time', code == 0 and notices(log) == 2 and [x for i, x in enumerate(names) if i == 0 or names[i - 1] != x] == [NET, 'other-test-1', NET], f'{code} {notices(log)} {names} {log[-900:]}')
+        # a question for another name stands there, it is refused, and before that is heard of the purchase that was cut off goes on: the late no says nothing, and the result comes once
+        slow = ['resuming the earlier commitment for abcde.jj', 'commitment is 3 blocks deep (block 8)', step2]
+        code, log, bought = go('icice:hayir,name-register,xyzab,abcde;bekle:10000;odasoz', stands_in([begun('abcde', 'ready')], (['finish'], slow, 6, 0)))
+        middle, end = (log.split(x)[-1].splitlines()[0] if x in log else '' for x in ('oda sonda: ', 'oda soz: '))
+        check('a no is heard of while the purchase goes on: nothing is said about it', code == 0 and middle.startswith('\u0130sim al\u0131n\u0131yor.') and log.index('oda sonda: ') < log.index('isim alma bitti'), f'{code} {middle} {log[-900:]}')
+        check('and its result comes once', bought == [(['abcde'], {'finish': True})] and log.count('isim alma bitti') == 1 and 'abcde.jj art\u0131k senin' in end and 'Vazge' not in end and 'is haberi: ' not in log, f'{bought} {end} {log[-900:]}')
+        # its first deposit may be burned: the question says so and names the amount, and the yes counts for this one run
+        burned = 'ERROR: the deposit of 1,00 JJ of the earlier purchase of abcde.jj is burned: its commitment in block 7 is too old. No new deposit was locked. To lock a new one and buy the name: x --new-deposit'
+        for language, price in (('tr', '1,00'), ('en', '1.00')):
+            code, log, bought = go('yarimbak:abcde;yarimbas;bekle:4000;odasoz', stands_in([begun('abcde', 'burned')], (['new-deposit'], [step2], 0, 0), ([], [burned], 0, 1)), language)
+            s = said(log)
+            check(f'the first deposit is burned: asked with its amount, and a new one is allowed after the yes ({language})', code == 0 and len(s) == 2 and 'soruldu 1, yeniden 1' in s[1] and price + ' JJ' in s[1] and bought == [(['abcde'], {'fee-exact': '0.001', 'new-deposit': True})], f'{code} {s} {bought} {log[-900:]}')
+        # the list did not know it: the wallet program refuses, and only the next press asks and allows it; the one after that does not
+        code, log, bought = go('yarimbak:abcde;yarimbas;bekle:4000;odasoz;yarimbas;bekle:4000;tamam;yarimbak:abcde;yarimbas;bekle:4000', stands_in([], ([], [burned], 0, 1)))
+        s = [x for x in said(log) if 'soruldu' in x]
+        check('the wallet program says that the deposit is burned: the next question says so, and its yes allows a new one', code == 0 and len(s) == 3 and ['yeniden 1' in x for x in s] == [False, True, True] and [x[1].get('new-deposit') for x in bought] == [None, True, True] and 'yand' in log.split('oda soz: ')[1][:200], f'{code} {s} {bought} {log[-900:]}')
+        code, log, bought = go('yarimbak:abcde;yarimbas;bekle:4000;yarimbas;bekle:4000;yarimbas;bekle:4000', stands_in([], (['new-deposit'], ['ERROR: node rejected it: "queue-full"'], 0, 1), ([], [burned], 0, 1)))
+        check('and the yes counts for that run alone', code == 0 and [x[1].get('new-deposit') for x in bought] == [None, True, None], f'{code} {bought} {log[-900:]}')
+        # to go on was no use: it is bought from the start then, with the question
+        code, log, bought = go('yarimbak:abcde;yarimbas;bekle:4000;yarimbak:abcde;yarimbas;bekle:4000', stands_in([begun('abcde', 'unknown', why='blocks')], (['finish'], ['ERROR: the chain has no commitment for abcde.jj that can be finished now; if an older block had it, its deposit of 1,00 JJ is burned. No new deposit was locked. A new purchase: x'], 0, 1), ([], [step2], 0, 0)))
+        s = said(log)
+        check('it cannot go on: the next press asks for a new deposit', code == 0 and len(s) == 4 and s[2].split('[')[1].startswith('\u0130smi al') and 'yeniden 1' in s[3] and [x[1].get('finish') for x in bought] == [True, None] and bought[1][1].get('new-deposit') is True, f'{code} {s} {bought} {log[-900:]}')
+        # a smaller deposit leaves something to pay: the usual question. Of another account: only shown
+        code, log, bought = go('yarimbak:abcde;yarimbas;bekle:4000;yarimsatir:1', stands_in([begun('abcde', 'ready', deposit=deposit(10000000)), begun('qwert', 'ready', account=2)], ([], [step2], 0, 0)))
+        s = said(log)
+        check('a deposit that does not pay for the name: the usual question', code == 0 and len(s) == 3 and 'soruldu 1, yeniden 0' in s[1] and bought == [(['abcde'], {'fee-exact': '0.001'})], f'{code} {s} {bought} {log[-900:]}')
+        check('a purchase of another account cannot be chosen', len(s) == 3 and 'qwert' in s[2] and 'yarim qwert' not in s[2], str(s))
+        # the lines come while the program works, not at its end
+        lines = ['step 1/2: commitment for abcde.jj sent (fee 0,001 JJ, deposit 1,00 JJ locked); the name stays hidden until it is 3 blocks deep', 'commitment mined in block 8; waiting for 2 more block(s)...', 'commitment is 3 blocks deep (block 8)', step2]
+        code, log, bought = go('yarimbak:abcde;yarimbas;bekle:5000;odasoz;bekle:9000', stands_in([], ([], lines, 3, 0)))
+        steps = [x.split('isim adimi: ')[1] if 'isim adimi: ' in x else 'end' for x in log.splitlines() if 'isim adimi: ' in x or 'isim alma bitti' in x or 'oda soz: ' in x]
+        check('the steps of a purchase are known as they happen', code == 0 and steps == ['1, blok 0 / 3', '2, blok 1 / 3', 'end', '3, blok 3 / 3', '4, blok 3 / 3', 'end'], f'{code} {steps} {log[-900:]}')
+        # the wallet program itself understands the question; without the file it is not started
+        code, log, _ = go('bekle:5000', exe)
+        check('the wallet program itself says what was cut off', code == 0 and 'yarim isimler: 0' in log and 'okunamadi' not in log and not notices(log), f'{code} {log[-900:]}')
+        kept.unlink()
+        code, log, _ = go('bekle:5000', good)
+        check('nothing was ever begun: the wallet program is not asked', code == 0 and 'yarim isimler' not in log and not notices(log), f'{code} {log[-900:]}')
+    finally:
+        kept.unlink(missing_ok=True)
+
+
+def a_name_in_four_steps():
+    """what the room of the names shows while a name is bought, and how it says what became of it"""
+    make_wallet()
+    rules = {'network': NET, 'minFee': 100000, 'feeHeight': 1, 'nameCommitHeight': 1, 'transferHeight': 1}
+    ours, kept, looks = wallet('address', '0').stdout.decode().strip(), work / 'name-commits.json', work / 'looks.txt'
+    theirs = 'jj1someoneelse'
+    for n in range(1, 9):  # an address that is one: another account of this wallet
+        theirs = wallet('address', str(n)).stdout.decode().strip()
+        if theirs != ours:
+            break
+    SENT = 'step 2/2: abcde.jj revealed (1,00 JJ burned, processed in the next block). Your page: x'
+    STEPS = ['step 1/2: commitment for abcde.jj sent (fee 0,001 JJ, deposit 1,00 JJ locked); the name stays hidden until it is 3 blocks deep', 'commitment mined in block 8; waiting for 2 more block(s)...', 'commitment is 3 blocks deep (block 8)', SENT]
+
+    def go(steps, lines, owner, code=0, wait=1, after=1, days=(), unfinished=(), language='tr', options=(), seconds=90, grow=2):
+        """lines: of name-register, `wait` seconds between them. owner: whom the node names, from the look `after` on; nobody before that. days: what is left of the name, at one reading of the list after the other. grow: seconds for a block"""
+        began = time.time()
+        node = Node(lambda h, path, body: {'/rules': rules, '/tip': {'yukseklik': 41, 'tepe': 'aa'}, '/status': status(rulesHash='aa', kural=rules, yukseklik=41 + int((time.time() - began) / grow))}.get(path, {}))
+        program, py = wallet_that_says('ERROR: x'), work / 'wallet.py'
+        listed = json.dumps({'type': 'names-unfinished', 'network': NET, 'height': 9, 'names': list(unfinished)})
+        py.write_text(py.read_text().replace("elif job[0] in ('resolve', 'address'):", f"""elif job[0] == 'resolve':
+    open({str(looks)!r}, 'a').write('x')
+    seen = len(open({str(looks)!r}).read()) >= {after} and {owner!r}
+    print(seen or 'ERROR: no name abcde.jj is registered. Nothing was sent.')
+    sys.exit(0 if seen else 1)
+elif job[0] == 'address':""", 1).replace("    time.sleep(", f"""    if job[0] == 'names-unfinished':
+        print({listed!r})
+        sys.exit(0)
+    if job[0] == 'names':
+        days, turns = {list(days)!r}, {str(work / 'turns.txt')!r}
+        open(turns, 'a').write('x')
+        print('abcde.jj  (account 0)  %d days left' % days[min(len(open(turns).read()), len(days)) - 1] if days else 'You have no name yet. Register one: name-register <name>')
+        sys.exit(0)
+    if job[0] == 'name-register':
+        for l in {list(lines)!r}:
+            print(l, flush=True)
+            time.sleep({wait})
+        sys.exit({code})
+    time.sleep(""", 1))
+        for x in (looks, work / 'turns.txt'):
+            x.write_text('')
+        kept.unlink(missing_ok=True)
+        if unfinished:
+            kept.write_text('{}')
+        c, log = picture(node.port, '--takas-tam', 1, '--takas-dene', steps, '--dil', language, '--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--onay-dene', 'dogru', '--cuzdan-programi', program, *options, seconds=seconds)
+        return c, log, [dict(zip(('hal', 'adim', 'bu', 'tek', 'blok', 'en', 'form', 'dugme', 'satir', 'soz'), m)) for m in re.findall(r'isim sayfasi: hal (\d), adim (\d), bu \[([^\]]*)\], tek (\d), blok (\d+)/(\d+), form (\d), dugme \[([^\]]*)\], satir \[([^\]]*)\], soz \[([^\]]*)', log)]
+    told = lambda log: [x.split('is haberi: ')[1] for x in log.splitlines() if 'is haberi: ' in x]
+    said = {'tr': ('abcde.jj art\u0131k senin. ', 'abcde.jj al\u0131namad\u0131: sen beklerken ba\u015fkas\u0131 ald\u0131. ', 'A\u011f bunu daha g\u00f6stermedi. ', 'sat\u0131n al\u0131n\u0131yor', 'Tamam', 'Bir sonraki blokta senin olur'),
+            'en': ('abcde.jj is yours now. ', 'abcde.jj was not bought: somebody else took it ', 'The network has not shown it yet. ', 'being bought', 'OK', 'next block it is yours')}
+    lines = {'tr': ['\u00d6n kay\u0131t haz\u0131rlan\u0131yor|', 'A\u011f \u00f6n kayd\u0131 bekletiyor|Bir blo\u011fa girmesi bekleniyor', 'A\u011f \u00f6n kayd\u0131 bekletiyor|1 / 3 blok ge\u00e7ti, ismin bu s\u0131rada gizli', '\u0130sim a\u011fa a\u00e7\u0131klan\u0131yor|', 'A\u011f ismi sana yaz\u0131yor|Bir sonraki blokta g\u00f6r\u00fcn\u00fcr'],
+             'en': ['Preparing the commitment|', 'The network makes the commitment wait|Waiting for it to get into a block', 'The network makes the commitment wait|1 of 3 blocks have passed; your name stays hidden meanwhile', 'The name is told to the network|', 'The network writes the name to you|It shows with the next block']}
+    try:
+        for language in ('tr', 'en'):
+            mine, taken, unseen, row, ok, _ = said[language]
+            code, log, pages = go('isim:abcde;bekle:16000', STEPS, ours, after=3, language=language)
+            on = [p for p in pages if p['hal'] == '1']
+            check(f'each step is shown when the wallet program has said it ({language})', code == 0 and [(p['adim'], p['blok'], p['en']) for i, p in enumerate(on) if not i or p != on[i - 1]] == [('0', '0', '0'), ('1', '0', '3'), ('2', '1', '3'), ('3', '3', '3'), ('4', '3', '3')], f'{code} {on} {log[-900:]}')
+            drawn = [p['bu'] for i, p in enumerate(on) if not i or p != on[i - 1]]
+            check(f'and the line that is drawn is the one that is at work ({language})', drawn == lines[language], str(drawn))
+            check(f'in the place of the form, with nothing to press, and in the list ({language})', bool(on) and all(p['form'] == '0' and not p['dugme'] and p['satir'].startswith('abcde.jj ' + row) for p in on) and [int(p['satir'].split()[-1]) for p in on] == sorted(int(p['satir'].split()[-1]) for p in on), str(on))
+            end = [p for p in pages if p['hal'] == '2']
+            check(f'that it is ours is said when the node names our address, and not before ({language})', len(looks.read_text()) >= 3 and len(end) == 1 and end[0]['soz'].startswith(mine) and end[0]['dugme'] == ok and not any(mine in p['soz'] for p in on) and row not in end[0]['satir'], f'{looks.read_text()} {pages}')
+            code, log, pages = go('isim:abcde;bekle:12000', STEPS, theirs, after=2, wait=0, language=language)
+            check(f'somebody else was faster: said so ({language})', code == 0 and pages[-1]['hal'] == '2' and taken in pages[-1]['soz'] and mine not in log, f'{code} {pages[-1:]} {log[-900:]}')
+            code, log, pages = go('isim:abcde;bekle:22000', STEPS, None, wait=0, language=language)
+            check(f'the node never names an owner: what was sent is said, and that it is not seen ({language})', code == 0 and pages[-1]['hal'] == '2' and unseen in pages[-1]['soz'] and mine not in log, f'{code} {pages[-1:]} {log[-900:]}')
+        mine = said['tr'][0]
+        # it ends while another room is open. It stands there until it was read, whatever room is opened meanwhile, and not after that
+        code, log, pages = go('isim:abcde;gecoda:1;bekle:9000;gecoda:3;isimsayfa;gecoda:1;gecoda:3;isimsayfa;tamam;gecoda:1;gecoda:3;isimsayfa', STEPS, ours)
+        end = [p for p in pages if p['adim'] == '4']
+        check('the room was left: the result stands there until it was read, each time once', code == 0 and len(end) == 4 and [p['hal'] for p in end] == ['2', '2', '0', '0'] and [p['soz'].count(mine) for p in end] == [1, 1, 0, 0] and [p['form'] for p in end] == ['0', '0', '1', '1'], f'{code} {end} {log[-1500:]}')
+        check('and nothing else said it', not told(log) and sum(mine in x for x in log.splitlines() if 'takas-dene: oda 1' in x) == 0, f'{told(log)} {log[-900:]}')
+        # another tab is opened and the first one again
+        code, log, pages = go('isim:abcde;bekle:8000;sekme:1;sekme:0;isimsayfa', STEPS, ours, wait=0)
+        check('another tab: it stands there again', code == 0 and pages[-1]['hal'] == '2' and pages[-1]['soz'].count(mine) == 1, f'{code} {pages[-1:]} {log[-900:]}')
+        # it is cut off after the commitment. When that was read, the form has the name and goes on with it
+        ready = {'name': 'abcde', 'account': 0, 'address': 'jj1x', 'network': NET, 'state': 'ready', 'why': None, 'height': 7, 'wait': 0, 'left': 90, 'deposit': {'coin': 'JJ', 'units': 100000000, 'places': 8}, 'depositBack': None, 'owner': None}
+        code, log, pages = go('isim:abcde;bekle:6000;tamam;yarimbak:abcde', STEPS[:2] + ['ERROR: x'], None, code=1, wait=0, unfinished=[ready])
+        check('cut off on the way: said, and the form goes on with it after that', code == 0 and [p['hal'] for p in pages][-2:] == ['2', '0'] and pages[-2]['soz'].startswith('HATA') and pages[-1]['form'] == '1' and 'yarim abcde: [Kald' in log, f'{code} {pages[-2:]} {log[-900:]}')
+        # refused before anything was sent: the form stays, as for all other work
+        code, log, pages = go('isim:abcde;bekle:5000;isimsayfa', ['ERROR: x'], None, code=1, wait=0)
+        check('nothing was sent: the form is there with the reason below it', code == 0 and pages[-1]['hal'] == '0' and pages[-1]['form'] == '1' and pages[-1]['soz'].startswith('HATA'), f'{code} {pages[-1:]} {log[-900:]}')
+        # our own name gets another year: it was ours before, so that says nothing
+        longer = ['abcde.jj extended by one year (1,00 JJ burned; processed in the next block). Your page: x']
+        code, log, pages = go('isim:abcde;bekle:14000', longer, ours, wait=0, days=(100, 100, 100, 465))
+        check('our own name: one step, and it is longer when the list says so', code == 0 and all(p['tek'] == '1' for p in pages) and pages[-1]['hal'] == '2' and pages[-1]['soz'].startswith('abcde.jj bir y\u0131l uzad\u0131.'), f'{code} {pages} {log[-900:]}')
+        check('it was asked until then', len((work / 'turns.txt').read_text()) >= 4, (work / 'turns.txt').read_text())
+        # the picture closes while the node is asked: nothing can be lost, so it is not held up, and what was sent is said
+        code, log, pages = go('isim:abcde;bekle:4000;kapat;bekle:3000', STEPS, None, wait=0, grow=60)
+        last = [x for x in log.splitlines() if 'kapanirken soylendi: ' in x]
+        check('closed while the node is asked: no question, and what was sent is said', code == 0 and len(last) == 1 and said['tr'][5] in last[0] and 'JJKapanis' not in log, f'{code} {last} {log[-900:]}')
+    finally:
+        kept.unlink(missing_ok=True)
+
+
 def closing():
     """the program is closed, or goes to another network, while something runs"""
     make_wallet()
@@ -833,7 +1043,7 @@ def closing():
             (6, 'isim:abcde;kapat;bekle:9000;kapan:0;kapat;bekle:700;kapan:474;cikti', 2, 'the name is not bought, while the question stands there: the question goes, and what was typed waits again')]:
         code, log = go(steps, '--parola-dene', 'attack-pass-1', '--kasa-yolu', work / 'k.json', '--cuzdan-programi', wallet_that_says('ERROR: x', wait=wait), '--onay-dene', 'dogru', '--dil', 'tr')
         check(what, code == 0 and (log.count(asked) or log.count('asked first')) == times, f'{code} {log[-600:]}')
-        check('and no password is missing meanwhile', 'takas-dene: isim, eksik: Bir isim zaten' in log and 'eksik: Kasa' not in log, log[-600:])
+        check('and no password is missing meanwhile: its steps stand in the place of the form', 'takas-dene: isim, eksik: .' in log and 'isim sayfasi: hal 1' in log and 'eksik: Kasa' not in log, log[-600:])
     # work that runs and a locked swap: two questions, each is asked once, and the yes to the first still counts at the second
     amount = lambda n, coin='JJ', places=8: {'units': n, 'places': places, 'coin': coin}
     desk = work / 'locked.txt'
@@ -1887,7 +2097,7 @@ def planted_libraries():
 
 
 try:
-    for attack in (nothing_on_the_screen, planted_libraries, its_own_rules, sites, requests, the_unnamed_chain, a_name_that_moves, the_place_changes, folders, strangers, side_by_side, bad_answers, news, closing, the_icon, while_it_works):
+    for attack in (nothing_on_the_screen, planted_libraries, its_own_rules, sites, requests, the_unnamed_chain, a_name_that_moves, a_name_in_four_steps, the_place_changes, folders, strangers, side_by_side, bad_answers, news, a_name_cut_off, closing, the_icon, while_it_works):
         if len(sys.argv) < 3 or attack.__name__ in sys.argv[2:]:
             attack()
 finally:

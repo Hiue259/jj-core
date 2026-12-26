@@ -151,6 +151,8 @@ ALLOW = {
     'odaBekci masaBekci kapiBekci kasaBekci': 'whether the user has left the computer: a password field is then emptied, nothing else',
     'odaSonucSoz odaIsimListe odaYine isimBiten': 'what stands below the button and which name the list is read again for: shown afterwards, never signed',
     'isimSuruyor isimKilit isimSonuc isimKod isimAdi paraYolda kapanIs kapanDevir kapanGec kapanAg kapanEvet kapanYazi onaySira': 'the name that is being bought, how many questions there were, the money on its way, and the question before that is cut off',
+    'yarimlar yarimYer yarimYeni yarimKilit': 'what became of an earlier purchase of the name, read for the place that is approved: it can add a warning to the question, and choose the way that locks no deposit',
+    'yarimTaze isimYol isimSayfa isimBakar': 'that this is read again, and how far a purchase is: shown afterwards',
     'sorPan sorPencere sorEvet sorCevap sorKime sorOkundu sorBaslik sorEvetYazi sorYuk sorTam sorKay sorTeker sorYazi sorSonra': 'the window of the question about a folder: its text is given to it',
     'odaTaslak': 'whether something written waits in a room: asked about before the program closes',
     'odaIsler': 'and whether it was sent already',
@@ -189,6 +191,7 @@ CAPTURE = {
 }
 # not looked into: what they do is no sentence that somebody agrees to
 PASS = {
+    'isimBekle': 'after the work: asks the node whose name it is by now, and that is said about the purchase; nothing is agreed to any more',
     'agSessiz': 'whether the node answers at all: can only refuse', 'yerSusuyor': 'the same for a place that was known', 'baskaYer': 'only compares with the present place: what was drawn for another one goes',
     'kayit': 'writes the log', 'gunluk': 'writes the log of the check build', 'takasHaber': 'a notice beside the clock', 'haberGeri': 'takes such a notice back', 'arkada': 'runs what it is given, and that is looked at where it stands. In the thread of the windows it lets their messages through until that is done, so timers and notices run in between: whoever calls it looks afterwards whether his window and his place are still the same',
     'isci': 'runs what it is given in a thread of its own, and that is looked at where it stands',

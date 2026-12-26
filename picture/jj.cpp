@@ -62,6 +62,7 @@ using std::max;
 #include "window.h"
 #include "wallet.h"
 #include "jobs.h"
+#include "purchase.h"
 #include "gateway.h"
 #include "records.h"
 #include "passage.h"
@@ -499,6 +500,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
     surekli("siteler", kapiDongu);
     surekli("kayitlar", kayitDongu);
     surekli("kutu", kutuDongu);
+    surekli("yarim isimler", yarimDongu);
     surekli("takas", takasDongu);
     surekli("ag listesi", agListeDongu);
     surekli("izleme", izleDongu);

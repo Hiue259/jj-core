@@ -617,8 +617,7 @@ static bool onayHazirla(std::vector<std::string>& kalan, Onay& o, std::wstring& 
       o.ucret = D(L"Ağ ücreti ") + genis(miktarYaz(enAz, ondalik())) + D(L" JJ, ") + hesap + D(L" cüzdanından çıkar.");
       o.uyari = D(L"Devir geri alınamaz. İsmin sitesi, maili ve mesaj adresi yeni sahibine geçer.");
     } else {
-      static const long long BEDEL[5] = {500, 100, 20, 5, 1};
-      const long long yerel = BEDEL[std::min<size_t>(i.size(), 5) - 1] * 100000000, soylenen = bos ? jsonTam(jsonAlan(c, 0, "fiyat")) : yerel;
+      const long long yerel = isimBedeli(i.size()), soylenen = bos ? jsonTam(jsonAlan(c, 0, "fiyat")) : yerel;
       if (soylenen != yerel) {
         hata = D(L"HATA: Düğümün söylediği isim bedeli kurala uymuyor. Hiçbir şey gönderilmedi.");
         return false;
@@ -630,6 +629,11 @@ static bool onayHazirla(std::vector<std::string>& kalan, Onay& o, std::wstring& 
                 D(L" JJ. İkisi de ") + hesap + D(L" cüzdanından çıkar.");
       o.uyari = bos ? D(L"İsmin bedeli yakılır, geri gelmez. İsim bir yıl senin olur.")
                     : D(L"Bu isim kayıtlı. Seninse bir yıl uzar ve bedeli yakılır; başkasınınsa hiçbir şey gönderilmez.");
+      if (bos && yarimHal(i, o.yer) == YI_YENI) {
+        o.yeniden = true;
+        o.baslik = D(L"İsmi yeniden alıyorsun");
+        o.uyari = yerKoy(D(L"Bu ismi daha önce almaya başladın; o alımın depozitosu yanmış olabilir. Eskisi tamamlanabiliyorsa o tamamlanır. Olmazsa yeni bir depozito kilitlenir: {1} JJ."), genis(miktarYaz(yerel, ondalik())));
+      }
     }
   }
   o.ag = agYazi(o.yer);
