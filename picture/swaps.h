@@ -217,6 +217,19 @@ static std::wstring yerKoy(std::wstring s, const std::wstring& v) {
   for (size_t i = 0; (i = s.find(L"{1}", i)) != std::wstring::npos; i += v.size()) s.replace(i, 3, v); // what was put in is not looked at again: a file can be called {1}
   return s;
 }
+static std::wstring yerKoy(const std::wstring& s, const std::wstring& v, const std::wstring& v2) { // {1} and {2}, in the order of the language
+  std::wstring o;
+  for (size_t i = 0; i < s.size(); i++) {
+    const bool bir = !s.compare(i, 3, L"{1}"), iki = !s.compare(i, 3, L"{2}");
+    if (!bir && !iki) {
+      o += s[i];
+      continue;
+    }
+    o += bir ? v : v2;
+    i += 2;
+  }
+  return o;
+}
 static const TakasDurum* takasDurumu(const std::string& k) {
   for (const TakasDurum& d : TAKAS_DURUM)
     if (k == d.kod) return &d;
@@ -1485,6 +1498,7 @@ static int takasAdimlar(const std::wstring& adimlar) {
       don(4000);
     } else if (ne == L"odasoz") gunluk("takas-dene: oda soz: %s", dar(odaDurumYazi).c_str());
     else if (ne == L"odayaz") odaDurum(v);
+    else if (ne == L"hesap") seciliHesap = _wtoi(v.c_str());
     else if (ne == L"kilitle") EnableWindow(ozPencere, v == L"1");
     else if (ne == L"isimsonuc") {
       {

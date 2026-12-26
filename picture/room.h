@@ -1092,6 +1092,7 @@ static std::wstring odaEksikBul() {
     return L""; // to a name: the first press shows the address, and the password is asked for after that (kimeBagla)
   return D(L"Kasa parolası");
 }
+static KasaYeri odaListeYer; // the list on the left was read there
 // The name that is typed into the form, while that form is open: what an earlier purchase of it means for the button and for the note beside it
 static std::string isimFormu() {
   const char* k = OZELLIK[ozRenk].komut[odaSekme];
@@ -1101,10 +1102,24 @@ static std::string isimFormu() {
 static bool yarimSurer(const std::string& ad, const KasaYeri& yer) { return yarimHal(isimSade(ad), yer) == YI_SURER; }
 static std::wstring isimNotu() { // the price comes from the length; no node is asked
   const std::string ad = isimFormu();
-  if (ad.empty()) return L"";
+  if (ad.empty()) {
+    const char* k = OZELLIK[ozRenk].komut[odaSekme];
+    return k && !strcmp(k, "name-register") && ozAlan[0] && !kasaYok() && !isimSayfa.hal && !alanOku(ozAlan[0]).empty() ? D(L"İsimde yalnız küçük harf, rakam ve tire olur; tire başta ve sonda olmaz. En çok 32 karakter.") : L"";
+  }
   bool geri = false;
-  if (yarimHal(ad, parolaYer, &geri) == YI_SURER) return geri ? D(L"Bu ismi başkası aldı. Depozitonu geri getirir; yeni para çıkmaz.") : D(L"Yarım kalan alımı bitirir; yeni depozito kilitlenmez.");
-  return yerKoy(D(L"Bir yılı {1} JJ. Boşta olup olmadığı ancak alınca belli olur."), genis(miktarYaz(isimBedeli(ad.size()), ondalik())));
+  const int hal = yarimHal(ad, parolaYer, &geri);
+  if (hal == YI_SURER) return geri ? D(L"Bu ismi başkası aldı. Depozitonu geri getirir; yeni para çıkmaz.") : D(L"Yarım kalan alımı bitirir; yeni depozito kilitlenmez.");
+  const std::wstring bedel = genis(miktarYaz(isimBedeli(ad.size()), ondalik()));
+  if (const std::string s = isimSatiri(odaIsimListe, ad); !s.empty() && ayniKasa(odaListeYer, parolaYer)) {
+    const size_t a = s.find("(account ");
+    const int h = a == std::string::npos ? parolaYer.hesap : atoi(s.c_str() + a + 9);
+    return h == parolaYer.hesap ? yerKoy(D(L"Bu isim senin. Bir yıl uzatmak {1} JJ."), bedel) : yerKoy(D(L"Bu isim zaten senin: {1}. Uzatmak için o hesabı seç."), hesapSoz(h));
+  }
+  if (hal == YI_BEKLER) return D(L"Bu ismin kaydı gönderildi; ağın yazması bekleniyor.");
+  int h = 0;
+  if (const int baska = yarimBaska(ad, parolaYer, h); baska != YI_YOK)
+    return yerKoy(baska == YI_BEKLER ? D(L"Bu ismi {1} alıyor; ağın yazması bekleniyor.") : D(L"Bu ismi {1} almaya başladı. O alımı sürdürmek için o hesabı seç."), hesapSoz(h));
+  return yerKoy(D(L"Bir yılı {1} JJ. Boşta olup olmadığı ancak alınca belli olur."), bedel);
 }
 static bool odaNedenVar() { return !odaParolaSoz.empty() && odaParolaAcik && ozParola && !GetWindowTextLengthW(ozParola) && !odaIste_(); } // why it was emptied: said before anything else that is missing
 static bool kazmaKasasiz() { return agVar && agMaden == 0 && kasaYok(); } // the button of the mining tab makes a wallet first
@@ -1130,11 +1145,9 @@ struct IsimAdim {
 static std::vector<IsimAdim> isimAdimlari(const IsimYol& yol) {
   std::vector<IsimAdim> l;
   if (!yol.tek) {
-    std::wstring gecen = D(L"{1} / {2} blok geçti, ismin bu sırada gizli");
-    if (const size_t i = gecen.find(L"{2}"); i != std::wstring::npos) gecen.replace(i, 3, std::to_wstring(yol.blokEn)); // yerKoy knows {1} only
     l.push_back({D(L"Ön kayıt hazırlanıyor"), D(L"Ön kayıt gönderildi"), L""});
     l.push_back({D(L"Ağ ön kaydı bekletiyor"), D(L"Ağ ön kaydı bekletti"),
-                 yol.adim == 1 ? std::wstring(D(L"Bir bloğa girmesi bekleniyor")) : yerKoy(gecen, std::to_wstring(yol.blok))});
+                 yol.adim == 1 ? std::wstring(D(L"Bir bloğa girmesi bekleniyor")) : yerKoy(D(L"{1} / {2} blok geçti, ismin bu sırada gizli"), std::to_wstring(yol.blok), std::to_wstring(yol.blokEn))});
     l.push_back({D(L"İsim ağa açıklanıyor"), D(L"İsim ağa açıklandı"), L""});
   }
   l.push_back({yol.uzar ? D(L"Ağ ismin süresini uzatıyor") : D(L"Ağ ismi sana yazıyor"), L"", yol.adim >= 4 ? D(L"Bir sonraki blokta görünür") : L""});
@@ -1774,7 +1787,6 @@ static bool hareketSatiri(const std::vector<std::wstring>& p, OdaSatir& r) {
     }
   return false;
 }
-static KasaYeri odaListeYer; // the list on the left was read there
 static int odaListeNo = 0;
 static void odaListeKur(const std::string& komut, const std::string& c, const KasaYeri& yer) {
   const int no = ++odaListeNo, oda = odaNo;
@@ -1881,6 +1893,7 @@ static void odaListeKur(const std::string& komut, const std::string& c, const Ka
     for (const YarimIsim& b : yarimListe(yer)) {
       if (isimSayfa.hal == 1 && b.ad == isimSayfa.ad) continue;
       const int ne = yarimNe(b);
+      if (ne == YI_BEKLER && !isimSatiri(c, b.ad).empty()) continue; // the network has written it: it stands below
       OdaSatir r{genis(b.ad) + L".jj", ne == YI_BEKLER ? D(L"ağın yazması bekleniyor") : ne == YI_YENI ? D(L"yarım kaldı, süresi geçti") : b.geri ? D(L"depozito geri alınabilir") : D(L"yarım kaldı"), L"", 0.f, ne == YI_BEKLER};
       if (b.hesap != yer.hesap) r.orta += L"   \u00B7   " + hesapAdi(b.hesap);
       else if (ne != YI_BEKLER) r.metin = genis(b.ad); // a click writes it into the form
@@ -2887,6 +2900,7 @@ static void isimSayfaYaz() { // check build: what the violet room shows of it
 static void isimSayfaAc() { // WM_APP + 17: the wallet program has it from here on
   if (isimSayfa.hal != 1 || !ozPencere || ozRenk != 3 || odaSonuyor) return;
   odaDurumYazi.clear();
+  odaKalanSoz();
   isimListeTazele();
   if (isimSayfada() && ozDugme[odaSekme]) SetFocus(ozDugme[odaSekme]); // the fields go
   odaYerlesim();
@@ -2908,6 +2922,7 @@ static void isimTamam() { // the user has read it
   l.erase(std::remove_if(l.begin(), l.end(), [](const OdaIs& s) { return s.komut == "name-register" && !s.surer; }), l.end());
   odaDurumYazi.clear();
   odaSonucSoz.clear();
+  odaKalanSoz();
   odaYerlesim();
   odaYenile();
   if (ozAlan[0]) SetFocus(ozAlan[0]);
@@ -2938,15 +2953,17 @@ static bool isimVar() {
 static void taslakVerilen(int renk);
 static bool isimSonucAl(std::string& c, DWORD& k) {
   OdaYine biten;
+  bool belirsiz;
   {
     std::lock_guard<std::mutex> kl(isimKilit);
     c.swap(isimSonuc);
     k = isimKod;
     std::swap(biten, isimBiten);
+    belirsiz = std::exchange(isimBelirsiz, false);
   }
   if (c.empty()) return false;
   isBit(3, "name-register", k, odaSozu(c, k)); // not bought: the name waits in its field again
-  isimSayfa.hal = isimSayfa.hal && (!k || isimYolu().adim) ? 2 : 0; // nothing had begun: the form with the sentence below it, and no page
+  isimSayfa.hal = isimSayfa.hal && (!k || belirsiz || isimYolu().adim) ? 2 : 0; // refused before anything can have gone to the node: the form with the sentence below it, and no page
   isimSayfa.soz = odaSozu(c, k);
   isimSayfa.alindi = !k;
   isimListeTazele();

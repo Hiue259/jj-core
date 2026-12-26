@@ -770,6 +770,13 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
     haberSira.clear();
     odaKalan.clear();
     odaTaslak[3] = OdaTaslak{};
+    gir(3); // its page stands there, and something waits in the room of the wallet too
+    odaKalan.push_back({0, L"odendi"});
+    isimSayfa = {2, "abcde", L"", L"x"};
+    odaDurum(L"x");
+    isimTamam();
+    bak("the end of a purchase is read: that something waits in another room is still said", odaDurumYazi == yerKoy(D(L"Cüzdandan haber var: {1} odası."), OZELLIK[0].baslik) && !isimSayfa.hal);
+    odaKalan.clear();
     gir(2);
   }
   if (sahne) DestroyWindow(sahne);
@@ -2768,6 +2775,8 @@ static int kendiniDene(const std::wstring& yol) {
                {"waiting for the commitment to be mined (chain height 7)...", 1, 0, 3},
                {"commitment mined in block 8; waiting for 2 more block(s)...", 2, 1, 3},
                {"commitment mined in block 8; waiting for 1 more block(s)...", 2, 2, 3},
+               {"waiting for the commitment to be mined (chain height 9)...", 1, 0, 3}, // its block is no longer in the chain
+               {"commitment mined in block 10; waiting for 1 more block(s)...", 2, 2, 3},
                {"a line that is not known", 2, 2, 3},
                {"commitment is 3 blocks deep (block 8)", 3, 3, 3},
                {"step 2/2: abcde.jj revealed (1,00 JJ burned, processed in the next block). Your page: x", 4, 3, 3}};

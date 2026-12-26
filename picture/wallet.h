@@ -657,6 +657,8 @@ template <size_t N> static bool cevir(const std::string& l, const Ceviri (&t)[N]
 static std::string agIstek(const wchar_t* yontem, const std::wstring& yol, const std::string& govde);
 static std::string hataTurkce(const std::string& en) {
   std::string o;
+  if (const size_t j = en.find(" (the commitment is kept in "); en.rfind("cannot reach ", 0) == 0 && j != std::string::npos) // the reason, and what it means for the deposit
+    return hataTurkce(en.substr(0, j)) + D(" İsim için ayırdığın depozito kilitli duruyor. Ağ dönünce aynı ismi yeniden al: ikinci bir depozito olmadan biter. Bunun için belli sayıda blok var; geçerse depozito yanar.");
   if (en.rfind("cannot reach ", 0) == 0) { // no node: the reason is written if it is known
     if (jsonCoz(jsonAlan(agIstek(L"GET", L"/status", ""), 0, "hata")) == "opening")
       return D("Düğüm açılıyor, zincir okunuyor. Birkaç dakika sonra yeniden dene.");

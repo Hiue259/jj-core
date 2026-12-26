@@ -474,7 +474,7 @@ static std::string isimSade(const std::string& t) {
   return a;
 }
 static bool isimMi(const std::string& a) {
-  if (a.empty() || a.size() > 32) return false;
+  if (a.empty() || a.size() > 32 || a.front() == '-' || a.back() == '-') return false; // as the chain takes them
   for (char c : a)
     if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return false;
   return true;
@@ -629,10 +629,24 @@ static bool onayHazirla(std::vector<std::string>& kalan, Onay& o, std::wstring& 
                 D(L" JJ. İkisi de ") + hesap + D(L" cüzdanından çıkar.");
       o.uyari = bos ? D(L"İsmin bedeli yakılır, geri gelmez. İsim bir yıl senin olur.")
                     : D(L"Bu isim kayıtlı. Seninse bir yıl uzar ve bedeli yakılır; başkasınınsa hiçbir şey gönderilmez.");
-      if (bos && yarimHal(i, o.yer) == YI_YENI) {
+      o.kilit = bos && !sifir("nameCommitHeight");
+      if (bos) yarimYetis(o.yer);
+      int h = 0;
+      const std::wstring bedel = genis(miktarYaz(yerel, ondalik()));
+      const int baska = bos ? yarimBaska(i, o.yer, h) : YI_YOK, bizim = yarimHal(i, o.yer);
+      if (bos && bizim == YI_YENI) {
         o.yeniden = true;
         o.baslik = D(L"İsmi yeniden alıyorsun");
-        o.uyari = yerKoy(D(L"Bu ismi daha önce almaya başladın; o alımın depozitosu yanmış olabilir. Eskisi tamamlanabiliyorsa o tamamlanır. Olmazsa yeni bir depozito kilitlenir: {1} JJ."), genis(miktarYaz(yerel, ondalik())));
+        const long long eski = yarimDepozito(i, o.yer);
+        o.ozel = eski < 0 ? yerKoy(D(L"Bu ismi daha önce almaya başladın; o alımın depozitosu yanmış olabilir. Eskisi tamamlanabiliyorsa o tamamlanır. Olmazsa yeni bir depozito kilitlenir: {1} JJ."), bedel)
+                          : yerKoy(D(L"Bu ismi daha önce almaya başladın; o alımın {2} JJ depozitosu yanmış olabilir. Eskisi tamamlanabiliyorsa o tamamlanır. Olmazsa yeni bir depozito kilitlenir: {1} JJ."), bedel, genis(miktarYaz(eski, ondalik())));
+        o.uyari = o.ozel;
+      }
+      if (baska != YI_YOK && o.kilit) { // first of all
+        const std::wstring soz = yerKoy(baska == YI_BEKLER ? D(L"DİKKAT: bu ismi {2} zaten alıyor; ağın yazması bekleniyor. Burada alırsan bir depozito daha kilitlenir: {1} JJ.")
+                                                           : D(L"DİKKAT: bu ismi {2} almaya başladı. O hesabı seçersen o alım kaldığı yerden sürer. Burada alırsan bir depozito daha kilitlenir: {1} JJ."), bedel, hesapSoz(h));
+        o.ozel = o.ozel.empty() ? soz : soz + L" " + o.ozel;
+        o.uyari = soz + L" " + o.uyari;
       }
     }
   }

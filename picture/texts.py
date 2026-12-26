@@ -76,7 +76,7 @@ for name in files:
         if n > (2 if what.startswith('Multi') else 1) * (name == allowed):
             bad.append(f'{name}: {what} is used outside its one place')
 # `Ham` has three ways out (node.h), and the compiler sees to it that there is no other. The third, `yolu`, gives the letters as they came: these are its places
-PLACES = [r'(?:agIstek\(|kapiIstek\(o\.yer\.kapi, )L"GET", (?:L"/[a-z-]+/" \+ )?yolu\(ham\([\w +]+\)\), ""\)', r'yerelKlasor\(yolu\(ham\(klasor\)\)\)', r'\b(?:yol|k|cikti) = yolu\(a\.klasor\) \+ L"\\\\[a-z-]+\.txt"',
+PLACES = [r'(?:agIstek\(|kapiIstek\((?:o\.yer\.)?kapi, )L"GET", (?:L"/[a-z-]+/" \+ )?yolu\(ham\([\w +]+\)\), ""\)', r'yerelKlasor\(yolu\(ham\(klasor\)\)\)', r'\b(?:yol|k|cikti) = yolu\(a\.klasor\) \+ L"\\\\[a-z-]+\.txt"',
           r'birakilan = yolu\(x\.klasor\);', r'const std::wstring y = yolu\(ham\(jsonCoz\(x\)\)\); yerelKlasor\(y\)', r'L"\\\\cuzdanlar\\\\" \+ yolu\(ham\(y\.ag\)\)',
           r'return k \+ yolu\(ham\(ad\)\);', r'L"node", L"--data", yolu\(a\.klasor\)\}', r'klasor(?:Kimin|Izni)\(yolu\([ab]\.klasor\)(?:, &acilmaz)?\)', r'agAyarYaz\(L"baslattigim", yolu\(a\.klasor\)\)']
 # A command line comes from `Komut` (program.h), which quotes each argument; nothing else puts one together, and nothing else starts a program
@@ -150,7 +150,7 @@ ALLOW = {
     'ozPencere ozParola ozAlan ozRenk odaNo OZELLIK odaSekme odaDurumYazi odaIste odaIsteNo panelAlanEski tepsiUzerinde': 'likewise',
     'odaBekci masaBekci kapiBekci kasaBekci': 'whether the user has left the computer: a password field is then emptied, nothing else',
     'odaSonucSoz odaIsimListe odaYine isimBiten': 'what stands below the button and which name the list is read again for: shown afterwards, never signed',
-    'isimSuruyor isimKilit isimSonuc isimKod isimAdi paraYolda kapanIs kapanDevir kapanGec kapanAg kapanEvet kapanYazi onaySira': 'the name that is being bought, how many questions there were, the money on its way, and the question before that is cut off',
+    'isimSuruyor isimKilit isimSonuc isimAdi paraYolda kapanIs kapanDevir kapanGec kapanAg kapanEvet kapanYazi onaySira': 'the name that is being bought, how many questions there were, the money on its way, and the question before that is cut off',
     'yarimlar yarimYer yarimYeni yarimKilit': 'what became of an earlier purchase of the name, read for the place that is approved: it can add a warning to the question, and choose the way that locks no deposit',
     'yarimTaze isimYol isimSayfa isimBakar': 'that this is read again, and how far a purchase is: shown afterwards',
     'sorPan sorPencere sorEvet sorCevap sorKime sorOkundu sorBaslik sorEvetYazi sorYuk sorTam sorKay sorTeker sorYazi sorSonra': 'the window of the question about a folder: its text is given to it',
@@ -158,7 +158,7 @@ ALLOW = {
     'odaIsler': 'and whether it was sent already',
     'ucretKapali onayKapali sorKapali': 'the room that a question has switched off, to be switched on when it ends',
     'odaHazir denemeOne': 'whether a room stands there: it gets the keys when the question is over',
-    'isimSuruyor isimKilit isimSonuc isimKod isimAdi paraYolda kapanIs kapanDevir kapanGec kapanAg kapanEvet kapanYazi kapanKur': 'the name that is being bought, the money on its way, and the question before that is cut off',
+    'isimSuruyor isimKilit isimSonuc isimAdi paraYolda kapanIs kapanDevir kapanGec kapanAg kapanEvet kapanYazi kapanKur': 'the name that is being bought, the money on its way, and the question before that is cut off',
     'ana ornek calisiyor ingilizce denetim denemeKay denemeEvet denemeSure denemeDpi': 'the program: its main window, its language, and the switches of the check build',
 }
 ALLOW = set(' '.join(ALLOW).split())
@@ -338,6 +338,15 @@ if len(reasons) != 10:
 for x in reasons + ['Compare it with your address if you know it: other words, or another order, make another wallet.']:
     if x not in trial or f'"{re.sub(r"(?<=[ ])7(?=[ .])", "{}", x)}"' not in wallet:
         bad.append(f'wallet_cli.rs does not say: {x}')
+# ---- the steps of a purchase are read from the lines of the wallet program: every piece of these patterns stands in one of its sentences
+sentences = re.sub(r'(?m)^ *//.*$| // .*$', '', wallet + (here.parent / 'src' / 'wallet_cli' / 'names.rs').read_text(encoding='utf-8'))
+patterns = [x for f in ('isimSatirGeldi', 'yarimSonuc', 'isimAlVe', 'belirsizMi') for x in re.findall(r'"((?:step|resuming|waiting|commitment|the (?:deposit|second|chain)|\.jj extended|NOT KNOWN)[^"]*)"', re.search(r'(?ms)^static [^\n]*\b' + f + r'\(.*?^\}', (here / 'purchase.h').read_text(encoding='utf-8'))[0])]
+if len(patterns) != 12:
+    bad.append(f'purchase.h: {len(patterns)} patterns for the lines of a purchase, not 12')
+for x in patterns:
+    for piece in x.replace('.jj extended', '*extended').split('*'):
+        if len(piece.strip()) > 2 and piece.strip() not in sentences:
+            bad.append(f'wallet_cli.rs does not say: {piece} (of {x})')
 print(f'{len(entries)} texts:', 'all fine' if not bad else '')
 print('\n'.join(bad))
 sys.exit(bool(bad))
