@@ -1547,6 +1547,11 @@ static int kendiniDene(const std::wstring& yol) {
     tepsiKoy();
     bak("and one of the swap desk is given again", haberVerildi && haberBu.kutu == HB_TAKAS && haberSon.szInfoTitle == std::wstring(L"desk") && haberSira.size() == 1);
     temiz();
+    haberVer(3, L"cut off", L"x", HB_YARIM);
+    *haberSon.szInfoTitle = 0;
+    tepsiKoy();
+    bak("so is one about a purchase that was cut off", haberVerildi && haberBu.kutu == HB_YARIM && haberSon.szInfoTitle == std::wstring(L"cut off") && haberSira.empty());
+    temiz();
     denemeHaberYok = true;
     tepsiKoy();
     haberVer(3, L"a", L"x");
@@ -1960,6 +1965,19 @@ static int kendiniDene(const std::wstring& yol) {
       kapat_();
       haberBak(GetTickCount64());
       bak("but if one stands there it is taken back and given again", cekildi2 && haberVar && haberBu.kutu == HB_SORU);
+      temiz();
+      haberVer(3, L"JJ", L"cut off", HB_YARIM);
+      goster();
+      ac();
+      const bool yarimDurur = !haberVar && geriAlindi() && haberSira.size() == 1;
+      kapat_();
+      haberBak(GetTickCount64());
+      const bool yarimYine = haberVar && haberBu.kutu == HB_YARIM && hedef() == 3;
+      ac();
+      haberGeri(HB_YARIM, 3); // the room of the names has shown it
+      kapat_();
+      haberBak(GetTickCount64());
+      bak("a purchase that was cut off is said again when it is closed, unless its room has shown it", yarimDurur && yarimYine && !haberVar && haberSira.empty());
       // where the settings are, said once in the life of a wallet
       temiz();
       haberVer(-1, L"JJ", L"first");

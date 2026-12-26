@@ -53,8 +53,9 @@ static void haberIleri() { // the next one, if none is on the screen
   haberVar = haberVerildi = true;
 }
 static bool takasMi(const Haber& h) { return h.kutu & (HB_SORU | HB_TAKAS); }
-static void haberYeniden() { // the icon was put there again: what stood on the screen is gone with the old one. One of the swap desk is given again, for the desk says it only once
-  if (haberVerildi && haberVar && takasMi(haberBu)) {
+static bool birKezMi(const Haber& h) { return takasMi(h) || (h.kutu & HB_YARIM); } // said only once, and money waits for its user: a deposit is locked in a purchase that was cut off too
+static void haberYeniden() { // the icon was put there again: what stood on the screen is gone with the old one. One that is said only once is given again
+  if (haberVerildi && haberVar && birKezMi(haberBu)) {
     haberSira.insert(haberSira.begin(), haberBu);
     haberVar = false;
   }
@@ -93,8 +94,8 @@ static void haberCek(bool resimde) { // resimde: the menu on the picture. Whoeve
   if (!resimde) haberSira.erase(std::remove_if(haberSira.begin(), haberSira.end(), ilk), haberSira.end());
   if (!haberVar) return;
   const Haber h = haberBu;
-  if (takasMi(h) && haberGoruldu && !haberVerildi && !bildirimVar()) return; // it was seen and has left the screen: it stays in the list of Windows, where a click still leads to the desk
-  if (takasMi(h) || (resimde && haberVerildi && ilk(h))) haberSira.insert(haberSira.begin(), h); // said only once: given again after that, if it still holds (haberGeri)
+  if (birKezMi(h) && haberGoruldu && !haberVerildi && !bildirimVar()) return; // it was seen and has left the screen: it stays in the list of Windows, where a click still leads to what it is about
+  if (birKezMi(h) || (resimde && haberVerildi && ilk(h))) haberSira.insert(haberSira.begin(), h); // said only once: given again after that, if it still holds (haberGeri)
   if (h.kutu & HB_SONUC) haberCekilen |= 1 << h.oda;
   haberVar = haberVerildi = false;
   haberGec = !haberGoruldu;
