@@ -1218,7 +1218,7 @@ def a_name_that_moves():
     crash.write_text('@exit -1073741819\n')
     code, log = picture(node.port, '--ozellik-dene', work / 'w.png', '--renk', 1, '--bekle', 1500, '--ana-bas', 1, '--parola-dene', 'attack-pass-1', '--sonuc', work / 'r.txt',
                         '--kasa-yolu', work / 'k.json', '--cuzdan-programi', crash, '--alan1', here, '--alan2', 'hello')
-    line = [x for x in log.splitlines() if '0xc0000005' in x and ': msg-room: ' in x]
+    line = [x for x in log.splitlines() if '0xc0000005' in x and ': msg-send: ' in x]
     check('a crash of the wallet program is in the log, with its job', code == 0 and len(line) == 1 and 'attack-pass-1' not in log and 'hello' not in line[0] and here not in line[0], f'{code} {log[-500:]}')
     # the wallet needs a while: what stands in the form by then was not sent, neither another text in this room nor the same text in the next one
     program = wallet_that_says(SENT)
