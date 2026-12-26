@@ -2698,7 +2698,9 @@ static void odaBosYaz() {
 static void odaBosBak() { // the network or the wallet is another one: the sentence follows, unless something else was written there meanwhile
   if (ozCikti && !OZELLIK[ozRenk].acilis && !odaBosYazi.empty() && alanOku(ozCikti) == dar(odaBosYazi)) odaBosYaz();
 }
+static void kartSaat();
 static void odaSaat() {
+  kartSaat(); // news of the other rooms
   double simdi = simdiMs();
   if (akisYolda()) return akisSaat();
   if (odaAciliyor) {
@@ -2777,7 +2779,7 @@ static void odaSaat() {
   {
     static int sb = -1, sk = -1, sv = -1, sbk = -1, sm = -2, sn = -1;
     int m = agMaden < 0 ? -1
-                        : agMaden + (kazmaAcik ? 2 * (agCekirdek + 100 * agBosta + 200 * agBekler + 400 * (agMaden == 1 ? agHiz.load() : 0)) : 0),
+                        : agMaden + (kazmaAcik ? 2 * (agCekirdek + 100 * agBosta + 200 * agBekler + 400 * (agMaden != 1 ? 0 : agKazmaBekler ? -1 : agHiz.load())) : 0),
         b = agBoy, k = agKilitBoy, n = agNesil, v = agVar ? 1 + agUyari : 0, bk = agBekleyen;
     if (b != sb || k != sk || v != sv || bk != sbk || m != sm || n != sn) {
       bool ilk = sb < 0;
@@ -2928,7 +2930,7 @@ static void isimTamam() { // the user has read it
   if (ozAlan[0]) SetFocus(ozAlan[0]);
   isimSayfaYaz();
 }
-static void yarimGeldi(bool ilk) { // WM_APP + 15
+static void yarimGeldi(bool ilk) { // WM_APP + 18
   static bool soyle = false;
   soyle |= ilk;
   if (!yarimGoster) return;
@@ -2949,6 +2951,18 @@ static void yarimGeldi(bool ilk) { // WM_APP + 15
 static bool isimVar() {
   std::lock_guard<std::mutex> kl(isimKilit);
   return !isimSonuc.empty();
+}
+// How work of this room ended waits to be read: the room was left, or stands behind another program, or a name was bought meanwhile
+static bool odaHaberi(int renk) {
+  if (std::any_of(odaKalan.begin(), odaKalan.end(), [&](const OdaKalan& k) { return k.oda == renk; })) return true;
+  if (ozPencere && ozRenk == renk && odaGorulmedi && !odaDurumYazi.empty()) return true;
+  return renk == 3 && isimVar();
+}
+static std::wstring odaYeni(int renk, const wchar_t* ara) { // on the right of its row: how many are unread, and that there is news from the wallet
+  const int k = renk == 1 || renk == 2 ? yeniKutu[renk - 1].load() : 0;
+  std::wstring y = k > 0 ? std::to_wstring(k) + D(L" yeni") : std::wstring();
+  if (odaHaberi(renk)) y += (y.empty() ? L"" : L" \u00B7 ") + std::wstring(D(L"haber var"));
+  return y.empty() ? y : ara + y;
 }
 static void taslakVerilen(int renk);
 static bool isimSonucAl(std::string& c, DWORD& k) {

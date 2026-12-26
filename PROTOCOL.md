@@ -151,6 +151,8 @@ The prober does not have to trust this answer: a record for a wrong list is refu
 | `jj mailbox epoch` | HMAC label that derives an epoch mailbox key from the seed (input: `<account>\|<epoch>`) |
 | `jj-mail-day\|{}\|{}` | daily mail tag input of an epoch mailbox (mailbox key, UNIX day) |
 | `jj-mesaj\|{}\|{}` | message tag input |
+| `jj giden etiketi` | HMAC label that derives the secret of the copies' tags from a mailbox secret |
+| `jj-giden\|{}\|{}\|{}` | tag input of a copy of a sent message (that secret as hex, UNIX day, number) |
 | `JJ noise static\n{}\n{}` | node-to-node transport: the node identity signs (network root, Noise static public key hex) |
 | `jj-noise/1\|{}` | node-to-node transport: Noise prologue (network root); also the HTTP Upgrade token `jj-noise/1` |
 
@@ -186,6 +188,100 @@ padding byte and text that is not UTF-8; it does not check the bucket. Bucket si
 node settings (`wallet::Padding`, node `--mail-envelope-max` / `--message-envelope-max`), not consensus parameters:
 envelopes never enter the chain. A wallet older than format 1 cannot open a padded envelope.
 
+## Messages
+
+Network: between wallets, through nodes. `src/messages.rs`, `src/wallet_cli/post.rs`.
+
+The plaintext of a message's envelope is `{"ic":"<record>","imza":"<signature>"}`: the record is a text, and the signature is the one of the account key over exactly
+its bytes. The record holds `kimden` (the sender's address), `kime` (the mailbox key that it is sealed to), `konu` (empty), `metin`, `zaman` (UNIX ms), and in a copy also `alici`.
+
+**The sender's copy.** Once the node holds a message, the sender's wallet makes a second record with the same text and time: `kime` is the sender's own mailbox key of the present
+epoch, `alici` the address that the message went to. It is signed and stamped like a message, and sealed to that own key. Each copy lies under a tag of its own, which only the
+sender can compute:
+
+    K = first 32 bytes of HMAC-SHA512(key "jj giden etiketi", the mailbox secret of the epoch)
+    tag(day, n) = first 24 hex digits of sha256("jj-giden|" + hex(K) + "|" + day + "|" + n)          day = UNIX ms / 86,400,000
+
+`n` is a number of the day with nothing under its tag and with fewer than four empty ones in a row below it: a reader asks from 0 on and stops after four, since a node may have
+missed a copy. The numbers of a day end at 1999; after that no copy is kept. A message to the own address has no copy.
+
+For the mailbox secret `07` × 32: K = `357007c83d0bac23e453e282444e720415592a84e480868e3cb3796d8d2351cc`, tag(20800, 3) = `8ab0e2252a20f1eda73ea87a`.
+
+**What a reader takes for true.** For every envelope under one of its tags:
+
+1. `zaman` lies on the day of the tag, or in the last hour of the day before. A signed message can be posted again by anybody under a later day's tag.
+2. `kime` is the mailbox key that opened the envelope, and `imza` holds for `kimden`. If 1 or 2 fails the message is shown as "signature invalid".
+3. A record with `alici` counts only under a copy's tag, only if this account signed it and 1 and 2 hold, and is not shown at all otherwise; one without it only under a public tag.
+   Under a mail tag it is no mail.
+4. A message is known by its `id`: a text of hex digits, at most 64 of them, that others only compare. Today it is the first 32 of sha256 of the record. Of two envelopes with
+   the same record one is shown, the one that holds.
+5. An envelope whose `gecici` has its top bit set (the first bit of the last byte) is not opened: X25519 ignores that bit, so there would be two spellings.
+6. An envelope or a record with a key that stands in it twice or is written with an escape, and an envelope larger than a node takes, is not opened.
+7. A plaintext with a third field `izin` is shown as "signature invalid": a later wallet may sign with another key and say so there.
+
+A mail and a message are signed in the same form. Nothing that is signed says which of the two it is, so anybody who has the envelope can lay it under the tag of the other, also
+without being able to open it, and there it holds, a message only on its day.
+
+**Size.** A message to a mailbox with `pad1` and its copy are padded to the same size. It is computed from the longest record that a text can have, so what can be sent can be kept. The
+longest text has 9,215 bytes in UTF-8, less with characters that JSON writes longer; one that does not fit is refused before anything goes out.
+
+**Sent means held.** Before posting, the wallet compares its clock with the node's `/time`: more than an hour apart, nothing is sent, since nobody would ask for the day. A node on the same
+computer has the same clock, so the wallet also takes what that node says of its peers' clocks (`needed` in the same answer: at least two of them answered, and most agree that its clock is wrong; from a node that does not have it, `clockWarning` in `/status`, if that
+answer has at most 2 MB). By such a clock no
+mailbox is announced either. If the node does not say its time, the message is sent all the same; and with fewer than two peers a node on this computer cannot know that the clock is wrong. After
+posting, it asks the node for the tag and looks for its envelope, up to three times. A node keeps at most 200 envelopes under one tag and answers the 201st like the others
+without keeping it.
+
+**How far back.** The wallet reads the tags of today and of the seven days before, eight days in all, with the keys of the present and the previous epoch, the old constant key, the key that its
+published manifest names, however old that one is, and those of the epochs in its `onceki`.
+It asks for what came in on all eight days first, and then for the copies. A reading ends at about 12 MB of text, after 300 seconds, or when the node gives no answer for three tags in a row, and what was read until
+then is given. What came in takes at most 10 MB and 240 seconds of that, so a full box leaves room for the copies.
+
+`dahaVar` is true if what came in was not read to the end; if one of its tags was not answered or too large; if a tag is full (200 envelopes: nobody knows what was dropped); if the text of the copies goes over the
+12 MB, or a day has 2000 of them; if the wallet does not know which earlier keys the published manifest names (the first case of `bilinmiyor` below); if its clock is wrong, since the days are then
+the wrong ones; and if the answer would be larger than it may be (14 MB, or 5000 names in `gosterilmeyen`). A copy that was not asked for, or not answered, sets `gidenEksik`, and that alone.
+
+Except for that last reason, a record whose only fault is the day is neither shown nor named when `dahaVar` is true: the right one may lie under a day that was not reached. And if not every tag of what came in was
+read, or could be known, `gosterilmeyen` is empty: anybody can post something with the `gecici` of a message that was not reached, and a program would take that message for read.
+
+A node drops each envelope a week after its time. So on the last of the eight days the first copies go first, and a reader that finds four of them gone stops there: in its last hours a copy can stay
+unfound though the node still has it.
+
+### For a program that calls the wallet
+
+`msg-read --as lines` prints one JSON object per line, each at most 1 MB: `{"mesajlar":[…]}`, the newest message first (by `zaman`; as its
+sender claims it, so also one that is still to come). The last line has also `"son":true`, `adres` (the account
+that was read), `kutu`, `enCok` (the longest text in bytes, if it has no quotation marks, backslashes, line breaks or control characters), `gosterilmeyen` (the `gecici` of envelopes that are not
+shown, at most 5000), `gidenEksik` (true: not all copies were asked for or answered) and `dahaVar` (true: there is, or may be, more than was given). It is all there is only if both are false. If it fails the only line is `{"hata":"<code>"}`. No line at all, or no last one, means that nothing is known. All lines together have at most 15 MB.
+A message: `id`, `gecici`, `yon` (`gelen` it came in, `giden` this account wrote it), `kisi` (the other side's address, empty if there is none), `kisiJj`, `kisiAd` (its name,
+empty if there is none, or if the node did not say it in time, 60 seconds for all names of an answer: keep a name that is known), `metin` (a `konu` that is not empty is its first line), `zaman` (as it was signed, 0 if it is no whole number), `imzaTamam` (whether it holds), `imzaTuru` (`hesap`: signed with the account key).
+If `imzaTamam` is false nothing in it is proved, not even `kisi`: do not put it into a conversation with that address, and do not answer it.
+
+`kutu` says which mailbox of the account the node has: `yeni` the one of this epoch, `eski` an earlier one (messages still arrive), `yok` none (nobody can write to it), `bilinmiyor` the
+node did not say. Either it did not at the beginning: then the wallet announces nothing, since a new manifest would forget the `onceki` of the one that is there, and this reading does not ask with the
+earlier keys that it names. Or it did not after it was given a new one: then it may have that.
+
+`msg-send <address> <text> --as json` takes a full address only and prints one object: `{"tamam":true,"alici":…,"zaman":…,"kopya":true|false,"id":<see below>,"kutu":…}` or `{"tamam":false,"hata":"<code>"}`,
+with `enCok` for `uzun`. `kopya`: the node holds a copy. `id`: what a reading will call the own message, that is the copy, or the message itself if it went to the own address; null if
+there is none. With `kopya` false and an `id` the node did not say whether it holds the copy. No object on stdout means that nothing is known: the message may have gone out.
+
+| Code | Meaning | Did it go out? |
+|---|---|---|
+| `kayit` | what the caller piped in is no JSON object with a command, or a key stands in it twice. The command is not known then, so also a reading gets the object of `msg-send` | no |
+| `parola` | wrong password | no |
+| `kasa` | the keystore cannot be read, or does not have this account | no |
+| `ag` | the node, the keystore and what the caller expects are not of one network | no |
+| `adres` | the recipient is not a full address, or there is no text | no |
+| `uzun` | the text is too long | no |
+| `kutu-yok` | the recipient has no mailbox, or its key cannot be used | no |
+| `saat` | the clock of this computer has jumped, or is more than an hour from the node's or its peers' | no |
+| `dugum` | the node did not answer before anything was posted | no |
+| `ret` | the node refused the message, in one of its own words and with the status that belongs to it | no |
+| `dolu` | the node said yes and does not hold it | not known: other nodes may have it |
+| `bilinmiyor` | the node did not say, after it was posted, what became of it, and does not show it | not known |
+
+A caller treats a code that it does not know like the last two.
+
 ## Epoch mailboxes and capabilities
 
 Network: between wallets, through nodes.
@@ -201,10 +297,17 @@ without it still verifies, and an older node stores and relays a manifest with i
 Without `caps` the sender seals to `kutu` with the constant tag `jj-mail|<kutu>` and pads only if its own default says so.
 Messages keep their daily tag `jj-mesaj|<kutu>|<day>`.
 
+A wallet that announces a new key gives its manifest as `surum` the start of the epoch in ms plus the number of entries in `onceki`, or the published one plus 1 if that is not
+lower. So it does not say when the account was used; and of two manifests that two computers made in one epoch the one that knows more wins on every node. A node keeps the one with the highest `surum`. The wallet
+reads it back, and says so if the node does not have it. The new manifest names in
+`onceki` the epochs (at most four, each once) whose keys were published before it: the one it replaces, and of those that one named each for 30 days after the end of the epoch that replaced it, as long as
+nodes keep mail. A node that has just started and has not asked its peers yet says that there is none; a manifest made then names no earlier epoch. A wallet has no other memory of them, and what was sealed to
+those keys still lies on the nodes. So the wallet reads with those keys too. Other programs ignore the field.
+
 - **Epoch key.** HMAC-SHA512 with the label `jj mailbox epoch` over the seed and `<account>|<epoch>`, first 32 bytes as an
   X25519 key; epoch = UNIX ms / 30 days. The epoch length is a wallet setting (`EPOCH_MS`): senders take the key from the
-  manifest and never compute an epoch. 30 days because nodes keep mail 30 days, so at most two epoch keys are live and a reader
-  polls at most two; each epoch costs one stamped manifest on every node; and a leaked device key exposes at most one epoch
+  manifest and never compute an epoch. 30 days because nodes keep mail 30 days, so usually two epoch keys are live, and a reader
+  polls them and at most five that were published out of turn; each epoch costs one stamped manifest on every node; and a leaked device key exposes at most one epoch
   plus the retention period.
 - **Reader.** The wallet announces the current epoch key at the start of each epoch. It reads the daily tags of each held epoch
   key over the days the nodes still keep, plus the constant tag of each epoch key (older senders), plus the constant tag of the
@@ -337,7 +440,12 @@ These names are used in transaction and block bodies, data files, the keystore, 
 |---|---|
 | `ad` | name |
 | `bos` | free |
+| `dahaVar` | there is more |
+| `enCok` | at most |
 | `fiyat` | price |
+| `gidenEksik` | sent ones missing |
+| `gosterilmeyen` | not shown |
+| `imzaTuru` | kind of signature |
 | `kazmaGucu` | mining power |
 | `kazanAdresSon1000` | miner addresses of the last 1000 blocks |
 | `adres` | address |
@@ -441,13 +549,18 @@ These names are used in transaction and block bodies, data files, the keystore, 
 | `kimdenJj` | sender JJ address |
 | `kime` | to |
 | `kimlik` | identity |
+| `kisi` | person: the other side |
+| `kisiAd` | name of the other side |
+| `kisiJj` | JJ address of the other side |
 | `komut` | command |
 | `konu` | subject |
 | `kopru` | bridge |
+| `kopya` | copy |
 | `kova` | bucket |
 | `kural` | rules |
 | `kutu` | mailbox |
 | `id` | node-to-node transport binding: the node identity address |
+| `mesajlar` | messages |
 | `sig` | node-to-node transport binding: the identity's signature over the Noise static key |
 | `caps` | capabilities a mailbox manifest announces: "epoch1" epoch keys and daily mail tags, "pad1" padding format 1 (optional) |
 | `mailEtiketi` | mail tag |
@@ -465,7 +578,7 @@ These names are used in transaction and block bodies, data files, the keystore, 
 | `odeme` | payouts |
 | `odul` | reward |
 | `odulAdres` | reward address |
-| `onceki` | previous block |
+| `onceki` | previous block; in a mailbox manifest earlier epochs |
 | `ozet` | hash |
 | `ozetler` | hashes |
 | `para` | transfer |
@@ -483,6 +596,7 @@ These names are used in transaction and block bodies, data files, the keystore, 
 | `sira` | sequence number |
 | `siteIstek` | site request |
 | `siteSayisi` | site count |
+| `son` | last |
 | `sonBloklar` | last blocks |
 | `sonIsim` | last name |
 | `sonuc` | result |
@@ -512,6 +626,7 @@ These names are used in transaction and block bodies, data files, the keystore, 
 | `yetki` | authorization |
 | `yok` | none |
 | `yol` | path |
+| `yon` | direction |
 | `yukseklik` | height |
 | `zaman` | time |
 | `zarf` | envelope |
@@ -716,12 +831,21 @@ Node behaviour only; no consensus effect.
 - **Expired mail** is remembered by its identity for good. The stamp of a mail has no time in it, so a copy sent again later, by a peer or anyone
   else, would otherwise count as new. `hizmet.jsonl` keeps the whole mail until it has expired by the node's clock and by the time of its newest
   block, and after the next cleaning only the identity. On a chain without block times expired mail stays in the file.
-  Expired messages leave `zarflar.jsonl` at a start under the same two conditions, and no identity is kept.
+  Expired messages leave `zarflar.jsonl` at a start under the same two conditions, and no identity is kept. A running node stops serving
+  expired mail and messages within an hour.
 
 ## Fetching missing blocks
 
-Node behaviour; no consensus effect. A node asks its peers for their tips, one every 2.5 seconds. A peer that names a block and twice in a row does not give it, or gives a bad one, is not asked for blocks for 60 seconds, then for 120 each time (never longer than a quarter of `--peer-drop`), unless no other peer has given it a good block on request within the last 3 minutes; its tip is still asked for. A good block ends this, a tip does not. One that twice in a row does not name a tip is not asked at all for 60 seconds, unless all peers are like that. The whole question has 6 seconds. A tip that took more than 3 counts, but two in a row, of which one was slow and the other slow or missing, in either order, lead to the same pause, unless this peer gave a good block within the last 3 minutes and no other peer that is in no pause itself did. While all peers are slow or silent, each has 15 seconds. If the node does not know a tip, it goes back from there block by block until one follows on a block it has, and then takes them all in order. After 10 single blocks it asks for whole runs (`GET /blocks/<hash>`, at most 500 blocks and about 4 MB
-in one answer), or goes on with single blocks if the peer has no runs, and repeats a request without an answer up to 4 times. The log says that it is behind and fetching. For blocks that somebody pushed to the public port it stays with single blocks and 10 minutes.
+Node behaviour; no consensus effect. A node asks its peers for their tips, one every 2.5 seconds. A peer that names a block and twice in a row does not give it, or gives a bad one, is not asked for blocks for 60 seconds, then for 120 each time (never longer than a quarter of `--peer-drop`), unless no other peer has given it a good block on request within the last 3 minutes; its tip is still asked for. A good block ends this, a tip does not. One that twice in a row does not name a tip is not asked at all for 60 seconds, unless all peers are like that. The whole question has 6 seconds. A tip that took more than 3 counts, but two in a row, of which one was slow and the other slow or missing, in either order, lead to the same pause, unless this peer gave a good block within the last 3 minutes and no other peer that is in no pause itself did. While all peers are slow or silent, each has 15 seconds. So a peer whose tip takes more than 6 seconds, over a line with about 0.75 seconds or more each way, is followed only while no quicker one answers. If the node does not know a tip, it goes back from there until a block follows on one that it has, and then takes them all in order. The first 10 blocks come one by one (`GET /block/<hash>`), then in runs: `GET /blocks/<hash>?most=<n>`
+gives this block and those below it, at most `n` (1 to 500; without `most` 500) and about 4 MB. A node that does not know `most` sends its 500. The number follows the speed of the line, so that an answer takes about 20 seconds. It is halved after an answer that did not come; after two of them in a row the next 100 blocks come one by one, and after each further loss twice as many as before, up to 4000. A single request is repeated up to 4 times. If the newest block itself is asked for and has not come after 6 seconds, the peer has its turn (below) for it, with the time that a large answer has.
+
+**Turns.** Nothing of a chain can be checked before it meets a block that the node has, so an invented one looks like a real one until then. Peers therefore fetch in turns. After 120 seconds, and the answer that is under way, the next peer that names an unknown block has its turn, first the one whose last turn is the longest ago, or that has waited the longest if it had none; if none waits, the same peer goes on. A peer under a new address, or one that left the list and came back, stands behind all that wait already. Meanwhile the tips of all peers are asked for as always. An honest peer beside k others that invent chains needs about k + 1 times as long, however long those chains are. A connection that broke costs 5 seconds. A peer whose chain is refused, or that sends a wrong block, is not asked for blocks for as long as its turn took, 5 seconds to 10 minutes, and for 5 seconds if no other peer waits. A block that one peer sent may turn out bad in the turn of another one, because the hash does not cover all that can stand in a block: then everything the first one sent is dropped, it is not asked for blocks for 10 minutes, and the block is fetched again from the peer whose turn it is.
+
+**What is kept.** Blocks that have the hash they were asked for, the right height and no more than `blockMaxBytes` stay until they are in the chain, for the next turn of this peer or of another one, or until the peer has neither had a turn nor waited for one for an hour. All of it together takes at most 76 MB: 64 MB for the blocks as text, with 300 bytes for each of them for the tables, 4 MB for marks, and 8 MB for the list of hashes from the named block down; the one answer that is under way comes on top, a run of about 4 MB and one block at most. The block that has just come is never the one that goes. If the blocks need more, the peer that brought most of them loses its highest ones, and a mark (hash, heights, and the hash of the block below) stands for up to 500 blocks or 4 MB of them, so there are never more marks than blocks in the chains that were named. A chain larger than that is gone down once and then filled up from below, piece by piece, and each piece goes into the chain at once.
+
+**Time.** An answer has 40 seconds (a single block 6), and more as long as it comes with at least 8 KB a second, with pauses of 20 seconds at most, up to the time that a block of `blockMaxBytes` needs: 162 seconds with 1 MB (a single block 128). An answer without encryption that is cut off before its `Content-Length` counts as none, and so does one that is no JSON, because something else on the way may have given it. The sender ends an answer to a node after 120 seconds, so over a line of exactly 8 KB a second a block above about 980 kB does not get through.
+
+The log says that the node is behind and fetching, if more than 10 blocks are missing, and then at the end of each turn why it ended, how many blocks are kept, and for how long the peer is not asked. A turn that broke off, was refused or gave way to another peer is named in any case. For blocks that somebody pushed to the public port the node asks for single blocks for at most 10 minutes, and keeps nothing.
 
 A node may be off for any time in this way, as long as its last block is on the others' chain. Only if its own chain parted from theirs more than `stateDepth` (300) blocks below its tip, or below its last final, does it not follow block by block; see "Deep resync" for that.
 
@@ -730,7 +854,7 @@ A node may be off for any time in this way, as long as its last block is on the 
 Node behaviour; no consensus effect. A node that gets a block without knowing the one before it answers `unknown-parent` and fetches the gap from the sender. It cannot do that if the sender cannot be reached from outside, such as a miner at home behind a router. So the sender hands the gap over itself (`src/node/handover.rs`):
 
 1. It waits 5 seconds, in which the peer may fetch the blocks itself. Then it asks for the peer's newest block (`GET /tip`).
-2. If it does not know that block, it has to fetch, not give, and does nothing. Otherwise it takes its own blocks after the last common one. If the peer would have to go back more than `stateDepth` (300) blocks for that, it does nothing: no peer does.
+2. If it does not know that block, it looks for the newest one below it that it knows (`GET /blocks/<hash>`): the peer may be going on with the branch of another miner, block after block, while this node has more work. It takes its own blocks after the last common one; if there are none, it has to fetch, not give, and does nothing. If the peer would have to go back more than `stateDepth` (300) blocks for that, it does nothing: no peer does.
 3. It sends them, the oldest first, with `POST /block`. To `busy` it waits a second, 30 times at most. Without an answer it sends the block again after a second, 4 times at most; if it had arrived, the answer is `exists`, and it goes on. Any other refusal ends it. After 300 blocks it pauses for a minute and goes on until the peer has everything, however long the gap is.
 4. Before each block it looks whether the peer is still in its peer list, the same one that gets every new block. If not, it stops at once.
 
@@ -1052,6 +1176,8 @@ timestamp can only shift the span by the future limit; "later than the parent" k
 (`--clock-max-correction <seconds>`, a node setting). If the median is beyond the cap, the node applies the capped value,
 stops producing blocks (own mining and the miner endpoint), and warns in the log and in `/status` under `clockWarning`
 (`needed`, `cap`, `applied`, `producing`) until a measurement is within the cap again. The key is absent while the clock is fine.
+
+`GET /time` has `needed` too, null while the clock is fine.
 
 **Program version.** The answer to `GET /time` also has `version`, the release number (for example `0.1.0`), and `/status` has `version`
 and `peerVersionClaims` (peer URL -> what it said, or null if that is not three numbers with dots). They are for operators. The commit

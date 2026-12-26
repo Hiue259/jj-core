@@ -342,7 +342,7 @@ static void yarimDongu() {
   int boy = -1;
   ULONGLONG bekle = 0;
   for (; calisiyor; Sleep(1000)) {
-    if (yarimGoster) PostMessageW(ana, WM_APP + 15, 0, 0); // the room was busy
+    if (yarimGoster) PostMessageW(ana, WM_APP + 18, 0, 0); // the room was busy
     if (demo || !agVar || isimSuruyor || GetTickCount64() < bekle) continue;
     const KasaYeri yer = simdikiKasa();
     if (!yer.belli || yer.yol.empty() || kasasiYok(yer)) continue;
@@ -376,6 +376,6 @@ static void yarimDongu() {
     const bool kesik = std::any_of(bizim.begin(), bizim.end(), [](const YarimIsim& y) { return yarimNe(y) != YI_BEKLER; }); // one that the network has was not cut off
     const bool soyle = ilk && kesik && std::none_of(soylenen.begin(), soylenen.end(), [&](const KasaYeri& y) { return y.yol == yer.yol && y.ag == yer.ag; });
     if (soyle) soylenen.push_back(yer);
-    PostMessageW(ana, WM_APP + 15, soyle, 0); // a purchase of this run has its own result
+    PostMessageW(ana, WM_APP + 18, soyle, 0); // a purchase of this run has its own result
   }
 }
