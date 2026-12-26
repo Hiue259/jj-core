@@ -264,7 +264,7 @@ Not protected:
 
 - **No forward secrecy against a leak of the seed.** All mailbox keys come from the 24 words, including those of past 30-day periods.
   Whoever gets the words can open every old mail that anyone kept. Nodes drop mail after 30 days and messages after 7, but nothing
-  forces anyone to delete a copy. The wallet in this repository opens the seed for every read, so the separate period keys do not help
+  forces anyone to delete a copy. The wallet in this repository opens the seed for every read outside a session (below), so the separate period keys do not help
   if the keystore and its password are stolen.
 - **Metadata.** Nodes store the tag, time and size of each envelope, and give envelopes to anyone who asks for a tag. The tag is computed
   from the public mailbox key and, for messages and newer mailboxes, the day. Anyone who knows an address can compute its tags and count
@@ -283,7 +283,8 @@ Not protected:
 - **A session.** While the message room of the picture is open without the password, a process holds a random key that may sign messages of this account for an hour, and the mailbox secrets of
   the present 30-day period and the one before. Whoever reads its memory can write messages that bear a time in that hour, and deliver them for as long as readers ask for that day, about eight
   days; and can open the messages and mail, received and sent, that nodes hold for those two keys, and new ones until the wallet publishes the key of the next period. They cannot pay, move a name, publish a mailbox or
-  give such a permission: the account key was never in that process. The process that starts it has the password and the account key for the seconds it runs, like every command of the wallet.
+  give such a permission: the account key was never in that process. They can also put messages into the list of what you sent, as if you had written them to somebody. Closing the session early takes nothing of this back:
+  a permission that was read stays good for times up to its end. What the process holds, and the texts it has read, can get into the page file, the hibernation file or a crash dump, and stay on the disk after the session. The process that starts it has the password and the account key for the seconds it runs, like every command of the wallet.
   A recipient of a message from a session sees when the session began, and two recipients who compare can tell that their messages came from the same one.
 - **A message as a mail.** Both are signed in the same form, and nothing in it says which one was meant. Anybody who has the envelope, also without being able to open it, can lay a message that your account key signed into the same mailbox as a mail,
   and the other way round. Text, sender, recipient and time stay what was signed.

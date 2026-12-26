@@ -155,8 +155,8 @@ pub fn deliver(relay: &dyn Relay, by: &Signer, to: &To, text: &str, now: &dyn Fn
     // it would be shown there as "signature invalid"
     if by.permission.is_some() && !to.permits { return Err("eski-cuzdan"); }
     let time = now();
-    // the message would lie under a day that nobody asks for
-    if clock_is_off(relay, time) { return Err("saat"); }
+    // the message would lie under a day that nobody asks for; or the clock was set back behind the beginning of the permission
+    if clock_is_off(relay, time) || by.permission.map_or(false, |p| time < p.from) { return Err("saat"); }
     let ic = inner(by.address, &mailbox_key(to.mailbox).ok_or("kutu-yok")?, None, text, time);
     let envelope = seal(by, &ic, to.mailbox, text, to.pads)?;
     let day = now().div_euclid(DAY_MS);
@@ -599,7 +599,7 @@ mod tests {
             assert_eq!(open_mail(&seal_bytes(o.to_string().as_bytes(), &b.mailbox).unwrap(), &b.secret).unwrap().sig_ok, holds);
         }
         // nothing goes out: a wallet that does not know permissions, and a time outside the hour
-        for (permits, time, code) in [(false, NOON, "eski-cuzdan"), (true, NOON - 1, "bitti"), (true, NOON + 3_600_001, "bitti")] {
+        for (permits, time, code) in [(false, NOON, "eski-cuzdan"), (true, NOON - 1, "saat"), (true, NOON + 3_600_001, "bitti")] {
             let node = Node::default();
             assert_eq!((send(&node, &by(&p), &a.secret, &to(permits), "x", &|| time), node.put.borrow().len()), (Err(code), 0));
         }

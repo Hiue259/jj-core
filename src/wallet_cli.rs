@@ -163,7 +163,7 @@ impl Input {
 /// The record of a program that calls the wallet (`JJ_INPUT=json`), and what came after its first line. Read past the buffer of `std::io::stdin`, which keeps
 /// what went through it and cannot be wiped. Every buffer here is.
 fn record() -> Outcome<(Value, Option<std::sync::mpsc::Receiver<String>>)> {
-    use zeroize::{Zeroize, Zeroizing};
+    use zeroize::Zeroizing;
     #[cfg(windows)]
     let handle = std::os::windows::io::AsHandle::as_handle(&std::io::stdin()).try_clone_to_owned();
     #[cfg(unix)]
@@ -173,24 +173,31 @@ fn record() -> Outcome<(Value, Option<std::sync::mpsc::Receiver<String>>)> {
     loop {
         // `swap-room` goes on talking after the record, which is its first line; for everything else the record is all there is
         if let Some(end) = all.iter().position(|b| *b == b'\n') {
-            if let Some(g) = crate::strict::json(&all[..end]).filter(|g| g["kalan"][0] == "swap-room") {
+            let mut g = crate::strict::json(&all[..end]).unwrap_or_default();
+            let command = g["kalan"][0].as_str().unwrap_or("").to_string();
+            if command == "swap-room" {
                 let after = all[end + 1..].to_vec();
                 return Ok((g, Some(room::listen(std::io::Read::chain(std::io::Cursor::new(after), pipe)))));
             }
             // what comes later is for the process that `msg-room` starts, and is not looked at here
-            if let Some(g) = crate::strict::json(&all[..end]).filter(|g| g["kalan"][0] == "msg-room") {
-                let early = all.len() > end + 1;
-                all.zeroize();
-                return if early { Err("msg-room: nothing may follow the record before the first answer".into()) } else { Ok((g, None)) };
-            }
+            if command == "msg-room" && all.len() == end + 1 { return Ok((g, None)); }
+            wipe(&mut g);
+            if command == "msg-room" { return Err("msg-room: nothing may follow the record before the first answer".into()); }
+            // it would wait here for the end of an input that stays open
+            if command.is_empty() && all[..end].windows(10).any(|w| w == b"\"msg-room\"") { return Err("msg-room: the record is not JSON in one line, or a key stands in it twice".into()); }
             break;
         }
         match pipe.read(&mut part[..]).map_err(|e| e.to_string())? { 0 => break, n => all.extend_from_slice(&part[..n]) }
     }
     loop { match pipe.read(&mut part[..]).map_err(|e| e.to_string())? { 0 => break, n => all.extend_from_slice(&part[..n]) } }
-    let g = crate::strict::json(&all).filter(|g| g["kalan"].is_array()).ok_or_else(|| "input is not JSON, or a key stands in it twice".to_string());
-    all.zeroize();
-    g.map(|g| (g, None))
+    let mut g = crate::strict::json(&all).unwrap_or_default();
+    if g["kalan"].is_array() { return Ok((g, None)); }
+    wipe(&mut g);
+    Err("input is not JSON, or a key stands in it twice".into())
+}
+/// Every text in it: one of them is the password
+fn wipe(v: &mut Value) {
+    match v { Value::String(s) => zeroize::Zeroize::zeroize(s), Value::Array(l) => l.iter_mut().for_each(wipe), Value::Object(o) => o.values_mut().for_each(wipe), _ => {} }
 }
 
 // ---------------------------------------------------------------- the network fee
@@ -271,14 +278,19 @@ fn find_address(text: &str, node_: &str) -> Outcome<String> {
 const NO_SENDER: &str = "(invalid sender)";
 const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
 /// A name is not worth a long wait
-fn ask_name(url: &str) -> Option<Value> { let time = std::time::Duration::from_secs(5); crate::client::get_within(url, time, time, 1_000_000).ok() }
+/// Five seconds for one question, and never longer than `until`
+fn ask_name(url: &str, until: Option<std::time::Instant>) -> Option<Value> {
+    let most = std::time::Duration::from_secs(5);
+    let time = until.map_or(Some(most), |u| u.checked_duration_since(std::time::Instant::now()).filter(|d| !d.is_zero()).map(|d| d.min(most)))?;
+    crate::client::get_within(url, time, time, 1_000_000).ok()
+}
 /// The first .jj name of an address. The node is not believed: what is no name is not shown as one, and could hold a line of its own
 fn first_name(node_: &str, address: &str) -> Option<String> {
-    ask_name(&format!("{}/names/{}", node_, address)).and_then(|l| l.as_array().and_then(|l| l.first().and_then(|x| x.as_str().filter(|n| is_name(n)).map(String::from))))
+    ask_name(&format!("{}/names/{}", node_, address), None).and_then(|l| l.as_array().and_then(|l| l.first().and_then(|x| x.as_str().filter(|n| is_name(n)).map(String::from))))
 }
 /// The .jj name of an address, else another network's name bound to it. The node is not believed: what is no name is not shown as one
-fn known_name(node_: &str, address: &str) -> Option<String> {
-    let first_ = |path_: &str| ask_name(&format!("{}/{}/{}", node_, path_, address)).and_then(|v| v.as_array().and_then(|l| l.first().and_then(|x| x.as_str().map(String::from))));
+fn known_name(node_: &str, address: &str, until: std::time::Instant) -> Option<String> {
+    let first_ = |path_: &str| ask_name(&format!("{}/{}/{}", node_, path_, address), Some(until)).and_then(|v| v.as_array().and_then(|l| l.first().and_then(|x| x.as_str().map(String::from))));
     first_("names").filter(|n| is_name(n)).map(|n| format!("{}.jj", n)).or_else(|| first_("binds-by-address").filter(|d| is_bridge_name(d)))
 }
 /// sender's display name: the .jj name if any, else another network's name bound to JJ, else the short address
@@ -1223,7 +1235,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let unlocked = unlock(&mut input);
             for l in input.lines_.iter_mut().flatten() { zeroize::Zeroize::zeroize(l); }
             let (t, h) = unlocked?;
-            session::open(&node_, net.signs()?.unwrap_or(""), &t, &h).map_err(|(code, e)| as_data.code(code, e))?;
+            session::open(&node_, net.signs()?.unwrap_or(""), t, h).map_err(|(code, e)| as_data.code(code, e))?;
         }
         "msg-read" => {
             let (t, h) = unlock(&mut input)?;

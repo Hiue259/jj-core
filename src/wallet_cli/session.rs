@@ -9,7 +9,7 @@
 use super::post::{published, reading_lines, Names, Web, READ_AT_MOST};
 use super::*;
 use crate::services::random32;
-use crate::messages::{copy, deliver, longest_text, read, Missing, Permission, Put, Reader, Relay, Signer, To};
+use crate::messages::{copy, deliver, fits, longest_text, read, Missing, Permission, Put, Reader, Relay, Signer, To};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
@@ -23,59 +23,83 @@ pub(super) const ROOM: &str = "msg-room-process";
 const IDLE: i64 = 15 * 60_000;
 /// The opener gives up after this. With the start of the room process the first answer is there within 75 seconds, or none comes
 const OPEN: Duration = Duration::from_secs(60);
-/// A line is no longer than this: the longest text, written in JSON as long as that can be, and the rest
-const LINE: usize = 100_000;
+/// A line that is longer than this is not looked at. No text that can be sent makes one as long, and a caller may send 256 KB
+const LINE: usize = 300_000;
 /// How long what is under way may still take when the input has closed
 const LAST: Duration = Duration::from_secs(3);
-/// What a program that asks waits for an answer is 90 seconds. Ten are for the question which network it is, and ten for the mailbox of a recipient or for the clock. The rest: the reading
-/// and its names, or the posting of a message and the looks whether it is held
-const READING: Duration = Duration::from_secs(60);
+/// What a program that asks waits for an answer is 90 seconds. Ten each are for the question which network it is, for the clock, and for a mailbox: the one of a recipient, or before a reading
+/// the own one. The rest: the reading and its names, or the posting of a message and the looks whether it is held
+const READING: Duration = Duration::from_secs(50);
 const NAMES: Duration = Duration::from_secs(5);
 const POSTING: Duration = Duration::from_secs(25);
-const LOOKS: Duration = Duration::from_secs(40);
+const LOOKS: Duration = Duration::from_secs(35);
+/// A session that ends waits so long for the answer to a message that was posted, and then so long for whoever reads its output
+const POSTED: Duration = Duration::from_secs(90);
+const UNREAD: Duration = Duration::from_secs(30);
 
 // ---------------------------------------------------------------- the opener
 /// Whoever starts something first: 1 the opener its room process, 2 the watch its answer that nothing came
 static FIRST: AtomicU8 = AtomicU8::new(0);
-/// The opener has an end of its own: a node that answers slowly must not keep the caller waiting
+/// The opener has an end of its own: a node that answers slowly must not keep the caller waiting, and nothing keeps a process that has the seed
 pub(super) fn watch() {
     std::thread::spawn(|| {
         std::thread::sleep(OPEN);
-        if FIRST.compare_exchange(0, 2, Ordering::SeqCst, Ordering::SeqCst).is_ok() { println!("{}", json!({ "tamam": false, "hata": "dugum" })); std::process::exit(1); }
+        // whoever would have read it may be gone, and then the process ends all the same: `println!` would end only this thread
+        if FIRST.compare_exchange(0, 2, Ordering::SeqCst, Ordering::SeqCst).is_ok() { let _ = writeln!(std::io::stdout(), "{}", json!({ "tamam": false, "hata": "dugum" })); std::process::exit(1); }
+        // the start of the room process has its time too
+        std::thread::sleep(START);
+        std::process::exit(1);
     });
 }
-/// Err: the code and the text
-pub(super) fn open(node_: &str, network: &str, t: &[u8; 64], h: &Account) -> Result<(), (&'static str, String)> {
-    let post::Own { state, incomplete, .. } = post::open_mailbox(node_, t, h);
-    let now = now_();
-    let epoch = epoch_of(now, EPOCH_MS);
-    let own = Zeroizing::new(random32());
-    let key = account_from_seed(*own);
-    let permission = Permission::give(h, &key, network, now);
-    // four lines: what is no secret, the key, and the mailbox secrets of this epoch and of the one before
+const START: Duration = Duration::from_secs(12);
+/// Err: the code and the text. The seed and the account key are wiped before anything is started
+pub(super) fn open(node_: &str, network: &str, t: Zeroizing<[u8; 64]>, h: Account) -> Result<(), (&'static str, String)> {
+    let own = post::open_mailbox(node_, &t[..], &h);
+    // the hour of the permission would be another one, perhaps one that is still to come
+    if own.clock_off { return Err(("saat", post::send_error("saat", node_, ""))); }
+    let record = record(node_, network, &t, &h, &own, &Zeroizing::new(random32()), now_());
+    drop((t, h, own));
+    if FIRST.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst).is_err() { std::thread::sleep(Duration::from_secs(5)); std::process::exit(1); }
+    start(record.as_bytes()).map_err(|e| ("surec", format!("the room process could not be started: {}", e)))
+}
+/// All that the process that stays is given, four lines: what is no secret, the new key, and the mailbox secrets of this epoch and of the one before
+fn record(node_: &str, network: &str, t: &[u8; 64], h: &Account, own: &post::Own, key: &Zeroizing<[u8; 32]>, now: i64) -> Zeroizing<String> {
+    let (permission, epoch) = (Permission::give(h, &account_from_seed(**key), network, now), epoch_of(now, EPOCH_MS));
     let mut record = Zeroizing::new(String::with_capacity(4_096));
-    record.push_str(&json!({ "dugum": node_, "ag": network, "adres": h.address, "izin": permission.record(), "donem": epoch, "kutu": state, "eksik": incomplete }).to_string());
-    for secret in [&own, &Zeroizing::new(derive_epoch_mailbox(t, h.no, epoch).0.to_bytes()), &Zeroizing::new(derive_epoch_mailbox(t, h.no, epoch - 1).0.to_bytes())] {
+    record.push_str(&json!({ "dugum": node_, "ag": network, "adres": h.address, "izin": permission.record(), "donem": epoch, "kutu": own.state, "eksik": own.incomplete, "eskiAnahtar": own.older }).to_string());
+    for secret in [key, &Zeroizing::new(derive_epoch_mailbox(t, h.no, epoch).0.to_bytes()), &Zeroizing::new(derive_epoch_mailbox(t, h.no, epoch - 1).0.to_bytes())] {
         record.push('\n');
         record.push_str(&Zeroizing::new(hex::encode(&secret[..])));
     }
-    if FIRST.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst).is_err() { loop { std::thread::park(); } }
-    start(record.as_bytes()).map_err(|e| ("surec", format!("the room process could not be started: {}", e)))
+    record
 }
 fn start(record: &[u8]) -> std::io::Result<()> {
-    use std::process::{Command, Stdio};
     let (read_end, mut write_end) = std::io::pipe()?;
     let number = pass_on(&read_end)?;
-    let mut c = Command::new(std::env::current_exe()?);
-    c.arg(ROOM).arg(number.to_string()).stderr(Stdio::null()).env_clear();
+    keep_own();
+    command(number)?.spawn()?;
+    drop(read_end);
+    write_end.write_all(record)
+}
+fn command(number: usize) -> std::io::Result<std::process::Command> {
+    let mut c = std::process::Command::new(std::env::current_exe()?);
+    c.arg(ROOM).arg(number.to_string()).stderr(std::process::Stdio::null()).env_clear();
     // Windows needs it for the network and for random numbers; nothing else is handed on
     if let Some(v) = std::env::var_os("SystemRoot") { c.env("SystemRoot", v); }
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);        // CREATE_NO_WINDOW
-    c.spawn()?;
-    drop(read_end);
-    write_end.write_all(record)
+    Ok(c)
 }
+/// What this process was given as input, output and error output stays here: the next one gets copies of the first two, and would have the originals beside them for as long as it lasts
+#[cfg(windows)]
+fn keep_own() {
+    use std::os::windows::io::AsRawHandle;
+    #[link(name = "kernel32")] extern "system" { fn SetHandleInformation(handle: *mut std::ffi::c_void, mask: u32, flags: u32) -> i32; }
+    for h in [std::io::stdin().as_raw_handle(), std::io::stdout().as_raw_handle(), std::io::stderr().as_raw_handle()] { if !h.is_null() { unsafe { SetHandleInformation(h, 1, 0) }; } }
+}
+/// The room process does it itself (`close_others`)
+#[cfg(unix)]
+fn keep_own() {}
 /// Lets the next program that is started have this end of the pipe; the other end stays here. Its number is what the program is told
 #[cfg(windows)]
 fn pass_on(end: &std::io::PipeReader) -> std::io::Result<usize> {
@@ -93,9 +117,17 @@ fn pass_on(end: &std::io::PipeReader) -> std::io::Result<usize> {
 
 // ---------------------------------------------------------------- the room process
 /// What the opener handed over
-struct Given { node_: String, network: String, address: String, permission: Permission, key: Account, epochs: Vec<(i64, StaticSecret)>, state: String, incomplete: bool }
+struct Given { node_: String, network: String, address: String, permission: Permission, key: Account, epochs: Vec<(i64, StaticSecret)>, state: &'static str, incomplete: bool, older: bool }
+/// The descriptors that whoever called the opener left open. One of them could be the other end of the own input, and then this process would never see that it closes
+#[cfg(unix)]
+fn close_others(but: i32) {
+    let open: Vec<i32> = std::fs::read_dir("/dev/fd").map(|l| l.flatten().filter_map(|e| e.file_name().to_str()?.parse().ok()).collect()).unwrap_or_else(|_| (3..1_024).collect());
+    for n in open { if n > 2 && n != but { unsafe { libc::close(n) }; } }
+}
 fn given(number: &str) -> Option<Given> {
     let number: usize = number.parse().ok().filter(|n| *n > 2)?;
+    #[cfg(unix)]
+    close_others(number as i32);
     // this process was started with it, and nothing else in here uses that number
     #[cfg(windows)]
     let pipe: std::fs::File = unsafe { std::os::windows::io::FromRawHandle::from_raw_handle(number as *mut std::ffi::c_void) };
@@ -103,14 +135,32 @@ fn given(number: &str) -> Option<Given> {
     let pipe: std::fs::File = unsafe { std::os::fd::FromRawFd::from_raw_fd(number as i32) };
     let mut record = Zeroizing::new(String::with_capacity(8_192));
     pipe.take(8_000).read_to_string(&mut record).ok()?;
-    let mut lines = record.lines();
+    taken(&record)
+}
+/// The other side of `record`. None: anything is missing, or there is anything more
+fn taken(record: &str) -> Option<Given> {
+    const KEYS: [&str; 8] = ["dugum", "ag", "adres", "izin", "donem", "kutu", "eksik", "eskiAnahtar"];
+    let mut lines = record.split('\n');
     let g = crate::strict::json(lines.next()?.as_bytes())?;
+    if !g.as_object()?.keys().eq(KEYS) { return None; }
     let mut secret = || -> Option<Zeroizing<[u8; 32]>> { let mut b = Zeroizing::new([0u8; 32]); hex::decode_to_slice(lines.next()?, &mut b[..]).ok()?; Some(b) };
     let (key, this, last) = (secret()?, secret()?, secret()?);
+    if lines.next().is_some() { return None; }
     let text = |k: &str| g[k].as_str().map(String::from);
     let epoch = full(g.get("donem"))?;
-    Some(Given { node_: text("dugum")?, network: text("ag")?, address: text("adres")?, permission: Permission::read(&g["izin"])?, key: account_from_seed(*key), state: text("kutu")?, incomplete: g["eksik"] == true,
-        epochs: vec![(epoch, StaticSecret::from(*this)), (epoch - 1, StaticSecret::from(*last))] })
+    Some(Given { node_: text("dugum")?, network: text("ag")?, address: text("adres")?, permission: Permission::read(&g["izin"])?, key: account_from_seed(*key), state: ["yeni", "eski", "yok", "bilinmiyor"].into_iter().find(|s| g["kutu"] == *s)?,
+        incomplete: g["eksik"].as_bool()?, older: g["eskiAnahtar"].as_bool()?, epochs: vec![(epoch, StaticSecret::from(*this)), (epoch - 1, StaticSecret::from(*last))] })
+}
+impl Given {
+    /// The own mailbox is public, so what the opener could not see, or what has changed since, can be looked at without another key
+    fn look(&mut self) {
+        let Ok(there) = published(&self.node_, &self.address) else { return };
+        self.incomplete = false;
+        let Some(p) = there else { self.state = "yok"; return };
+        let at = self.epochs.iter().position(|(_, s)| mailbox_public_of(s) == p.to.mailbox);
+        self.state = if at == Some(0) { "yeni" } else { "eski" };
+        self.older |= at.is_none();
+    }
 }
 
 /// When a session ends by itself. Two clocks: the one on the wall may be set, and the other may stand still while the computer sleeps. Whichever is first counts.
@@ -124,33 +174,45 @@ impl Times {
         (wall - self.used >= IDLE || ran - self.used_ran >= IDLE).then_some("bos")
     }
 }
-/// `posting`: a message is on its way, and nothing has been said of it yet. `ending`: why the session is about to end
-struct State { times: Times, posting: bool, ending: Option<&'static str> }
-struct Shared { state: Mutex<State>, said: Condvar, start: Instant }
+/// `posting`: the number of a message that is on its way, and nothing has been said of it yet. `ending`: why the session is about to end
+struct State { posting: Option<Value>, ending: Option<&'static str> }
+/// `out`: whoever writes holds it. A caller that does not read holds up whoever writes, but neither the clock nor the end of the input: `times` and `state` are held for a moment only.
+/// Whoever needs both takes `out` first
+struct Shared { times: Mutex<Times>, state: Mutex<State>, out: Mutex<()>, said: Condvar, start: Instant }
+fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
 impl Shared {
-    fn state(&self) -> MutexGuard<'_, State> { self.state.lock().unwrap_or_else(|e| e.into_inner()) }
+    fn new(from: i64, until: i64) -> Shared { Shared { times: Mutex::new(Times { from, until, used: from, used_ran: 0 }), state: Mutex::new(State { posting: None, ending: None }), out: Mutex::new(()), said: Condvar::new(), start: Instant::now() } }
     fn ran(&self) -> i64 { self.start.elapsed().as_millis() as i64 }
     /// One answer. Nobody ends the session while it is written
     fn say(&self, lines: &[String]) {
-        let _state = self.state();
+        let _out = held(&self.out);
         print(lines);
     }
     /// The first answer to a message: from here on the session may end
     fn say_sent(&self, line: Value) {
-        let mut state = self.state();
+        let _out = held(&self.out);
         print(&[line.to_string()]);
-        state.posting = false;
+        held(&self.state).posting = None;
         self.said.notify_all();
     }
     /// A message may go out, unless the session is about to end
-    fn begin(&self) -> bool { let mut state = self.state(); state.posting = state.ending.is_none(); state.posting }
-    /// What was posted gets its answer first, for as long as a line may take
+    fn begin(&self, nr: &Value) -> bool { let mut state = held(&self.state); if state.ending.is_none() { state.posting = Some(nr.clone()); } state.ending.is_none() }
+    /// What was posted gets its answer first
     fn end(&self, why: &'static str) -> ! {
-        let (mut state, limit) = (self.state(), Instant::now() + Duration::from_secs(90));
+        let (mut state, limit) = (held(&self.state), Instant::now() + POSTED);
         state.ending.get_or_insert(why);
-        while let Some(left) = limit.checked_duration_since(Instant::now()).filter(|_| state.posting) { state = self.said.wait_timeout(state, left).unwrap_or_else(|e| e.into_inner()).0; }
-        print(&[json!({ "bitti": state.ending }).to_string()]);
+        while let Some(left) = limit.checked_duration_since(Instant::now()).filter(|_| state.posting.is_some()) { state = self.said.wait_timeout(state, left).unwrap_or_else(|e| e.into_inner()).0; }
+        drop(state);
+        std::thread::spawn(|| { std::thread::sleep(UNREAD); std::process::exit(1) });
+        let _out = held(&self.out);
+        print(&held(&self.state).last_words());
         std::process::exit(0)
+    }
+}
+impl State {
+    /// A message that was posted and has no answer yet may have gone out. Every other one that has none did not
+    fn last_words(&self) -> Vec<String> {
+        self.posting.iter().map(|nr| json!({ "to": nr, "hata": "bilinmiyor" })).chain([json!({ "bitti": self.ending })]).map(|v| v.to_string()).collect()
     }
 }
 /// Whoever does not read any more is gone
@@ -160,32 +222,28 @@ fn print(lines: &[String]) {
     if out.flush().is_err() { std::process::exit(1); }
 }
 /// The node, for one message: it is posted only while the session lasts
-struct Gate<'a> { web: Web<'a>, shared: &'a Shared, late: Cell<bool> }
+struct Gate<'a> { web: Web<'a>, shared: &'a Shared, nr: &'a Value, late: Cell<bool> }
 impl Relay for Gate<'_> {
     fn envelopes(&self, tag: &str) -> Result<Vec<Value>, Missing> { self.web.envelopes(tag) }
-    fn put(&self, tag: &str, envelope: &Value) -> Put { if self.shared.begin() { self.web.put(tag, envelope) } else { self.late.set(true); Put::NotSent } }
+    fn put(&self, tag: &str, envelope: &Value) -> Put { if self.shared.begin(self.nr) { self.web.put(tag, envelope) } else { self.late.set(true); Put::NotSent } }
     fn clocks(&self) -> Vec<i64> { self.web.clocks() }
     fn within(&self, time: Duration) { self.web.within(time.min(LOOKS)) }
 }
 
 pub(super) fn room(number: &str) -> ! {
-    let Some(g) = given(number) else { std::process::exit(1) };
-    let (now, until) = (now_(), g.permission.until);
-    let shared: &'static Shared = Box::leak(Box::new(Shared { state: Mutex::new(State { times: Times { from: now, until, used: now, used_ran: 0 }, posting: false, ending: None }), said: Condvar::new(), start: Instant::now() }));
+    let Some(mut g) = given(number) else { std::process::exit(1) };
+    let until = g.permission.until;
+    let shared: &'static Shared = Box::leak(Box::new(Shared::new(now_(), until)));
     let lines = listen(shared);
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(1));
-        let over = { let state = shared.state(); state.times.over(now_(), shared.ran()) };
+        let over = held(&shared.times).over(now_(), shared.ran());
         if let Some(why) = over { shared.end(why); }
     });
-    // whoever does not read the answers holds up the rest of this process, but not this
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(1));
-        if now_() > until + 120_000 || shared.ran() > until - now + 120_000 { std::process::exit(1); }
-    });
-    shared.say(&[json!({ "tamam": true, "biter": until, "bosluk": IDLE, "enCok": longest_text(), "kutu": g.state, "adres": g.address }).to_string()]);
-    for mut line in lines {
-        let v = crate::strict::json(line.as_bytes()).filter(|v| full(v.get("nr")).is_some());
+    shared.say(&[json!({ "tamam": true, "biter": until, "bosluk": IDLE, "enCok": longest_text(), "kutu": g.state, "adres": g.address, "eskiAnahtar": g.older }).to_string()]);
+    for line in lines {
+        let Some(mut line) = line else { shared.say(&[json!({ "to": null, "hata": "uzun", "enCok": longest_text() }).to_string()]); continue };
+        let v = question(&line);
         line.zeroize();
         let Some(v) = v else { shared.say(&[json!({ "to": null, "hata": "kayit" }).to_string()]); continue };
         let to = &v["nr"];
@@ -198,12 +256,13 @@ pub(super) fn room(number: &str) -> ! {
                 Err(e) if e.starts_with("OTHER NETWORK") => shared.end("ag"),
                 Err(_) => failed("dugum"),
                 Ok(()) if v["is"] == "oku" => {
+                    if g.incomplete || g.state != "yeni" { g.look(); }
                     let web = Web::new(&g.node_);
                     let now = now_();
                     let clock_off = crate::messages::clock_is_off(&web, now);
                     match read(&web, &Reader { address: &g.address, epochs: &g.epochs, others: &[], copies: true, network: &g.network }, now, READ_AT_MOST, READING) {
                         // the keys that the published manifest names are not known here, or the days are the wrong ones
-                        Some(mut r) => { if g.incomplete || clock_off { r.cut_short(); } shared.say(&reading_lines(r, &g.address, &g.state, Some(to), Names::new(&g.node_, NAMES))) }
+                        Some(mut r) => { if g.incomplete || clock_off { r.cut_short(); } r.more |= g.older; shared.say(&reading_lines(r, &g.address, g.state, Some(to), Names::new(&g.node_, NAMES))) }
                         None => failed("dugum"),
                     }
                 }
@@ -221,12 +280,13 @@ pub(super) fn room(number: &str) -> ! {
 /// Two answers: that the node holds the message, and what became of the copy
 fn send(g: &Given, shared: &Shared, nr: &Value, whom: &str, text: &str) -> Result<(), &'static str> {
     if !is_address(whom) || text.is_empty() { return Err("adres"); }
+    if !fits(text) { return Err("uzun"); }
     let own = &g.epochs[0].1;
     let to = if whom == g.address { RecipientBox { mailbox: mailbox_public_of(own), caps: OWN_CAPS.map(String::from).to_vec() } } else {
         match published(&g.node_, whom) { Ok(Some(p)) => p.to, Err(e) if e.starts_with("cannot reach") => return Err("dugum"), _ => return Err("kutu-yok") }
     };
     let (by, to) = (Signer { address: &g.address, key: &g.key, permission: Some(&g.permission), network: &g.network }, To { address: whom, mailbox: &to.mailbox, pads: to.pads(), permits: to.permits() });
-    let gate = Gate { web: Web::new(&g.node_), shared, late: Cell::new(false) };
+    let gate = Gate { web: Web::new(&g.node_), shared, nr, late: Cell::new(false) };
     gate.within(POSTING);
     let sent = deliver(&gate, &by, &to, text, &now_).map_err(|c| if gate.late.get() { "bitti" } else { c })?;
     shared.say_sent(json!({ "to": nr, "tamam": true, "alici": whom, "zaman": sent.time }));
@@ -234,16 +294,35 @@ fn send(g: &Given, shared: &Shared, nr: &Value, whom: &str, text: &str) -> Resul
     shared.say(&[json!({ "to": nr, "kopya": sent.copy, "id": sent.id }).to_string()]);
     Ok(())
 }
+/// A line that has the form of a question
+fn question(line: &[u8]) -> Option<Value> { crate::strict::json(line).filter(|v| full(v.get("nr")).is_some()) }
+/// The user is there: only these two are written by somebody who does something. A window reads again and again by itself
+fn shows_use(v: &Value) -> bool { v["is"] == "burada" || v["is"] == "gonder" }
+/// Goes on to the end of the line. False: there is none, the input is closed
+fn skip_line(input: &mut impl std::io::BufRead) -> bool {
+    loop {
+        let (used, end) = match input.fill_buf() { Ok([]) => return false, Ok(b) => b.iter().position(|c| *c == b'\n').map_or((b.len(), false), |i| (i + 1, true)), Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue, Err(_) => return false };
+        input.consume(used);
+        if end { return true; }
+    }
+}
+/// The next line, Some(None) for one that is too long. None: the input is closed
+fn next_line(input: &mut impl std::io::BufRead) -> Option<Option<Vec<u8>>> {
+    let mut s = Vec::new();
+    std::io::BufRead::read_until(&mut std::io::Read::take(&mut *input, LINE as u64), b'\n', &mut s).ok()?;
+    if s.ends_with(b"\n") { return Some(Some(s)); }
+    let long = s.len() == LINE;
+    s.zeroize();
+    (long && skip_line(input)).then_some(None)
+}
 /// Takes each line from the pipe at once: when it comes counts, not when its turn is. When the input closes this process ends, also if it waits for a node just then
-fn listen(shared: &'static Shared) -> std::sync::mpsc::Receiver<String> {
+fn listen(shared: &'static Shared) -> std::sync::mpsc::Receiver<Option<Vec<u8>>> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut input = std::io::BufReader::new(std::io::stdin());
-        loop {
-            let mut s = String::new();
-            match std::io::BufRead::read_line(&mut std::io::Read::take(&mut input, LINE as u64), &mut s) { Ok(n) if n > 0 && s.ends_with('\n') => {} _ => break }
-            if crate::strict::json(s.as_bytes()).map_or(false, |v| v["is"] == "burada" || v["is"] == "gonder") { let ran = shared.ran(); let mut state = shared.state(); (state.times.used, state.times.used_ran) = (now_(), ran); }
-            let _ = tx.send(s);
+        while let Some(line) = next_line(&mut input) {
+            if line.as_ref().and_then(|l| question(l)).map_or(false, |v| shows_use(&v)) { let ran = shared.ran(); let mut times = held(&shared.times); (times.used, times.used_ran) = (now_(), ran); }
+            let _ = tx.send(line);
         }
         drop(tx);
         std::thread::sleep(LAST);
@@ -269,12 +348,57 @@ mod tests {
     }
     #[test]
     fn nothing_goes_out_when_the_session_is_about_to_end() {
-        let s = Shared { state: Mutex::new(State { times: Times { from: 0, until: 1, used: 0, used_ran: 0 }, posting: false, ending: None }), said: Condvar::new(), start: Instant::now() };
-        assert!(s.begin() && s.state().posting);
-        s.state().ending = Some("sure");
-        assert!(!s.begin() && !s.state().posting);
-        let gate = Gate { web: Web::new("http://127.0.0.1:1"), shared: &s, late: Cell::new(false) };
+        let (s, nr) = (Shared::new(0, 1), json!(7));
+        assert!(s.begin(&nr) && held(&s.state).posting == Some(json!(7)));
+        // posted, and no answer when the time for that is over: it may have gone out, and that is said before the end
+        held(&s.state).ending = Some("sure");
+        assert_eq!(held(&s.state).last_words(), [r#"{"to":7,"hata":"bilinmiyor"}"#, r#"{"bitti":"sure"}"#]);
+        held(&s.state).posting = None;
+        assert_eq!(held(&s.state).last_words(), [r#"{"bitti":"sure"}"#]);
+        assert!(!s.begin(&nr) && held(&s.state).posting.is_none());
+        let gate = Gate { web: Web::new("http://127.0.0.1:1"), shared: &s, nr: &nr, late: Cell::new(false) };
         assert!(gate.put("", &Value::Null) == Put::NotSent && gate.late.get());
+    }
+    /// The process that stays has nothing that pays: what it is given is written down here in full
+    #[test]
+    fn what_is_handed_over() {
+        let now = 700 * EPOCH_MS + 5;
+        let t: [u8; 64] = std::array::from_fn(|i| i as u8 * 3 + 1);
+        let (h, key) = (account(&t, 2), Zeroizing::new([9u8; 32]));
+        let own = post::Own { ring: EpochKeyring::from_seed(&t, 2, now, EPOCH_MS, KEY_RETENTION_MS), old: derive_mailbox(&t, 2), state: "eski", incomplete: true, clock_off: false, older: true };
+        let r = record("http://n:1", "jj-x", &t, &h, &own, &key, now);
+        let secret = |epoch: i64| hex::encode(derive_epoch_mailbox(&t, 2, epoch).0.to_bytes());
+        let l: Vec<&str> = r.split('\n').collect();
+        let permission = Permission::give(&h, &account_from_seed(*key), "jj-x", now).record();
+        assert_eq!(l[0], json!({ "dugum": "http://n:1", "ag": "jj-x", "adres": h.address, "izin": permission, "donem": 700, "kutu": "eski", "eksik": true, "eskiAnahtar": true }).to_string());
+        assert_eq!(l[1..], [hex::encode(*key), secret(700), secret(699)]);
+        // and by name, what must not be there
+        for x in [hex::encode(&t[..32]), hex::encode(&t[32..]), hex::encode(derive_(&t, &path_(2)).unwrap()), hex::encode(own.old.0.to_bytes()), secret(698), secret(701)] { assert!(!r.contains(&x) && !r.contains(&x[..32])); }
+        let g = taken(&r).unwrap();
+        assert_eq!((&*g.node_, &*g.network, &g.address, g.permission.record(), &g.key.address, g.state, g.incomplete, g.older), ("http://n:1", "jj-x", &h.address, permission, &account_from_seed(*key).address, "eski", true, true));
+        assert_eq!(g.epochs.iter().map(|(e, s)| (*e, hex::encode(s.to_bytes()))).collect::<Vec<_>>(), [(700, secret(700)), (699, secret(699))]);
+        // one thing more, less or other than that is refused
+        for other in [format!("{}\n{}", *r, hex::encode(&t[..32])), format!("{}\n", *r), l[..3].join("\n"), r.replacen("{", "{\"seed\":\"x\",", 1), r.replacen("\"eksik\":true,", "", 1), r.replacen("eksik", "eksix", 1), r.replacen("\"eksik\":true", "\"eksik\":1", 1), r.replacen("\"eski\"", "\"x\"", 1)] { assert!(other != *r && taken(&other).is_none(), "{other}"); }
+        // the command line has the number of the pipe, and the environment nothing of ours
+        let c = command(77).unwrap();
+        assert!(c.get_args().eq([ROOM, "77"]) && c.get_envs().all(|(k, _)| k == "SystemRoot"));
+    }
+    #[test]
+    fn which_lines_count_as_use() {
+        for (l, reads, used) in [(r#"{"nr":1,"is":"burada"}"#, true, true), (r#"{"nr":1,"is":"gonder"}"#, true, true), (r#"{"nr":1,"is":"oku"}"#, true, false), (r#"{"nr":1,"is":"bitir"}"#, true, false), (r#"{"is":"burada"}"#, false, false), (r#"{"nr":1.5,"is":"burada"}"#, false, false), ("burada", false, false)] {
+            let v = question(l.as_bytes());
+            assert_eq!((v.is_some(), v.map_or(false, |v| shows_use(&v))), (reads, used), "{l}");
+        }
+    }
+    /// A line that is too long, or no text, is a line all the same: only a closed input is an end
+    #[test]
+    fn the_input_line_by_line() {
+        let long = |n: usize| [vec![b'x'; n - 1], b"\n".to_vec()].concat();
+        let all = [b"a\n\xff\n\n".to_vec(), long(LINE), long(LINE + 1), long(3 * LINE), b"b\nbroken off".to_vec()].concat();
+        let mut input = std::io::BufReader::new(&all[..]);
+        let got: Vec<Option<usize>> = std::iter::from_fn(|| next_line(&mut input)).map(|l| l.map(|l| l.len())).collect();
+        assert_eq!(got, [Some(2), Some(2), Some(1), Some(LINE), None, None, Some(2)]);
+        assert!(next_line(&mut std::io::BufReader::new(&vec![b'x'; LINE + 5][..])).is_none(), "too long, and closed in the middle");
     }
     /// The room process gets the end that is read from, and only that
     #[cfg(windows)]

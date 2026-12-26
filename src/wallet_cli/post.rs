@@ -61,8 +61,9 @@ pub(super) fn published(node_: &str, owner: &str) -> Outcome<Option<Published>> 
 }
 /// The own mailbox: the keys to read with, and which one the network has: `yeni` (the one of this epoch), `eski` (an earlier one, answers still arrive), `yok`
 /// (none: nobody can write to this account), `bilinmiyor` (the node did not say). `incomplete`: `ring` has not the keys that the published manifest names. `clock_off`: the clock of
-/// this computer is wrong, so nothing was announced, and what is asked for by it lies under other days
-pub(super) struct Own { pub ring: EpochKeyring, pub old: (x25519_dalek::StaticSecret, String), pub state: &'static str, pub incomplete: bool, pub clock_off: bool }
+/// this computer is wrong, so nothing was announced, and what is asked for by it lies under other days. `older`: the manifest that was there before named neither the key of this epoch nor
+/// the one of the epoch before, so others wrote to another one until now
+pub(super) struct Own { pub ring: EpochKeyring, pub old: (x25519_dalek::StaticSecret, String), pub state: &'static str, pub incomplete: bool, pub clock_off: bool, pub older: bool }
 /// The epochs whose keys others wrote to until a short time ago, the last one first: the published one (`epoch`, if it is not the one of now), and those that its manifest names.
 /// The nodes keep mail for 30 days and messages for less, so each one stays for as long after the end of the epoch that replaced it
 fn earlier(epoch: Option<i64>, p: &Published, this: i64, now: i64) -> Vec<i64> {
@@ -88,11 +89,12 @@ pub(super) fn open_mailbox(node_: &str, t: &[u8], h: &Account) -> Own {
     let current = ring.current(now).map(|c| c.2).expect("the current epoch key is always derived");
     // Without an answer nothing is announced: the new manifest would forget the earlier keys that the one there names, and the wallet has no other memory of them
     let look = || published(node_, &h.address).or_else(|_| published(node_, &h.address));
-    let Ok(mut there) = look() else { return Own { ring, old, state: "bilinmiyor", incomplete: true, clock_off: false } };
+    let Ok(mut there) = look() else { return Own { ring, old, state: "bilinmiyor", incomplete: true, clock_off: false, older: false } };
     let named = |there: &Option<Published>| match there { Some(p) if p.to.mailbox == current => "yeni", Some(_) => "eski", None => "yok" };
-    let mut before = Vec::new();
+    let (mut before, mut older) = (Vec::new(), false);
     if let Some(p) = &there {
         let epoch = if p.to.mailbox == old.1 { None } else { ring.add_published(t, &p.to.mailbox, now) };
+        older = epoch.map_or(true, |e| !(0..=1).contains(&(epoch_of(now, EPOCH_MS) - e)));
         before = earlier(epoch.filter(|_| p.to.mailbox != current), p, epoch_of(now, EPOCH_MS), now);
         for e in &before { ring.add_late(t, *e, now); }
     }
@@ -103,10 +105,10 @@ pub(super) fn open_mailbox(node_: &str, t: &[u8], h: &Account) -> Own {
         let manifest = mailbox_manifest_after(h, &current, version(now, there.as_ref().map(|p| p.version), before.len()), &OWN_CAPS, &before);
         let stamp = prepare_stamp(&format!("kutu|{}", sha(&manifest.to_string())), MAILBOX_BITS);
         let _ = hand_over_within(&format!("{}/mailbox-of", node_), &json!({ "beyan": manifest, "damga": stamp }), Duration::from_secs(60), 100_000);
-        match look() { Ok(x) => there = x, Err(_) => return Own { ring, old, state: "bilinmiyor", incomplete: false, clock_off: false } }
+        match look() { Ok(x) => there = x, Err(_) => return Own { ring, old, state: "bilinmiyor", incomplete: false, clock_off: false, older } }
     }
     let state = named(&there);
-    Own { ring, old, state, incomplete: false, clock_off }
+    Own { ring, old, state, incomplete: false, clock_off, older }
 }
 pub(super) const NOT_OPEN: &str = "the node did not take the announcement of your mailbox";
 pub(super) const NOT_SAID: &str = "the node did not say whether it has your mailbox";
@@ -170,7 +172,7 @@ impl<'a> Names<'a> {
     pub fn new(node_: &'a str, time: Duration) -> Self { Names { node_, until: Instant::now() + time, known: HashMap::new() } }
     pub fn of(&mut self, address: &str) -> Option<String> {
         if let Some(n) = self.known.get(address) { return n.clone(); }
-        let name = if Instant::now() < self.until { known_name(self.node_, address) } else { None };
+        let name = known_name(self.node_, address, self.until);
         self.known.insert(address.to_string(), name.clone());
         name
     }
@@ -221,7 +223,11 @@ mod tests {
         let one = |i: usize| Message { id: format!("{i:016x}"), one_time_key: "a".repeat(88), out: false, copy: false, who: String::new(), subject: String::new(), text: "\u{1}".repeat(1_500), time: 5, ..Default::default() };
         for (n, hidden) in [(0, 0), (1, 5_001), (1_300, 5_000), (2_000, 0)] {
             let r = Reading { messages: (0..n).map(one).collect(), hidden: vec!["b".repeat(88); hidden], ..Default::default() };
-            let lines = reading_lines(r, "me", "yeni", None, Names::new("", Duration::ZERO));
+            // in a session each line names the question
+            let (r, asked) = (r, json!(41));
+            let to = (n == 1_300).then_some(&asked);
+            let lines = reading_lines(r, "me", "yeni", to, Names::new("", Duration::ZERO));
+            assert!(lines.iter().all(|l| l.starts_with("{\"to\":41,") == to.is_some()));
             assert!(lines.iter().all(|l| l.len() < 1_000_000 && !l.contains('\n')));
             assert_eq!(lines.len() > 20, n > 1_000);
             let v: Vec<Value> = lines.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
@@ -240,6 +246,16 @@ mod tests {
             assert!(size < 15_000_000 && cut == (n > 1_640) && cut == (l.len() < n), "{size} {}", l.len());
             assert_eq!(v.last().unwrap()["gosterilmeyen"].as_array().unwrap().len(), hidden.min(HIDDEN));
         }
+    }
+    /// A node that takes the question and says nothing: the time for the names is over all the same, and the next one is not asked for
+    #[test]
+    fn the_names_have_an_end() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let node = format!("http://{}", l.local_addr().unwrap());
+        let begun = Instant::now();
+        let mut names = Names::new(&node, Duration::from_secs(1));
+        assert!(names.of(&"a".repeat(88)).is_none() && names.of(&"b".repeat(88)).is_none());
+        assert!(begun.elapsed() < Duration::from_secs(4), "{:?}", begun.elapsed());
     }
     /// An earlier epoch is named for 30 days after the end of the one that replaced it. A month later one does not know it any more, however regularly the wallet is used
     #[test]
