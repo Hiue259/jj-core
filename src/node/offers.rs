@@ -5,25 +5,24 @@
 use super::*;
 use std::sync::atomic::AtomicUsize;
 
-/// What each peer last said about offers, in its answer to `/tip`: does it carry them, and when it said so. A node with `--offers 0` says that it does not. It is
+/// What each peer last said about offers, in its answer to `/tip`: does it carry them. A node with `--offers 0` says that it does not. It is
 /// a peer like any other; only, no offer and no take is sent to it, and it is not asked for any
 #[derive(Clone, Default)]
-pub(super) struct Boards(Arc<Mutex<HashMap<String, (bool, Instant)>>>);
-/// so long a peer counts as there after its last word: every peer is asked in turn, a few seconds apart
-const THERE: Duration = Duration::from_secs(90);
+pub(super) struct Boards(Arc<Mutex<HashMap<String, bool>>>);
 impl Boards {
     pub(super) fn heard(&self, peer: &str, tip: &Value, peers: &[String]) {
         let mut l = self.0.lock().unwrap();
         l.retain(|p, _| peers.contains(p));
-        l.insert(peer.into(), (tip["offers"] != false, Instant::now()));
+        l.insert(peer.into(), tip["offers"] != false);
     }
     /// one that has said nothing yet is taken for a node that does, as all were before there was a choice
-    pub(super) fn carries(&self, peer: &str) -> bool { self.0.lock().unwrap().get(peer).map_or(true, |x| x.0) }
-    /// (peers that are there, those of them that carry offers)
-    fn count(&self, peers: &[String]) -> (usize, usize) {
+    pub(super) fn carries(&self, peer: &str) -> bool { self.0.lock().unwrap().get(peer).copied().unwrap_or(true) }
+    /// (all peers, those whose last word is that they carry offers, those that have said nothing yet). A word has no end: the more peers there are, the longer it
+    /// takes until one is asked again, and "nobody carries offers" may only be said when each of them has said so
+    fn count(&self, peers: &[String]) -> (usize, usize, usize) {
         let l = self.0.lock().unwrap();
-        let there: Vec<bool> = peers.iter().filter_map(|p| l.get(p)).filter(|x| x.1.elapsed() < THERE).map(|x| x.0).collect();
-        (there.len(), there.iter().filter(|c| **c).count())
+        let said: Vec<Option<bool>> = peers.iter().map(|p| l.get(p).copied()).collect();
+        (said.len(), said.iter().filter(|x| **x == Some(true)).count(), said.iter().filter(|x| x.is_none()).count())
     }
     /// one of the peers that carry offers
     pub(super) fn pick(&self, peers: &Peers, r: &mut Rng) -> Option<String> {
@@ -58,8 +57,8 @@ impl Node {
         if path_ == "/offers-trace" { return j(200, json!({ "trace": self.offers.trace(now) })); }
         if path_ == "/offers-all" { return j(200, Value::Array(self.offers.all(now))); }
         let state = self.z.state();
-        let (peers, carrying) = self.boards.count(&self.peers.lock().unwrap());
-        j(200, json!({ "time": now, "offers": self.offers.open(now, |a| state.balance.get(a).copied().unwrap_or(0)), "peers": peers, "carrying": carrying }))
+        let (peers, carrying, not_heard) = self.boards.count(&self.peers.lock().unwrap());
+        j(200, json!({ "time": now, "offers": self.offers.open(now, |a| state.balance.get(a).copied().unwrap_or(0)), "peers": peers, "carrying": carrying, "notHeard": not_heard }))
     }
     pub(super) fn put_take(&mut self, b: &Value, sender: Option<&str>) -> Reply {
         if let Some(r) = self.no_board() { return r; }
@@ -194,19 +193,18 @@ mod tests {
     #[test]
     fn what_the_peers_say_about_offers() {
         let (b, l) = (Boards::default(), ["a", "b", "c"].map(String::from).to_vec());
-        assert_eq!((b.carries("a"), b.count(&l)), (true, (0, 0)), "nothing is known yet, and nobody is counted");
+        assert_eq!((b.carries("a"), b.count(&l)), (true, (3, 0, 3)), "nothing is known yet");
         b.heard("a", &json!({ "tepe": "x", "offers": false }), &l);
         b.heard("b", &json!({ "tepe": "x" }), &l);
-        assert_eq!((b.carries("a"), b.carries("b"), b.count(&l)), (false, true, (2, 1)));
+        assert_eq!((b.carries("a"), b.carries("b"), b.count(&l)), (false, true, (3, 1, 1)));
         let peers: Peers = Arc::new(Mutex::new(l.clone()));
         let mut r = Rng::new_();
         assert!((0..200).all(|_| b.pick(&peers, &mut r).unwrap() != "a"));
         b.heard("a", &json!({ "tepe": "x" }), &l);
-        assert_eq!((b.carries("a"), b.count(&l)), (true, (2, 2)), "started again with a board");
+        assert_eq!((b.carries("a"), b.count(&l)), (true, (3, 2, 1)), "started again with a board");
         b.heard("b", &json!({ "offers": false }), &l[1..]);
         let kept = b.0.lock().unwrap().len();
-        assert_eq!((kept, b.count(&l)), (1, (1, 0)), "one that is no peer any more is forgotten");
-        if let Some(old) = Instant::now().checked_sub(THERE) { b.0.lock().unwrap().insert("b".into(), (false, old)); assert_eq!((b.carries("b"), b.count(&l)), (false, (0, 0)), "silent for long: not there"); }
+        assert_eq!((kept, b.count(&l)), (1, (3, 0, 2)), "one that is no peer any more is forgotten");
     }
     #[test]
     fn the_board_over_http() {

@@ -29,8 +29,15 @@ pub(super) fn ask_board(node_: &str) -> Outcome<Value> {
         _ => Err(format!("cannot reach node: {}", node_)),
     }
 }
-/// None of the nodes that this one talks to carries offers: what is on its board was posted there, and nobody elsewhere sees it
-pub(super) fn none_carries(v: &Value) -> bool { v["peers"].as_i64().map_or(false, |n| n > 0) && v["carrying"] == 0 }
+/// Why nobody elsewhere sees what is posted at this node: a name for a program, and a sentence. None: one of its peers carries offers, or the node is of a version
+/// that does not say. `none-carries` only if every peer has said so; one that was not heard yet may be the one that does
+pub(super) fn alone(v: &Value) -> Option<(&'static str, &'static str)> {
+    match (v["peers"].as_i64()?, v["carrying"].as_i64()?, v["notHeard"].as_i64()?) {
+        (1.., 0, 0) => Some(("none-carries", "None of the nodes this one talks to carries offers.")),
+        (_, 0, _) => Some(("not-heard", "This node has not heard yet of another one that carries offers.")),
+        _ => None,
+    }
+}
 // ---------------------------------------------------------------- the own offers
 pub(super) fn post_offer(node_: &str, p: &Posted) -> Outcome<()> {
     let v = send_to(&format!("{}/offer", node_), &p.json()).ok_or_else(|| format!("cannot reach node: {}", node_))?;
@@ -211,6 +218,7 @@ impl Desk<'_> {
         let silent = !answer["takes"].is_array() && answer["hata"] != "swaps";
         // a node without a board does not know either what became of a take; but it will not say it later, so nothing is asked for here on the strength of one
         let none = answer["hata"] == "no-offers";
+        if none { talk.said.remove("node"); } else { talk.said.remove("board"); }
         if none { if watch || kept.iter().any(|k| self.before_payment(k)) || !talk.waits.is_empty() { talk.say("board", "", "This node carries no offers, so no take and no answer to one can come through it. What is locked goes on. To wait for one, use another node."); } }
         else if silent { open += 1; talk.say("node", "", "Your JJ node does not answer. What is open here stays open, and this program asks again."); } else { talk.said.remove("node"); }
         let list = answer["takes"].as_array().cloned().unwrap_or_default();
@@ -378,6 +386,8 @@ impl Desk<'_> {
     /// claim may cost. No other is paid
     pub(super) fn accept(&self, q: &Question, fee: Option<i64>) -> Outcome<()> {
         self.net.for_swaps()?;
+        // the answer to a take goes over the board. The node may have come back without one since the question was asked: then nobody would hear of the lock
+        if q.take.is_some() { ask_board(self.node_).map_err(|e| format!("Nothing was done: {e}"))?; }
         match (&q.step, &q.take) {
             (Step::Pay(p), _) => {
                 let (mut kept, d) = (*p).as_ref().clone();
@@ -414,7 +424,7 @@ impl Desk<'_> {
                 };
                 let text = kept.deal.as_ref().unwrap().text(&self.keys.jj);
                 out!(self, "The JJ are being locked. They come back by themselves if the swap does not happen. Leave the program on until the swap is complete.");
-                if let Err(e) = send_take(self.node_, &t.answer(text.clone(), String::new(), &self.keys.jj, now_())) { out!(self, "The buyer has not been told yet: {} This program tries again. You can also send this answer yourself; the buyer uses it with swap-pay:\n\n{}\n", e, text); }
+                if let Err(e) = send_take(self.node_, &t.answer(text.clone(), String::new(), &self.keys.jj, now_())) { out!(self, "The buyer has not been told yet: {}{} send this answer yourself; the buyer uses it with swap-pay:\n\n{}\n", e, if e == NO_OFFERS { ". You can" } else { " This program tries again. You can also" }, text); }
                 if own { self.shrink(t); }
             }
             _ => {}
@@ -508,6 +518,14 @@ mod tests {
     use crate::offers::Offer;
     use crate::wallet::account_from_seed;
 
+    #[test]
+    fn why_nobody_elsewhere_sees_an_offer() {
+        let why = |v: Value| alone(&v).map(|x| x.0);
+        let of = |peers: i64, carrying: i64, not_heard: i64| why(json!({ "peers": peers, "carrying": carrying, "notHeard": not_heard }));
+        assert_eq!((of(2, 0, 0), of(2, 0, 1), of(2, 0, 2)), (Some("none-carries"), Some("not-heard"), Some("not-heard")), "only when each of them has said so");
+        assert_eq!((of(0, 0, 0), of(3, 1, 0), of(3, 1, 2)), (Some("not-heard"), None, None));
+        assert_eq!(why(json!({ "offers": [] })), None, "an older node does not say");
+    }
     #[test]
     fn why_a_take_is_given_up() {
         let (maker, taker, now) = (account_from_seed([1; 32]), account_from_seed([2; 32]), 1_800_000_000_000);

@@ -864,7 +864,7 @@ conditions in "Locked swaps" are met.
 
 **A node without offers.** With `--offers 0` (default 1; read at the start, also from `join.json`) a node carries neither offers nor takes. To all of `/offer`, `/take`, `/offers`, `/offers-all`, `/offers-trace`, `/takes/<address>`, `/takes-all` and `/takes-trace` it answers `no-offers`; it keeps nothing and hands nothing on. Its `/status` has `offers`: false, and its `/tip` too (a node
 that carries them has no such field in `/tip`). Whoever reads that in the tip of a peer sends it no offer or take and asks it for none until its tip says otherwise; for all else it is a peer like any other. Blocks are not concerned: it takes swaps in them, and serves `/swap/<id>` and `/swaps/<address>`, like every node. `GET /offers` of a node that does carry them has
-`peers`, how many peers have given their tip in the last 90 seconds, and `carrying`, how many of those carry offers. So a wallet with an empty board can say when that is the reason. On a main network the project's nodes carry no offers, so the board lives only on nodes that others run; where nobody runs one, two people can still swap by agreeing by hand; on test networks (coins without value) the project's nodes do carry offers.
+`peers`, how many peers it has, `carrying`, how many of them carry offers by their last word, and `notHeard`, how many have said nothing yet. So a wallet can say when nobody elsewhere sees what is posted here. On a main network the project's nodes carry no offers, so the board lives only on nodes that others run; where nobody runs one, two people can still swap by agreeing by hand; on test networks (coins without value) the project's nodes do carry offers.
 
 A node can leave offers out, or keep showing one that was cancelled; it cannot invent or change one. A wallet checks signature, stamp and end itself. A price on the board is not a market price: anybody can post any offer, also to themselves.
 
@@ -914,7 +914,7 @@ the error output, which is for a log and not to be shown: it can quote a server.
 
 Without a password, the record is all that goes in:
 
-- `offers --data 1`: `{"type":"offers","offers":[...],"why":null}`, each offer with `id`, `maker`, `slot`, `sellsJJ`, `jj`, `least`, `other`, `until`. `why` says when an empty list has its reason in the nodes: `no-offers` (this node carries none), `none-carries` (none of the nodes this one talks to does).
+- `offers --data 1`: `{"type":"offers","offers":[...],"why":null}`, each offer with `id`, `maker`, `slot`, `sellsJJ`, `jj`, `least`, `other`, `until`. `why` says what the nodes have to do with it if little stands there, or only what was posted at this node: `no-offers` (this node carries none), `none-carries` (every node this one talks to has said that it carries none), `not-heard` (it knows of none that does, and has no peers or has not heard all of them yet); `null` if a peer carries offers, or the node is of a version that does not say.
 - `swaps --data 1`: `{"type":"open","swaps":[...]}`. `state` is `locked` if the swap needs the program and the password soon, otherwise `asked`.
 
 An amount is `coin`, `units` (whole number of the smallest unit), `places` and `text`.
@@ -927,7 +927,7 @@ An amount is `coin`, `units` (whole number of the smallest unit), `places` and `
 | `ended` | the same for what has ended since the start |
 | `questions` | the terms that wait for a yes |
 | `offers` | the own offers on the board |
-| `trouble` | `null`, or why this round is not complete: `node` (the own JJ node does not answer), `no-offers` (it carries no offers; open swaps go on), `round` (something else); the next one tries again |
+| `trouble` | `null`, or why this round is not complete: `node` (the own JJ node does not answer), `no-offers` (it carries no offers; open swaps go on), `round` (something else; it comes before `no-offers`); the next one tries again |
 
 `onAgain` is `null` if nothing of one's own is locked. Otherwise it says until when the program has to be on again if it is closed now: at the time `by`, or `withinMs` after closing. `elseLost`: `true` if coins can be lost after that, `false` if only the swap does not happen and one's own coins return. It is in `swaps --data 1` too, and comes from the wallet's own file, so no
 silent node can hide it.

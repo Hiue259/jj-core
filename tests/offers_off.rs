@@ -1,7 +1,10 @@
 //! A node that carries no offers (`--offers 0`), as a program among others: it is a peer like any other, no offer passes through it, and nobody goes on asking
 //! it for any. That a swap goes on through it is in take_run.rs.
 use jj_core::client::request;
+use jj_core::deal::Ask;
+use jj_core::nimiq::{self, Nimiq};
 use jj_core::offers::{Offer, OFFER_BITS};
+use jj_core::takes::{Take, TAKE_MS};
 use jj_core::wallet::account_from_seed;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -51,7 +54,7 @@ fn until(what: &str, seconds: u64, f: impl Fn() -> bool) { let t = Instant::now(
 fn now() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64 }
 /// an offer to buy: that one needs no JJ
 fn offer() -> Value { let a = account_from_seed([7; 32]); Offer { network: "offers-test".into(), maker: a.address.clone(), slot: 0, sells: false, jj: UNIT, least: UNIT, coin: "NIM-test".into(), other: 7_000_000, made: now(), until: now() + 3_600_000 }.post(&a, OFFER_BITS).json() }
-fn post(url: &str, v: &Value) -> Value { request("POST", &format!("{url}/offer"), Some(&v.to_string()), 5000).map(|(_, b)| serde_json::from_slice(&b).unwrap()).unwrap() }
+fn post_to(url: &str, v: &Value) -> Value { request("POST", url, Some(&v.to_string()), 5000).map(|(_, b)| serde_json::from_slice(&b).unwrap()).unwrap() }
 
 /// 0 stands between 1 and 2, which do not know each other. Without offers it passes nothing on; started again with them, it does
 #[test]
@@ -64,8 +67,8 @@ fn nothing_passes_through_it() {
     n.start(0, &ends, &[]);
     for i in 1..3 { n.start(i, &middle, &[]); }
     assert_eq!((n.get(0, "/status")["offers"].clone(), n.get(1, "/status")["offers"].clone()), (json!(false), json!(true)));
-    for i in 1..3 { until("they have heard of each other", 30, || { let v = n.get(i, "/offers"); v["peers"] == 1 && v["carrying"] == 0 }); }
-    assert_eq!(post(&n.url(1), &offer()), json!({ "tamam": true }));
+    for i in 1..3 { until("they have heard of each other", 30, || { let v = n.get(i, "/offers"); v["peers"] == 1 && v["carrying"] == 0 && v["notHeard"] == 0 }); }
+    assert_eq!(post_to(&format!("{}/offer", n.url(1)), &offer()), json!({ "tamam": true }));
     std::thread::sleep(Duration::from_secs(6));
     assert_eq!((n.get(1, "/offers")["offers"].as_array().unwrap().len(), n.get(2, "/offers")["offers"].as_array().unwrap().len()), (1, 0));
     assert_eq!(n.get(0, "/offers"), json!({ "hata": "no-offers" }));
@@ -79,7 +82,7 @@ fn nothing_passes_through_it() {
     assert!(ok && out.contains("There are no offers") && out.contains("None of the nodes this one talks to carries offers."), "{out}");
     let data = |i: usize| { let (ok, out, err) = n.wallet(i, &["offers"], true); assert!(ok, "{err}"); serde_json::from_str::<Value>(&out).unwrap() };
     assert_eq!((data(0), data(2)), (json!({ "type": "offers", "offers": [], "why": "no-offers" }), json!({ "type": "offers", "offers": [], "why": "none-carries" })));
-    assert!(data(1)["why"].is_null() && data(1)["offers"].as_array().unwrap().len() == 1);
+    assert!(data(1)["why"] == "none-carries" && data(1)["offers"].as_array().unwrap().len() == 1);
 
     n.start(0, &ends, &["--offers", "1"]);
     until("the offer comes through", 60, || n.get(2, "/offers")["offers"].as_array().map_or(false, |l| l.len() == 1));
@@ -87,31 +90,70 @@ fn nothing_passes_through_it() {
     until("its tip says so too", 60, || { let v = n.get(2, "/offers"); v["peers"] == 1 && v["carrying"] == 1 });
 }
 
-/// A peer that writes down what it is asked. It says that it carries no offers: from then on nobody sends it one, or asks for one, until it says otherwise
+/// A peer that writes down what it is asked, method and path
+struct Stub { url: String, asked: Arc<Mutex<Vec<String>>>, carries: Arc<AtomicBool> }
+impl Stub {
+    fn new(carries: bool) -> Stub {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let s = Stub { url: format!("http://{}", server.local_addr().unwrap()), asked: Default::default(), carries: Arc::new(AtomicBool::new(carries)) };
+        let (a, c) = (s.asked.clone(), s.carries.clone());
+        std::thread::spawn(move || for s in server.incoming().flatten() {
+            let (a, c) = (a.clone(), c.clone());
+            std::thread::spawn(move || { let _ = answer(s, &a, c.load(SeqCst)); });
+        });
+        s
+    }
+    fn times(&self, what: &str) -> usize { self.asked.lock().unwrap().iter().filter(|x| x.starts_with(what)).count() }
+    fn board(&self) -> usize { ["GET /offer", "GET /take", "POST /offer", "POST /take"].iter().map(|w| self.times(w)).sum() }
+    fn tips(&self, n: usize) { let from = self.times("GET /tip"); until("it goes on being asked for its tip", 20 + 10 * n as u64, || self.times("GET /tip") >= from + n); }
+}
+/// An offer to buy, and a take of it that the maker has answered: such a one needs no JJ either
+fn offer_and_take(slot: i64) -> (Value, Value) {
+    let (maker, taker) = (account_from_seed([7; 32]), account_from_seed([8; 32]));
+    let p = Offer { network: "offers-test".into(), maker: maker.address.clone(), slot, sells: false, jj: UNIT, least: UNIT, coin: "NIM-test".into(), other: 7_000_000, made: now(), until: now() + 3_600_000 }.post(&maker, OFFER_BITS);
+    let (key, t) = (Nimiq::key(&[7; 64], 0).unwrap(), now());
+    let ask = Ask { network: "offers-test".into(), buyer: maker.address.clone(), jj: UNIT, coin: "NIM-test".into(), other: 7_000_000, pays_from: nimiq::write_address(&nimiq::address_of(key.verifying_key().as_bytes())), until: t + TAKE_MS, nonce: jj_core::chain::sha(&format!("nonce {slot}")) };
+    let take = Take::new(&p, UNIT, String::new(), String::new(), &taker, t).unwrap().answer(ask.text(&maker), jj_core::other::proof(&key, &ask.id()), &maker, t);
+    (p.json(), take.json())
+}
+
+/// The peer says that it carries no offers: from then on nobody sends it an offer or a take, or asks for one, until it says otherwise
 #[test]
 fn it_is_not_asked_again() {
-    let (asked, carries): (Arc<Mutex<Vec<String>>>, _) = (Default::default(), Arc::new(AtomicBool::new(false)));
-    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", server.local_addr().unwrap());
-    let (a, c) = (asked.clone(), carries.clone());
-    std::thread::spawn(move || for s in server.incoming().flatten() {
-        let (a, c) = (a.clone(), c.clone());
-        std::thread::spawn(move || { let _ = answer(s, &a, c.load(SeqCst)); });
-    });
+    let peer = Stub::new(false);
     let mut n = Net::new("asked");
-    n.start(0, &url, &["--p2p-encryption", "off"]);
-    let times = |p: &str| asked.lock().unwrap().iter().filter(|x| x.starts_with(p)).count();
-    let board = || times("/offer") + times("/take");
-    until("the node has heard it", 30, || n.get(0, "/offers")["peers"] == 1);
-    let before = board();
-    assert_eq!(post(&n.url(0), &offer()), json!({ "tamam": true }));
-    let tips = times("/tip");
-    until("it goes on being asked for its tip", 40, || times("/tip") > tips + 3);
-    assert_eq!(board(), before, "{:?}", asked.lock().unwrap());
+    n.start(0, &peer.url, &["--p2p-encryption", "off"]);
+    until("the node has heard it", 30, || n.get(0, "/offers")["notHeard"] == 0);
+    // what was on its way before that has arrived
+    peer.tips(2);
+    let before = peer.board();
+    let post = |path: &str, v: &Value| assert_eq!(post_to(&format!("{}{path}", n.url(0)), v), json!({ "tamam": true }), "{path}");
+    let (offer, take) = offer_and_take(0);
+    post("/offer", &offer);
+    post("/take", &take);
+    peer.tips(4);
+    assert_eq!(peer.board(), before, "{:?}", peer.asked.lock().unwrap());
     let s = n.get(0, "/status");
     assert!(s["esSayisi"] == 1 && s["peerWarnings"].is_null(), "{s}");
-    carries.store(true, SeqCst);
-    until("it is asked for its offers and its takes", 60, || times("/offers-trace") > 0 && times("/takes-trace") > 0);
+    let asked = || (peer.times("GET /offers-trace"), peer.times("GET /takes-trace"));
+    let (offers, takes) = asked();
+    peer.carries.store(true, SeqCst);
+    until("it is asked again for its offers and its takes", 60, || asked().0 > offers && asked().1 > takes);
+    assert_eq!((peer.times("POST /offer"), peer.times("POST /take")), (0, 0));
+    let (offer, take) = offer_and_take(1);
+    post("/offer", &offer);
+    post("/take", &take);
+    until("and both are sent to it", 30, || peer.times("POST /offer") > 0 && peer.times("POST /take") > 0);
+}
+/// A node without offers has no use for those of others
+#[test]
+fn it_asks_nobody_itself() {
+    let peer = Stub::new(true);
+    let mut n = Net::new("asks");
+    n.start(0, &peer.url, &["--p2p-encryption", "off", "--offers", "0"]);
+    assert_eq!(post_to(&format!("{}/offer", n.url(0)), &offer()), json!({ "hata": "no-offers" }));
+    peer.tips(4);
+    assert_eq!(peer.board(), 0, "{:?}", peer.asked.lock().unwrap());
 }
 fn answer(s: std::net::TcpStream, asked: &Mutex<Vec<String>>, carries: bool) -> Option<()> {
     let mut r = BufReader::new(s.try_clone().ok()?);
@@ -119,14 +161,14 @@ fn answer(s: std::net::TcpStream, asked: &Mutex<Vec<String>>, carries: bool) -> 
     r.read_line(&mut first).ok()?;
     loop { let mut l = String::new(); if r.read_line(&mut l).ok()? == 0 || l.trim().is_empty() { break; } if let Some((k, v)) = l.split_once(':') { if k.eq_ignore_ascii_case("content-length") { length = v.trim().parse().ok()?; } } }
     r.read_exact(&mut vec![0; length]).ok()?;
-    let path_ = first.split(' ').nth(1)?.to_string();
+    let (method, path_) = first.split_once(' ').map(|(m, p)| (m.to_string(), p.split(' ').next().unwrap_or("").to_string()))?;
     let (code, v) = match path_.as_str() {
         "/tip" => { let mut t = json!({ "tepe": "0".repeat(64), "yukseklik": 0 }); if !carries { t["offers"] = json!(false); } (200, t) }
         "/rules" => (200, rules()),
         p if p.starts_with("/offer") || p.starts_with("/take") => (400, json!({ "hata": "no-offers" })),
         _ => (404, json!({ "hata": "none" })),
     };
-    asked.lock().unwrap().push(path_);
+    asked.lock().unwrap().push(format!("{method} {path_}"));
     let (mut s, v) = (s, v.to_string());
     write!(s, "HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{v}", v.len()).ok()
 }

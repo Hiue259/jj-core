@@ -845,7 +845,7 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
             l.sort_by(crate::offers::best_first);
             if l.is_empty() {
                 println!("There are no offers{} at the moment.", want.map(|c| format!(" against {}", c)).unwrap_or_default());
-                if takes::none_carries(&v) { println!("None of the nodes this one talks to carries offers."); }
+                if let Some((_, text)) = takes::alone(&v) { println!("{text}"); }
                 return Ok(());
             }
             for sells in [true, false] {
@@ -877,7 +877,14 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
                 read_keystore()?;
                 net.for_swaps()?;
                 // before the password, and before the offer that stood in this place stops counting
-                takes::ask_board(&node_).map_err(|e| format!("{e}. Nothing was posted."))?;
+                let v = takes::ask_board(&node_).map_err(|e| format!("{e}. Nothing was posted."))?;
+                if let Some((_, text)) = takes::alone(&v) { println!("{text} While that is so, only people who ask this node see your offer."); }
+            } else if matches!(takes::ask_board(&node_), Err(e) if e == takes::NO_OFFERS) {
+                // the cancellation cannot go out here. What this wallet can do by itself it does: the offer counts no more for it, whoever takes it elsewhere
+                o.maker = read_keystore()?["adresler"][no as usize].as_str().ok_or("no such account in the keystore")?.into();
+                o.network = net.signs()?.unwrap_or("").into();
+                takes::remember(&keystore_path, &o)?;
+                return Err(format!("this node carries no offers, so the cancellation did not go out. Other nodes may show the offer in place {slot} until its end; to take it off there, cancel it through a node that carries offers (--node). This wallet does not agree to it any more."));
             }
             let (_, h) = unlock(&mut input)?;
             o.maker = h.address.clone();
