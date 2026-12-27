@@ -41,6 +41,34 @@ sets 300 explicitly.** No consensus rule knows the interval: a score moves with 
 - A shorter interval is for tests. At 20 s, the earlier default, three probers write 105 MB of single results a day for 5 nodes, and more than 5 nodes no longer fit in the blocks of the built-in miner.
   With compact records it is 4.7 MB, but a prober can write one record per block: an interval below the block time piles up rounds.
 
+## Its own nodes
+
+A prober cannot find out by itself who owns a name, which pages there are, or what is in the chain. It takes the word of its **own nodes** for that: the first entry of `--nodes`, or the first N with `--own N`.
+All other entries are measured only. They never take the place of an own node, however late or silent that one is, and what one of them answers
+decides about the results of the identity that it gives, and about no others.
+
+- **Put a node that you run yourself first.** With two or more of them, put them all in front and say how many (`--own 2`): the program uses the first one that is up to date, asks the others too who
+  owns a name and which pages there are, and compares once in a round what they have in the chain.
+- **Without a node of your own,** put first the node of somebody you trust, and know that this prober is then as good as that node.
+- **The probers of a network must not take the same node's word.** The list of nodes can be the same for all; the first entry is a different one for each. Otherwise one node decides for all of them, and
+  the median of the columns protects nobody.
+
+What a wrong word of an own node can do: name a wrong owner or a page that nobody else has, so that the others fail `isim` and `site` with this prober (with two own nodes both must say it); say that rounds are in
+the chain that are not, or take them and keep them, so that they are lost. What it cannot do: have one round counted twice, or make a result of `mesaj` or `mail`, which each node gives by itself.
+
+What the log says:
+
+| Line | Meaning |
+|---|---|
+| `the rounds go to <node> now; <node>: <why>` | another own node is used from here on, and what is wrong with those before it. A node counts as up to date if it answers and its newest block is not older than 30 block times by its own clock |
+| `WARNING: no node of its own is up to date` | in each round until one is. The own nodes are syncing or not running, or the network stands still. The rounds wait; they have results of `mesaj` and `mail` only |
+| `WARNING: no node of --nodes answers` | nothing was measured, and nothing is made up for later |
+| `WARNING: its own nodes do not name the same owner`, `… the same pages` | nothing of that kind is measured in this round. Now and then right after a change; look at the nodes if it stays |
+| `WARNING: <node> said that the results up to number N are in the chain, and <node> has them only up to M` | one of the two is on another branch, or says something wrong |
+| `WARNING: this round is not written` | only on a network without `proberRecordHeight`: there nothing waits. Also when no own node has answered since the start |
+
+With one own node nobody contradicts it. Every 20 rounds the log says how many results are in the chain and how many rounds wait; compare that now and then with `/probe-list/<address>` of a node elsewhere.
+
 ## Compact records (`proberRecordHeight`)
 
 From that height on a prober writes one record per round with the results for all its nodes, instead of one transaction per node and kind. The same results give the same
@@ -56,9 +84,7 @@ A node costs 90 bytes more in the first record that names it. What an operator n
 
 - **The program follows the rules by itself.** It asks its node which form the next block takes. At the height it starts over by itself: results that are in no
   block by then are given up, with one line that says how many, and records begin with the next round. A program from before this rule writes nothing that counts after the height; update it before.
-- **Put a node of your own first in `--nodes`.** The program hands its rounds to the first one that answers and is up to date, and believes what it says about them. A node whose newest block is older
-  than 30 block times by its own clock is passed over (it is still syncing, or the network stands still); it is tested like the others. If no node is up to date, the rounds wait, with a line in each round.
-- **Rounds wait for the chain.** A record waits until the one before it is in a block. The program keeps up to 100 rounds in memory, in order, and warns when it gives up the oldest. A stop of
+- **Rounds wait for the chain.** A record waits until the one before it is in a block, and all wait while no node of its own is up to date (see above). The program keeps up to 100 rounds in memory, in order, and warns when it gives up the oldest. A stop of
   the program loses those that wait.
 - **A round counts as a whole.** A miner that leaves the record out delays all its results. The single results no longer have signatures of their own; the record has.
 - **A prober numbers its own nodes,** up to 5000 (`proberNodesMax`). With more than about 125 new nodes at once the first round takes several blocks.

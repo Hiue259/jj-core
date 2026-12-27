@@ -125,7 +125,8 @@ Every operator gives the others a way to be reached that does not depend on the 
 6. **From another machine:** `curl http://<host>:7821/tip` answers; ports 7801 and 7811 do not. `POST /pay` on 7821 answers 403.
 7. **The other nodes,** one after the other. `PEERS` holds the line that `start` printed on the nodes before (`<identity>@http://<host>:<port>`):
    the identity in front protects the first contact. Then add the new nodes to `PEERS` of the first one. At least two machines of two operators mine; they need not be servers.
-8. **Probers.** `PROBE_NODES` lists every node with an open port, the same list on all three. Then `setup.sh firewall`, `firewall-keep`, `start`.
+8. **Probers.** `PROBE_NODES` lists every node with an open port: the same nodes on all three, but each with a different one first. The prober takes the word of the first one for what the others
+   are measured by ([`PROBERS.md`](PROBERS.md), "Its own nodes"), so take one that its operator runs or trusts. Then `setup.sh firewall`, `firewall-keep`, `start`.
    The interval is 300 s in this phase: a new node reaches the threshold with its third good round, after about 10 minutes, and a dead one falls
    below it after about 25.
 9. **Watch** from a machine outside (see "Monitoring") for two days before the announcement.

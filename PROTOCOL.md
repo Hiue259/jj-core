@@ -131,9 +131,13 @@ because a second one cannot enter the same block. A node reads `POST /tx` bodies
 | `nodesMax` | `proberNodesMax` |
 | `nodes` | the prober's list, by number |
 
-A wrong answer cannot make results for other nodes: a record for a wrong list is refused by the chain. It can cost the prober the rounds that wait: a node can say that they are in the chain, or take a
-record and keep it. So the prober asks the first node of `--nodes` that answers and is up to date by its own word (`/status`: its newest block is not older than 30 block times), and never the one
-that names the greatest height.
+**Whose word a prober takes** (behaviour of the program, not a rule of the chain). A prober has nodes of its own: the first entry of `--nodes`, or as many as `--own` says. Only they tell it what is in the
+chain, get its rounds, and say what the others are measured by (which page and which name are asked for, and who owns the name). The other entries are measured and nothing more: what one of them answers
+decides about the results of the identity that it gives (`adres`) and about no others. The program asks the first own node that is up to date by its own word (`/status`: its newest block is not older than 30 block times; no answer is no yes). If none is,
+the rounds wait, and no page and no name is asked for. Own nodes that are up to date and do not say the same about a page or an owner: no result of that kind in that round.
+
+A result is signed under one sequence number and under no other one, whatever a node answers. `mined` below a value seen before is believed after 60 looks only (five minutes), and `compact` has to fit `height`
+and the rules. A record for a wrong list is refused by the chain. What a wrong word of an own node can still do is in [`docs/PROBERS.md`](docs/PROBERS.md), "Its own nodes".
 
 ## Signed, hashed and derivation texts
 
