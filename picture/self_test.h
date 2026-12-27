@@ -824,6 +824,12 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
   ozRenk = r0;
   denemeDpi = 0;
   bak(("the names at the edges stand there to their end" + olmaz).c_str(), olmaz.empty());
+  {
+    Gdiplus::Font f(&aile, (float)oyazi(17), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+    const std::wstring uzun = buyukHarf(OZELLIK[1].liste), kisa = uzun.substr(0, uzun.find(L"   "));
+    const float gen = aralikliBoy(g, uzun, f, ow(34) / 10.f);
+    bak("the heading of the messages gives way to the words beside it", kisa.size() < uzun.size() && odaListeBasligi(g, f, uzun, gen + 1) == uzun && odaListeBasligi(g, f, uzun, gen - 1) == kisa && odaListeBasligi(g, f, kisa, 1) == kisa);
+  }
 }
 static int kendiniDene(const std::wstring& yol) {
   if (agKlasor.empty()) return 4; // it writes and deletes settings
