@@ -7,7 +7,7 @@ What it proves, with the finished files and the mouse:
 - the new file, opened by a double-click in its place, asks nothing, speaks the same language, and starts the same node, which goes on from the same block. The same password opens the
   same wallet: address, balance, name, message and open swap are the same. Then it pays, sends a message, buys a name and makes an offer;
 - nothing in the folder has gone, the wallet and the keys are the same to the byte, and the files that grow begin with what the older file wrote;
-- the older file goes on where the new one stopped, with all of that, and pays once more.
+- the older file goes on where the new one stopped, with all of that, and pays once more. Its node has the whole chain at its first answer: nothing is built or fetched again.
 What it does not prove:
 - any other older version, and a real network: the chain here is a throwaway one, the node has no peers and signs no finality votes. That node upgrades hold in a network is tried by
   tests/e2e/two-versions-test.mjs;
@@ -22,6 +22,7 @@ import configparser
 import json
 import pathlib
 import shutil
+import socket
 import sys
 import threading
 import time
@@ -33,6 +34,7 @@ c, JJ, OLDER = t.c, 100_000_000, '90189a2'
 older_file = pathlib.Path([a for a in sys.argv[1:] if not a.startswith('--')][1]).resolve()
 new_file = t.work / 'new.exe'
 FIRST, SECOND = 'older-name', 'newer-name'
+REAL = 'rpc.testnet.nimiqwatch.com'  # whom the window asks about the open swap: it is a finished file and cannot be told another
 KEYSTORE = t.home / 'cuzdanlar' / f'{t.NET}.json'
 
 
@@ -40,16 +42,6 @@ class Own(t.Node):
     """the node that the picture starts itself, in the folder that the setup made"""
     def __init__(self, folder, port):
         self.folder, self.port = folder, port
-
-    def at(self, height):
-        """the hash of the block there, from the tip down"""
-        s = self.status()
-        h, n = s['tepe'], s['yukseklik']
-        while n > height:
-            b = t.ask(self.port, '/block/' + h)
-            assert b, f'the node does not give block {n}'
-            h, n = b['onceki'], n - 1
-        return h
 
     def rests(self):
         """it mines no more, and the block it was at is in: (height, hash)"""
@@ -115,11 +107,13 @@ class Update:
     def opens(self, which, height, tip):
         """a double-click; its node goes on from this block, and nothing is asked"""
         p = double_click()
-        t.step(p, 'its own node runs', self.node.status, 90)
+        first = t.step(p, 'its own node runs', self.node.status, 90)
+        # its very first answer. It has no peer and mines nothing, so a chain that had to be built or fetched again would not be there
+        c.said((first['yukseklik'], first['tepe'], first.get('mining')) == (height, tip, False), 'at the first look its node has the whole chain, to the same block', f'{height} {tip}; {first}')
         time.sleep(16)  # it reads the list of its nodes every twelve seconds: a question about the folder would have come by then
         there = [x for x in c.windows(p.pid) if x != c.main and (x.startswith('JJ') or x == t.DIALOG)]
         c.said(not there, f'the {which} file asks nothing', f'{there}: {t.inside(p)}')
-        c.said(self.node.height() >= height and self.node.at(height) == tip, 'its node goes on from the same block', f'{height} {tip}; {self.node.status()}')
+        c.said(self.node.height() == height, 'and nothing has come to it since', f'{self.node.status()}')
         t.step(p, 'it hears the network', lambda: t.NET in '\n'.join(t.menu_once(p)), 60)
         return p
 
@@ -227,7 +221,8 @@ class Update:
         self.rest, self.had = self.node.rests(), self.seen()
         c.said(self.had['names'] == sorted([f'{FIRST}.jj', f'{SECOND}.jj']) and self.messages() == ['by the older file', 'by the new file'], 'the new file has added to it', f'{self.had}')
         self.closes(p)
-        self.unharmed('after it was used', files())
+        self.left = files()
+        self.unharmed('after it was used', self.left)
         t.trial('what the new file logged', t.nothing_swallowed)
 
     def unharmed(self, when, now):
@@ -252,10 +247,15 @@ class Update:
         self.pays(p, *{'tr': ('2,5', 250_000_000), 'en': ('2.5', 250_000_000)}[t.language])
         self.wallet('offer-cancel')
         self.closes(p)
+        chain, now = 'JJ/own/zincir.jsonl', files()
+        c.said(len(now[chain]) > len(self.left[chain]) and now[chain].startswith(self.left[chain]), 'its chain file is the one the new file left, with blocks added at the end')
 
 
 def all_trials():
     threading.Thread(target=t.watch, daemon=True).start()
+    found = {x[4][0] for x in socket.getaddrinfo(REAL, 443)}
+    if not c.said(found <= {'127.0.0.1', '::1'}, 'the real node of the other chain cannot be reached from here', f'{REAL} is {found}'):
+        raise t.Red
     shutil.copy(t.exe, new_file)
     said = t.jjnet('--version').strip()
     put(older_file)
