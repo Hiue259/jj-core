@@ -87,6 +87,14 @@ jobs:
         shell: bash
         run: python -c "import sys; sys.exit('--ag-klasor\0'.encode('utf-16-le') not in open(sys.argv[1], 'rb').read())" "$RUNNER_TEMP/picture-check.exe"
 
+      # for the job `swap` alone, and not for anybody's computer. Kept as long as finished-file: "Re-run failed jobs" needs both
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: window-with-trial-options
+          path: ${{ runner.temp }}/picture-check.exe
+          if-no-files-found: error
+          retention-days: 30
+
   suite:
     runs-on: windows-2022
     timeout-minutes: 60
@@ -210,12 +218,49 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+  # a swap up to the money on both sides: the finished wallet and node, told by the window of `alone`, which can be pointed at a stand-in for the other chain
+  swap:
+    needs: [file, alone]
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: finished-file
+          path: dist
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: window-with-trial-options
+          path: window
+
+      # the node that the wallet asks when it is told no other: a call that forgets the stand-in must not reach it. The trials do not begin unless this holds
+      - name: The real node of the other chain cannot be reached
+        shell: bash
+        run: printf '\r\n127.0.0.1 rpc.testnet.nimiqwatch.com\r\n::1 rpc.testnet.nimiqwatch.com\r\n' >> /c/Windows/System32/drivers/etc/hosts
+
+      - name: A swap after the yes
+        shell: bash
+        env:
+          PYTHONUTF8: "1"
+        run: python tests/swap_trials.py "$(ls dist/jjnet-*.exe)" window/picture-check.exe --mouse --language tr
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: screens-swap
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
+          retention-days: 30
+
   # one name for all of it. A job that was skipped or ran out of time is no success, although GitHub shows a skipped one without red.
   # Not in a run that was cancelled: with always() the old run would keep the new one of the same branch waiting until this job has found a computer (27 minutes
   # once). A run that somebody cancelled by hand therefore leaves this check skipped, and GitHub lets that pass: start it again before merging
   windows:
     if: ${{ !cancelled() }}
-    needs: [texts, file, alone, suite, libraries, picture, screens]
+    needs: [texts, file, alone, suite, libraries, picture, screens, swap]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
