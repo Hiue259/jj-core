@@ -1120,6 +1120,7 @@ static const struct { const char *tr, *en; } DIL_DAR[] = {
   { "kapali", "off" },
   { "basladi: merkez %d,%d · olcek %.3f · kaynak %s", "started: centre %d,%d · scale %.3f · source %s" },
   { "kapandi", "closed" },
+  { "kapanirken bildirim geri alindi: ekranda %d", "notice taken back before closing: on the screen %d" },
   { "kabul etmedi", "did not accept" },
   { "kazma: %s, %s", "mining: %s, %s" },
   { "baslat", "start" },
