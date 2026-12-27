@@ -155,6 +155,7 @@ ALLOW = {
     'odaTaslak': 'whether something written waits in a room: asked about before the program closes',
     'odaIsler': 'and whether it was sent already',
     'formlar': 'the same for the texts of the other conversations',
+    'formHesap': 'the account of the text in the fields: that of the box beside the password, and of nothing else (formHesapGec)',
     'odaForm': 'the recipient beside an open conversation: it stands above the conversation and in the field, and what goes out goes there',
     'ucretKapali onayKapali sorKapali': 'the room that a question has switched off, to be switched on when it ends',
     'odaHazir denemeOne': 'whether a room stands there: it gets the keys when the question is over',

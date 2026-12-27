@@ -61,21 +61,23 @@ static void oturumBitti(const MoHaber& h) { // the one way in which it leaves th
   mesajTamSil();
   if (ozRenk != 1 || !ozPencere) return;
   if (h.neden == MO_ACILMADI) { // what was read with the password stays, as it would without a session
-    odaDurumYazi += (odaDurumYazi.empty() ? L"" : L"\n") + mesajNeden(h.kod.empty() ? "surec" : h.kod) + L" " + D(L"Mesajlar açık tutulamıyor; her seferinde parola gerekir.");
+    const std::wstring soz = mesajNeden(h.kod.empty() ? "surec" : h.kod) + L" " + D(L"Mesajlar açık tutulamıyor; her seferinde parola gerekir.");
+    odaDurumYazi += (odaDurumYazi.empty() ? L"" : L"\n") + soz;
+    satirKat(odaBaskaSoz, soz); // it belongs to no form
     if (odaDC && !odaSonuyor) odaYenile();
     return;
   }
   if (mesajVar) {
-    const std::wstring n = oturumNeden(h.neden), soz = n + (n.empty() ? L"" : L" ") + D(L"Mesajlar kapandı ve buradan silindi. Yeniden okumak için kasa parolanı yaz.");
+    const std::wstring n = oturumNeden(h.neden);
+    mesajBosNeden = n + (n.empty() ? L"" : L" ") + D(L"Mesajlar kapandı ve buradan silindi. Yeniden okumak için kasa parolanı yaz.");
     const std::wstring form = odaForm;
     mesajSil();
     odaListeBas = 0;
     odaAcikSatir = -1;
     odaBosYazi.clear();
     mesajSatirlari();
-    mesajKutuGoster(odaSatirlar.empty() ? soz : L"");
+    mesajBosGoster();
     mesajYenidenAc(form);
-    if (!odaSatirlar.empty()) odaDurumYazi += (odaDurumYazi.empty() ? L"" : L"\n") + soz; // the rows of what was not sent stand in its place
   }
   if (!odaDC || odaSonuyor) return;
   odaYerlesim(); // the field for the password is there again
@@ -138,12 +140,9 @@ static void oturumDagit() { // what has happened goes to whoever waits for it, a
     case MO_OKUNAMADI: // one that nobody has asked for: what stands there stays
       if (b) ver("{\"hata\":" + jsonMetin(neden()) + "}\n", 1);
       else if (ozRenk == 1 && ozPencere && !mesajVar && ozCikti && h.kod != "bitti") {
-        const std::wstring s = L"HATA: " + mesajNeden(h.kod);
-        if (odaSatirlar.empty()) SetWindowTextW(ozCikti, s.c_str());
-        else if (odaDurumYazi.find(s) == std::wstring::npos) { // rows of what was not sent stand there
-          odaDurumYazi += (odaDurumYazi.empty() ? L"" : L"\n") + s;
-          if (odaDC && !odaSonuyor) odaYenile();
-        }
+        mesajBosNeden = L"HATA: " + mesajNeden(h.kod);
+        if (odaSatirlar.empty()) SetWindowTextW(ozCikti, mesajBosNeden.c_str());
+        else if (odaDC && !odaSonuyor) odaYenile();
       }
       break;
     case MO_GITTI:

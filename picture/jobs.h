@@ -966,7 +966,10 @@ static std::wstring kimeSoz(const std::string& yazilan, const std::string& adres
 static bool kimeBagla(std::string& kime, const KasaYeri& yer) {
   const std::string yazilan = kucukYaz(kime);
   const bool acik = ozRenk == 1 && oturumVar(yer); // no password is asked for
-  if (yazilan.rfind("jj1", 0) == 0) return true; // the user typed the address itself
+  if (yazilan.rfind("jj1", 0) == 0) { // the user typed the address itself, perhaps in capitals
+    kime = yazilan;
+    return true;
+  }
   if (kimeBagTutar(yazilan, yer)) {
     if (!GetWindowTextLengthW(ozParola) && !acik) {
       SetFocus(ozParola);
@@ -1045,6 +1048,7 @@ static bool parolaYerDegisti() {
 }
 // What a job was given from the fields of a room (its colour): a record for each job, for the purchase of a name goes on while a page is published. It goes when one of these fields is changed.
 // As long as the job runs, and when it is done, the text does not wait. When it was not done, or nobody knows, the text waits, and the sentence that says so stays bound to it
+using FormAd = std::pair<int, std::wstring>; // a form of the room of messages: its account, and the full address of the person; empty: that of the list
 struct OdaIs {
   std::string komut;
   int sekme;
@@ -1053,29 +1057,33 @@ struct OdaIs {
   std::wstring soz; // it was not done, or that is not known
   std::wstring belki; // the last sentence that said it is not known: it stays true for this text, also when the next attempt is refused
   std::array<bool, 3> baska{}; // done, and this field was used for another tab since then: that says nothing about the other fields
-  std::wstring form; // the room of messages: whose form it was given from
+  FormAd form;                  // the room of messages: whose form it was given from
 };
 static std::vector<OdaIs> odaIsler[4];
-// The room of messages has a form for each person and one of its own, beside the list. One of them stands in the fields; what is written in the others waits here, each with the line below its button.
+// The room of messages has a form for each person and one of its own, beside the list, and all of that once for each account. One of them stands in the fields; what is written in the others waits here,
+// each with what its last press was answered with. A text goes out only from the account it was written with.
 // The recipient of a person's form is that person's address and nothing else, so no text can come to stand under another recipient
 struct FormYazi {
   std::wstring kime, metin, ad, soz; // kime: only of the list's own form
+  KimeBag bag;                       // the question about the address belongs to that one
 };
-static std::map<std::wstring, FormYazi> formlar; // by the full address; empty: the form of the list
-static std::wstring odaForm, odaFormAd;          // the one that stands in the fields, and the name of that person
-static bool formKuruluyor = false;               // the program changes the fields, and not the user
-static const wchar_t FORM_YOK[] = L"?";          // of those whose signature does not hold: nobody can be written to
-static std::wstring isForm(int renk) { return renk == 1 ? odaForm : std::wstring(); }
+static std::map<FormAd, FormYazi> formlar;
+static int formHesap = 0;               // the one that stands in the fields: its account,
+static std::wstring odaForm, odaFormAd; // the address, and the name of that person
+static bool formKuruluyor = false;      // the program changes the fields, and not the user
+static const wchar_t FORM_YOK[] = L"?"; // of those whose signature does not hold: nobody can be written to
+static FormAd isForm(int renk) { return renk == 1 ? FormAd{formHesap, odaForm} : FormAd{}; }
 static void isVer(int renk, const char* komut, int sekme, const std::array<std::wstring, 3>& alan) { // a job starts: what was said about these fields before is over, except that nobody knows of the same text whether it went
   std::vector<OdaIs>& l = odaIsler[renk];
-  const std::wstring form = isForm(renk);
+  const FormAd form = isForm(renk);
   std::wstring belki;
+  auto ayni = [&](const OdaIs& s) { return s.komut == komut && s.alan == alan && s.form.first == form.first; }; // from another account it is another message
   for (const OdaIs& s : l)
-    if (s.komut == komut && s.alan == alan) belki = s.belki;
+    if (ayni(s)) belki = s.belki;
   for (OdaIs& s : l)
     for (int i = 0; i < 3; i++) s.baska[i] |= s.komut != komut && !s.surer && s.soz.empty() && !s.alan[i].empty() && !alan[i].empty();
   l.erase(std::remove_if(l.begin(), l.end(), [&](const OdaIs& s) {
-            if (s.form != form && !(s.komut == komut && s.alan == alan)) return false;
+            if (s.form != form && !ayni(s)) return false;
             bool ortak = s.komut == komut;
             for (int i = 0; i < 3; i++) ortak |= !s.surer && s.soz.empty() && !s.baska[i] && !s.alan[i].empty() && !alan[i].empty();
             return ortak;
@@ -1098,7 +1106,7 @@ static std::wstring isBit(int renk, const std::string& komut, DWORD kod, const s
 }
 static void isAlan(int renk, int i, const std::wstring& yazi, int sekme) { // this field was changed in this tab, or (-1) a new one stands there with this text
   std::vector<OdaIs>& l = odaIsler[renk];
-  const std::wstring form = isForm(renk);
+  const FormAd form = isForm(renk);
   for (OdaIs& s : l)
     if (sekme >= 0 && sekme != s.sekme && !s.surer && s.soz.empty() && !s.alan[i].empty() && s.alan[i] != yazi) s.baska[i] = true;
   l.erase(std::remove_if(l.begin(), l.end(), [&](const OdaIs& s) { return s.form == form && !s.alan[i].empty() && (s.baska[i] ? s.sekme == sekme : s.alan[i] != yazi); }), l.end());
@@ -1106,10 +1114,12 @@ static void isAlan(int renk, int i, const std::wstring& yazi, int sekme) { // th
 enum { IS_BITTI, IS_SURER, IS_YENI };
 // Of each field: empty or done with, given to a job that still runs, or not sent. A job has its fields as long as all of its tab stand there as it was given them: if one is another one it is a new
 // text, and the others belong to it. The tabs of the room of the names share their fields: what the open tab (sekme) needs for a text that was not sent stays too
-static std::array<int, 3> isAlanlari(int renk, const std::array<std::wstring, 3>& alan, int sekme) {
+// hesap: the account of the form in the room of messages; -1: of the one in the fields
+static std::array<int, 3> isAlanlari(int renk, const std::array<std::wstring, 3>& alan, int sekme, int hesap = -1) {
   std::array<int, 3> y;
   for (int i = 0; i < 3; i++) y[i] = alan[i].empty() ? IS_BITTI : IS_YENI;
   for (const OdaIs& s : odaIsler[renk]) {
+    if (renk == 1 && s.form.first != (hesap < 0 ? formHesap : hesap)) continue;
     bool ayni = s.soz.empty();
     for (const char* a = OZELLIK[renk].alanlar[s.sekme]; *a; a++) ayni &= s.baska[*a - '0'] || alan[*a - '0'] == s.alan[*a - '0'];
     if (!ayni) continue;
@@ -1173,6 +1183,7 @@ struct Iste {
   Iste(const Iste&) = delete;
 };
 static bool odaIste_() { return odaIste && odaIsteNo == odaNo; } // the room that is open works
+static const wchar_t* cevapYokSozu() { return D(L"Bu mesajlara cevap yazılamaz: kimin yazdığı bilinmiyor."); }
 static const wchar_t* isimSuruyorSozu() { return D(L"Bir isim zaten alınıyor; bitince burada yazar."); }
 #ifdef JJ_DENETIM
 static std::function<std::wstring()> denemeKlasor; // check build: in place of the dialog in which a folder is chosen
@@ -1265,12 +1276,13 @@ static void ozCalistir(int i) {
     odaIsSozuAlta(i);
     return;
   }
+  if (renk == 1 && !i && odaForm == FORM_YOK) return odaDurum(cevapYokSozu());
   std::vector<std::string> kalan{komut};
   std::array<std::wstring, 3> verilen;
   for (const char* a = o.alanlar[i]; *a; a++) {
     verilen[*a - '0'] = alanHam(ozAlan[*a - '0']);
     std::string v = alanOku(ozAlan[*a - '0']);
-    if (*a == '0' && !isForm(renk).empty()) { // beside a conversation: to that person, whatever stands in the field
+    if (*a == '0' && !isForm(renk).second.empty()) { // beside a conversation: to that person, whatever stands in the field
       verilen[0] = odaForm == FORM_YOK ? L"" : odaForm;
       v = dar(verilen[0]);
     }

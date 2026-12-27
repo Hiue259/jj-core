@@ -2065,12 +2065,12 @@ for line in iter(sys.stdin.buffer.raw.readline, b''):
 def talk():
     """the room of messages, and a stand-in for the wallet program that answers as it likes, for one job or as the process that stays open. The lines are those of PROTOCOL.md"""
     make_wallet()
-    (here, other), now = [wallet('address', n).stdout.decode().strip() for n in '01'], int(time.time() * 1000)
-    assert other.startswith('jj1') and other != here
+    (here, other, third), now = [wallet('address', n).stdout.decode().strip() for n in '012'], int(time.time() * 1000)
+    assert all(x.startswith('jj1') for x in (other, third)) and len({here, other, third}) == 3
     py, cmd, heard, node = work / 'talk.py', work / 'talk.cmd', work / 'heard.txt', quiet_node()
 
     def item(i, way='gelen', who='ab', good=True, text='secret text', ago=5000, name='ayse.jj', **more):
-        return {'id': f'{i:016x}', 'gecici': f'{i:064x}', 'yon': way, 'kisi': who * 44, 'kisiJj': here, 'kisiAd': name, 'metin': text, 'zaman': now - ago, 'imzaTamam': good, 'imzaTuru': 'hesap', **more}
+        return {'id': f'{i:016x}', 'gecici': f'{i:064x}', 'yon': way, 'kisi': who * 44, 'kisiJj': other if who == 'cd' else here, 'kisiAd': name, 'metin': text, 'zaman': now - ago, 'imzaTamam': good, 'imzaTuru': 'hesap', **more}
 
     def answer(items, **more):
         return json.dumps({'mesajlar': items, 'son': True, 'enCok': 4000, 'kutu': 'yeni', **more}) + '\n'
@@ -2087,7 +2087,7 @@ def talk():
         py.write_text(f"""import json, sys, time
 record = json.loads(sys.stdin.buffer.raw.readline())
 if record['kalan'][0] in ('resolve', 'address'):
-    print({other!r} if record['kalan'][1:] == ['mehmet.jj'] else {here!r})
+    print({third!r} if record['kalan'][1:] == ['mehmet.jj'] else {here!r})
     sys.exit()
 note = lambda x: open({str(heard)!r}, 'a').write(json.dumps(x) + '\\n')
 note(record)
@@ -2101,6 +2101,7 @@ if record['kalan'][0] == 'msg-room':
     sys.exit()
 time.sleep({wait})
 then = open({str(work / 'then.txt')!r}, 'rb').read() if record['kalan'][0] == 'msg-send' else b''
+then = then.replace(b'ab' * 44, {{{other!r}: b'cd', {third!r}: b'ef'}}.get(record['kalan'][1], b'ab') * 44) if then else then  # who that is
 sys.stdout.buffer.write(then or open({str(work / 'behind.txt')!r} if second else {str(work / 'says.txt')!r}, 'rb').read())
 sys.stdout.flush()
 sys.exit(0 if second else {code})
@@ -2157,7 +2158,7 @@ sys.exit(0 if second else {code})
     shut = {'tamam': False, 'hata': 'surec'}  # it does not stay open: with the password each time
     said, asked, log = run(answer(two[:3]), 0, '--satir-ac', 0, '--sonra-yaz', 'hello there', '--sonra-bas', 1, then=sent, opening=shut)
     check('talk: an answer to the open conversation goes out with one press, and stands there at once', out(asked) == [['msg-send', here, 'hello there']] and said.startswith('4 mesaj, 2 kisi, 1 yeni, acik 3; ') and 'sonra: 0 harf; alici acik konusmanin: 1' in log, f'{said} {log[-300:]}')
-    draft = '--alan1', other, '--alan2', 'hello there', '--satir-ac', 0
+    draft = '--alan1', third, '--alan2', 'hello there', '--satir-ac', 0
     said, asked, log = run(answer(two[:3]), 0, *draft, '--sonra-bas', 1, then=sent, opening=shut)
     check('talk: a text for somebody else in the form of the list: beside a conversation it does not stand, and a press sends nothing', not out(asked) and 'sonra: 0 harf; alici acik konusmanin: 1' in log, f'{said} {log[-300:]}')
     said, asked, log = run(answer(two[:3]), 0, *draft, '--sonra-yaz', 'an answer', '--sonra-bas', 1, then=sent, opening=shut)
@@ -2165,11 +2166,11 @@ sys.exit(0 if second else {code})
     said, asked, log = run(answer(two[:3]), 0, '--satir-ac', 0, '--sonra-yaz', 'an answer', '--sonra-alici', other, '--sonra-bas', 1, then=sent, opening=shut)
     check('talk: whatever another program has put into the field of the recipient', out(asked) == [['msg-send', here, 'an answer']], f'{said} {log[-300:]}')
     said, asked, log = run(answer(two[:3]), 0, *draft, '--sonra-geri', 1, '--sonra-bas', 1, then={**sent, 'alici': 'ef' * 44, 'id': 'ffff'}, opening=shut)
-    check('talk: back in the list its form has its recipient and its text; that conversation is open then, with an empty form', out(asked) == [['msg-send', other, 'hello there']] and said.startswith('4 mesaj, 3 kisi, ') and ', acik 1; ' in said and 'Message sent.' in said and 'sonra: 0 harf; alici acik konusmanin: 1' in log, f'{said} {log[-300:]}')
+    check('talk: back in the list its form has its recipient and its text; that conversation is open then, with an empty form', out(asked) == [['msg-send', third, 'hello there']] and said.startswith('4 mesaj, 3 kisi, ') and ', acik 1; ' in said and 'Message sent.' in said and 'sonra: 0 harf; alici acik konusmanin: 1' in log, f'{said} {log[-300:]}')
     named = '--alan1', 'mehmet.jj', *draft[2:], '--sonra-geri', 1
     for presses in (1, 2):
         said, asked, log = run(answer(two[:3]), 0, *named, '--sonra-bas', presses, then={**sent, 'alici': 'ef' * 44, 'id': 'ffff'}, opening=shut)
-        check(f'talk: to a name, {presses}: its address is shown first, and the text goes there', out(asked) == [['msg-send', other, 'hello there']] * (presses - 1) and (other in said) == (presses == 1) and ('Message sent.' in said) == (presses == 2), f'{said} {log[-300:]}')
+        check(f'talk: to a name, {presses}: its address is shown first, and the text goes there', out(asked) == [['msg-send', third, 'hello there']] * (presses - 1) and (third in said) == (presses == 1) and ('Message sent.' in said) == (presses == 2), f'{said} {log[-300:]}')
     known = 'ab' * 44, json.loads((work / 'k.json').read_text())['adresler'][0]
     went = json.dumps({'to': 1, 'tamam': True, 'zaman': now}) + '\n' + json.dumps({'to': 1, 'kopya': True, 'id': 'ffff'}) + '\n'
     # the same while the messages are open and no password is asked for
@@ -2179,7 +2180,20 @@ sys.exit(0 if second else {code})
     check('talk: open: the form of the list goes to its own recipient', [x[1] for x in out(asked)] == ['hello there'] and all(len(x[0]) == 88 and x[0] not in known for x in out(asked)) and 'Message sent.' in said, f'{said} {log[-300:]}')
     for presses in (1, 2):
         said, asked, log = run(answer(two[:3]), 0, *named, '--sonra-bas', presses, later=went)
-        check(f'talk: open: to a name, {presses}', [x[1] for x in out(asked)] == ['hello there'] * (presses - 1) and not any(len(x[0]) != 88 or x[0] in known for x in out(asked)) and (other in said) == (presses == 1) and ('Message sent.' in said) == (presses == 2), f'{said} {log[-300:]}')
+        check(f'talk: open: to a name, {presses}', [x[1] for x in out(asked)] == ['hello there'] * (presses - 1) and not any(len(x[0]) != 88 or x[0] in known for x in out(asked)) and (third in said) == (presses == 1) and ('Message sent.' in said) == (presses == 2), f'{said} {log[-300:]}')
+    # what the wallet got, of two people who are written to in turn. Rows: 0 the one at here, 1 the one at other, 2 those whose signature does not hold; whoever was written to last stands on top
+    def steps(what, script, letters, *more, then=sent, options=(), opening=shut):
+        said, asked, log = run(answer(two), 0, *options, '--sira', script, then=then, opening=opening)
+        got = [(*x['kalan'][1:], str(x['sec'].get('account', 0))) for x in asked if 'kalan' in x and x['kalan'][0] == 'msg-send'] + [('open', x['metin']) for x in asked if x.get('is') == 'gonder']
+        check(f'talk: {what}', got == [(*x, '0')[:3] for x in letters] and all(x in said + log for x in more), f'{got} {said} {log[-900:]}')
+
+    steps('a draft for one, a letter to the other, and the draft goes to whom it was written for', 'row:0;text:for the first;row:1;text:for the second;press:1;row:1;press:1', [(other, 'for the second'), (here, 'for the first')], 'step row: room 1, account 0, conversation 1, 13 letters')
+    steps('and after a reading and another room', 'row:0;text:for the first;row:1;text:for the second;row:-1;read:1;row:0;room:2;room:1;read:1;press:1;row:-1;row:1;press:1', [(here, 'for the first'), (other, 'for the second')], '2 drafts in the list')
+    steps('the form of the list keeps to its own recipient', f'to:{third};text:for the third;row:1;text:for the second;press:1;row:-1;press:1', [(other, 'for the second'), (third, 'for the third')], then={k: v for k, v in sent.items() if k != 'id'})
+    steps('what was written with one account does not go out from another', 'row:0;text:from the main one;account:2;press:1;text:from the second;press:1;account:0;press:1', [(here, 'from the second', '2'), (here, 'from the main one')], 'step account: room 1, account 2, conversation 0, 0 letters, 0 drafts in the list', 'step account: room 1, account 0, conversation 0, 17 letters')
+    steps('open, and another account is chosen: neither goes out through what stays open for the first one', 'row:0;text:from the main one;account:2;press:1;text:from the second;press:1;account:0;press:1', [(here, 'from the second', '2'), (here, 'from the main one')], 'step account: room 1, account 2, conversation 0, 0 letters, 0 drafts in the list', opening=begin)
+    steps('nobody can answer those whose signature does not hold', 'row:2;press:1', [], 'These messages cannot be answered: it is not known who wrote them.')
+    steps('an address in capitals, with a blank behind it: its conversation is open then', f'to:{third.upper()} ;text:hello there;press:1', [(third, 'hello there')], 'step press: room 1, account 0, conversation 0, 0 letters', then={**sent, 'alici': 'ef' * 44, 'id': 'ffff'})
     for k in ('eski', 'yok', 'bilinmiyor'):
         said, _, log = run(json.dumps({**sent, 'kutu': k}) + '\n', 0, tab=0)
         check(f'talk: sent, and of the own mailbox: {k}', 'Message sent.' in said and ('could not be renewed' in said, 'nobody can write to you' in said) == (k == 'eski', k == 'yok') and ('mailbox' in said) == (k != 'bilinmiyor'), said)

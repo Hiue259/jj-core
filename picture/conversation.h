@@ -50,31 +50,42 @@ static std::wstring mesajKim(const MesajKisi& k) {
 }
 // ---- the forms: one for each person, and that of the list
 static bool formKalir = false; // the room goes, and what is written there waits
-static std::array<std::wstring, 3> formAlani(const std::pair<const std::wstring, FormYazi>& f) { // as the fields hold it
-  return {f.first.empty() ? f.second.kime : f.second.metin.empty() ? std::wstring() : f.first, f.second.metin, L""};
+static bool formYazili(int hesap) { // -1: of any account
+  return std::any_of(formlar.begin(), formlar.end(), [&](const auto& f) { return (hesap < 0 || f.first.first == hesap) && (!f.second.kime.empty() || !f.second.metin.empty()); });
 }
-static bool formYazili() {
-  return std::any_of(formlar.begin(), formlar.end(), [](const auto& f) { return !f.second.kime.empty() || !f.second.metin.empty(); });
+static std::array<int, 3> formIsi(const std::pair<const FormAd, FormYazi>& f) { // isAlanlari, of one that waits
+  const std::wstring& kim = f.first.second;
+  std::array<std::wstring, 3> a{kim.empty() ? f.second.kime : f.second.metin.empty() ? std::wstring() : kim, f.second.metin, L""}; // as the fields hold it
+  const std::array<int, 3> y = isAlanlari(1, a, 0, f.first.first);
+  for (std::wstring& s : a) sil(s);
+  return y;
 }
 static void formBosalt(FormYazi& f) {
   for (std::wstring* s : {&f.kime, &f.metin, &f.ad, &f.soz}) sil(*s);
+  f.bag = KimeBag{};
 }
 static void formSil() { // the room goes
   if (std::exchange(formKalir, false)) {
-    for (auto& f : formlar) f.second.soz.clear(); // what became of a text is said with it (isSozu)
+    for (auto& f : formlar) { // what became of a text is said with it (isSozu)
+      f.second.soz.clear();
+      f.second.bag = KimeBag{};
+    }
     return;
   }
   for (auto& f : formlar) formBosalt(f.second);
   formlar.clear();
   odaForm.clear();
   odaFormAd.clear();
-  std::vector<OdaIs>& l = odaIsler[1];
-  l.erase(std::remove_if(l.begin(), l.end(), [](const OdaIs& s) { return !s.form.empty() && !s.surer; }), l.end());
+  std::vector<OdaIs> kalan;
+  for (OdaIs& s : odaIsler[1])
+    if (s.surer) kalan.push_back(std::move(s));
+    else
+      for (std::wstring& a : s.alan) sil(a);
+  odaIsler[1].swap(kalan);
 }
 static void formVerilen() { // what was given to a job, and is done, does not wait
   for (auto f = formlar.begin(); f != formlar.end();) {
-    const std::array<std::wstring, 3> a = formAlani(*f);
-    if (isAlanlari(1, a, 0)[1] == IS_BITTI && !a[1].empty()) formBosalt(f->second);
+    if (!f->second.metin.empty() && formIsi(*f)[1] == IS_BITTI) formBosalt(f->second);
     if (f->second.kime.empty() && f->second.metin.empty() && f->second.soz.empty()) f = formlar.erase(f);
     else ++f;
   }
@@ -82,26 +93,51 @@ static void formVerilen() { // what was given to a job, and is done, does not wa
 static bool konusmaAdresi() { // nothing stands in the form but the address of its conversation: nobody has written it
   return ozRenk == 1 && !odaForm.empty() && ozAlan[1] && !GetWindowTextLengthW(ozAlan[1]);
 }
-static void formGec(const std::wstring& yeni, const std::wstring& ad) { // the only way in which another form comes to stand in the fields: recipient, text and the line below the button change together
+static std::wstring odaninSozu() { // what can stand below the button and belongs to the room, or is said for a moment: it stays with no form
+  std::wstring y = odaSusSon + L"\n" + odaHesapSoz + L"\n" + odaBaskaSoz + L"\n" + D(L"Mesaj kopyalandı.") + L"\n" + D(L"Kopyalanamadı; yeniden dene.");
+  for (int r = 0; r < 4; r++) y += L"\n" + isHaberYazi(r);
+  return y;
+}
+static void formGec(const std::wstring& yeni, const std::wstring& ad) { // the only way in which another form comes to stand in the fields, that of the account in the box: recipient, text and what the last press was answered with change together
   if (!ozAlan[0] || !ozAlan[1]) return;
-  if (yeni != odaForm) {
-    FormYazi e{odaForm.empty() ? alanHam(ozAlan[0]) : std::wstring(), alanHam(ozAlan[1]), odaFormAd, odaSekme ? std::wstring() : odaDurumYazi}, f;
-    if (!e.kime.empty() || !e.metin.empty() || !e.soz.empty()) formlar[odaForm] = std::move(e);
-    if (const auto s = formlar.find(yeni); s != formlar.end()) {
+  const FormAd eski{formHesap, odaForm}, bu{hesapNo(), yeni};
+  if (bu != eski) {
+    const std::wstring duran = odaSekme ? std::wstring() : odaDurumYazi;
+    FormYazi e{odaForm.empty() ? alanHam(ozAlan[0]) : std::wstring(), alanHam(ozAlan[1]), odaFormAd, L""}, f;
+    satirKat(e.soz, duran, odaninSozu());
+    if (odaForm.empty()) e.bag = std::exchange(kimeBag, KimeBag{});
+    if (!e.kime.empty() || !e.metin.empty() || !e.soz.empty()) formlar[eski] = std::move(e);
+    if (const auto s = formlar.find(bu); s != formlar.end()) {
       f = std::move(s->second);
       formlar.erase(s);
     }
-    odaForm = yeni;
+    formHesap = bu.first;
+    odaForm = bu.second;
     odaFormAd = f.ad;
+    if (yeni.empty()) kimeBag = f.bag;
     formKuruluyor = true;
     SetWindowTextW(ozAlan[0], yeni.empty() ? f.kime.c_str() : yeni == FORM_YOK ? L"" : yeni.c_str());
     SetWindowTextW(ozAlan[1], f.metin.c_str()); // Windows forgets with it what undo could bring back
     SendMessageW(ozAlan[1], EM_SETSEL, 0x7FFFFFFF, 0x7FFFFFFF); // to go on writing
     formKuruluyor = false;
-    for (int i = 0; i < 2; i++) isAlan(1, i, alanHam(ozAlan[i]), -1);
-    if (!odaSekme) {
+    for (int i = 0; i < 2; i++) {
+      std::wstring a = alanHam(ozAlan[i]);
+      isAlan(1, i, a, -1);
+      sil(a);
+    }
+    if (!odaSekme) { // of the form, and below it what is true of the room now
       odaDurumYazi = f.soz;
       odaIsSozu();
+      std::wstring kalan;
+      satirKat(kalan, odaBaskaSoz);
+      for (size_t a = 0; a < kalan.size();) {
+        const size_t j = std::min(kalan.find(L'\n', a), kalan.size());
+        if (satirVar(duran, kalan.substr(a, j - a))) odaSatirEkle(kalan.substr(a, j - a));
+        a = j + 1;
+      }
+      if (odaSustu && satirVar(duran, odaSusSon)) odaSatirEkle(odaSusSon);
+      if (hesapOnce >= 0) odaSatirEkle(odaHesapSoz);
+      odaKalanSoz();
     }
     formBosalt(f);
   }
@@ -116,13 +152,15 @@ static void mesajSatirlari() { // the rows of the people. Whoever has a text tha
   odaListeSil();
   odaAcikSatir = -1;
   mesajKisi = mesajKisileri(mesajlar.l, _time64(nullptr) * 1000);
-  std::map<std::wstring, std::pair<std::wstring, std::wstring>> taslak; // address: text, name
+  std::map<std::wstring, std::pair<const std::wstring*, const std::wstring*>> taslak; // address: text, name. No copies: they would stay in the memory
   for (const auto& f : formlar)
-    if (!f.first.empty() && !f.second.metin.empty()) taslak[f.first] = {f.second.metin, f.second.ad};
-  if (!odaForm.empty() && ozAlan[1] && GetWindowTextLengthW(ozAlan[1])) taslak[odaForm] = {alanHam(ozAlan[1]), odaFormAd};
+    if (f.first.first == formHesap && !f.first.second.empty() && !f.second.metin.empty()) taslak[f.first.second] = {&f.second.metin, &f.second.ad};
+  std::wstring burada = odaForm.empty() ? std::wstring() : alanHam(ozAlan[1]);
+  Silen buradaSil(burada);
+  if (!burada.empty()) taslak[odaForm] = {&burada, &odaFormAd};
   for (const auto& t : taslak)
     if (t.first != FORM_YOK && std::none_of(mesajKisi.begin(), mesajKisi.end(), [&](const MesajKisi& k) { return genis(k.jj) == t.first; }))
-      mesajKisi.insert(mesajKisi.begin(), {dar(t.first), dar(t.first), t.second.second, {}, 0}); // of whom nothing was read
+      mesajKisi.insert(mesajKisi.begin(), {dar(t.first), dar(t.first), *t.second.second, {}, 0}); // of whom nothing was read
   for (const MesajKisi& k : mesajKisi) {
     const Mesaj* son = k.l.empty() ? nullptr : &mesajlar.l[k.l.back()];
     OdaSatir r{mesajKim(k), L"", son ? mesajAni(son->zaman, false) : std::wstring(), 0.f, false};
@@ -135,14 +173,13 @@ static void mesajSatirlari() { // the rows of the people. Whoever has a text tha
       r.taslak = true;
       r.giden = false;
       sil(r.metin);
-      r.metin = t->second.first.substr(0, 240);
+      r.metin.assign(*t->second.first, 0, 240);
     }
     if (!mesajYeri.hesap) // the counter knows the box of the first account only
       for (size_t i : k.l) r.yeni += !mesajlar.l[i].giden && !kutuOkunduMu(mesajlar.l[i].zarf);
     if (r.yeni) r.sag = yerKoy(D(L"{1} yeni"), std::to_wstring(r.yeni)) + L"   \u00B7   " + r.sag;
-    odaSatirlar.push_back(r);
+    odaSatirlar.push_back(std::move(r));
   }
-  for (auto& t : taslak) sil(t.second.first);
 }
 static void konusmaOlc(int kadar) { // the places of the texts, for the present width: from the newest one up, until so much of the conversation has its place
   if (!konusmaAcik() || !odaDC || !konusmaKalan || konusmaBoy >= kadar) return;
@@ -174,10 +211,21 @@ static RECT balonYeri(const Balon& b) {
   const bool giden = mesajlar.l[b.i].giden;
   return RECT{giden ? odaCiktiYeri.right - b.en : odaCiktiYeri.left, y, giden ? odaCiktiYeri.right : odaCiktiYeri.left + b.en, y + b.boy};
 }
-static std::wstring mesajUyari() { // what the reading left out, and whether answers can arrive: true as long as this reading stands there. Above an open conversation, else below the button
+static std::wstring mesajBosNeden; // why nothing that was read stands here: the messages were closed, or a reading that nobody asked for has failed. Until one succeeds
+static void mesajBosTemiz() { mesajBosNeden.clear(); }
+static std::wstring baskaHesapSozu() { // a text that was written with another account is not seen here
   std::wstring y;
+  for (const auto& f : formlar)
+    if (f.first.first != formHesap && !f.second.metin.empty() && y.find(hesapSoz(f.first.first)) == std::wstring::npos) y += (y.empty() ? L"" : L", ") + hesapSoz(f.first.first);
+  return y.empty() ? y : yerKoy(D(L"Göndermediğin bir yazı bekliyor: {1}."), y);
+}
+static const wchar_t* mesajYokSozu();
+static std::wstring mesajUyari() { // what the reading left out, whether answers can arrive, and what waits elsewhere: true now, and said anew each time. Above an open conversation, else below the button
+  std::wstring y = baskaHesapSozu();
+  if (!mesajVar && !odaSatirlar.empty() && !mesajBosNeden.empty()) y = mesajBosNeden + (y.empty() ? L"" : L"\n") + y; // the rows of what was not sent stand in its place
   if (mesajVar)
-    for (const std::wstring& s : {mesajlar.dahaVar && !mesajlar.l.empty() ? std::wstring(D(L"Her şey okunamadı; daha fazla mesaj olabilir.")) : std::wstring(),
+    for (const std::wstring& s : {mesajlar.l.empty() && !odaSatirlar.empty() && !konusmaAcik() ? std::wstring(mesajYokSozu()) : std::wstring(), // else it stands in place of the rows, or of the texts
+                                  mesajlar.dahaVar && !mesajlar.l.empty() ? std::wstring(D(L"Her şey okunamadı; daha fazla mesaj olabilir.")) : std::wstring(),
                                   mesajlar.gidenEksik ? std::wstring(D(L"Gönderdiklerinin bir kısmı ya da tamamı okunamadı.")) : std::wstring(), kutuSozu(mesajlar.kutu)})
       if (!s.empty()) y += (y.empty() ? L"" : L"\n") + s;
   return y;
@@ -311,8 +359,8 @@ static void mesajKutuGoster(const std::wstring& yazi) { // where the list stands
   ShowWindow(ozCikti, yazi.empty() ? SW_HIDE : SW_SHOWNA);
 }
 static void mesajBosGoster() {
-  mesajKutuGoster(!odaSatirlar.empty() ? L"" : mesajVar ? mesajYokSozu() : odaBosSoz());
-  if (odaSatirlar.empty() && !mesajVar) odaBosYaz(); // it follows the network (odaBosBak)
+  mesajKutuGoster(!odaSatirlar.empty() ? L"" : mesajVar ? mesajYokSozu() : mesajBosNeden.empty() ? odaBosSoz() : mesajBosNeden.c_str());
+  if (odaSatirlar.empty() && !mesajVar && mesajBosNeden.empty()) odaBosYaz(); // it follows the network (odaBosBak)
 }
 static void konusmaKapat() {
   formGec(L"", L"");
@@ -328,10 +376,22 @@ static void mesajYenidenAc(const std::wstring& form) { // the rows were made aga
 static void formDon(bool kutu) { // the room is made, and its fields stand as they were left
   if (ozRenk != 1) return;
   if (kutu) formGec(L"", L"");
+  formGec(odaForm, std::wstring(odaFormAd)); // that of the account in the box
   const std::wstring form = odaForm;
   mesajSatirlari();
   mesajBosGoster();
   mesajYenidenAc(form);
+}
+static void formHesapGec() { // another account stands in the box: what was written with the one before waits
+  if (ozRenk != 1 || formKalir || !ozAlan[1] || hesapNo() == formHesap) return;
+  satirCikar(odaDurumYazi, odaHesapSoz);
+  odaHesapSoz.clear();
+  const std::wstring form = odaForm;
+  formGec(form, std::wstring(odaFormAd));
+  mesajSatirlari();
+  mesajBosGoster();
+  mesajYenidenAc(form);
+  odaYenile();
 }
 static std::string mesajAcikKim() { return konusmaAcik() ? mesajKisi[odaAcikSatir].kisi : std::string(); }
 static void mesajListeKur(const std::string& c, const KasaYeri& yer) { // the answer to a reading
@@ -381,6 +441,7 @@ static void mesajListeKur(const std::string& c, const KasaYeri& yer) { // the an
   if (oldu) {
     mesajlar = std::move(o);
     mesajVar = true;
+    mesajBosNeden.clear();
     mesajYeri = yer;
     if (mesajlar.enCok) mesajEnCok = mesajlar.enCok;
     if (!yer.hesap) {
@@ -399,7 +460,7 @@ static void mesajListeKur(const std::string& c, const KasaYeri& yer) { // the an
   }
   mesajSatirlari();
   if (!odaSatirlar.empty()) { // texts that were not sent keep their rows
-    if (!yazi.empty() && odaDurumYazi.find(yazi) == std::wstring::npos) odaDurumYazi += (odaDurumYazi.empty() ? L"" : L"\n") + yazi;
+    if (!oldu && !yazi.empty() && odaDurumYazi.find(yazi) == std::wstring::npos) odaDurumYazi += (odaDurumYazi.empty() ? L"" : L"\n") + yazi;
     yazi.clear();
   }
   mesajKutuGoster(yazi);
@@ -407,7 +468,9 @@ static void mesajListeKur(const std::string& c, const KasaYeri& yer) { // the an
 }
 static void mesajEkle(const std::string& jj, const std::string& metin, const KasaYeri& yer) { // the own message, at once. A later reading brings its copy, and takes the place of all of this
   const MesajGitti g = sonGiden;
-  if (!mesajVar || !(mesajYeri == yer) || !tamAdres(g.alici) || !jj1Dogru(jj)) return;
+  if (!mesajVar || !(mesajYeri == yer)) return;
+  if (!g.kutu.empty() && g.kutu != "bilinmiyor") mesajlar.kutu = g.kutu; // it was announced with it, or could not be
+  if (!tamAdres(g.alici) || !jj1Dogru(jj)) return;
   Mesaj m;
   m.id = g.id.empty() ? "?" + std::to_string(g.zaman) : g.id;
   m.kisi = g.alici;
@@ -436,7 +499,7 @@ static std::string mesajDurumu() { // for the log of the check build: numbers an
   for (const OdaSatir& r : odaSatirlar) yeni += r.yeni;
   wchar_t kutu[300] = L"";
   if (ozCikti && IsWindowVisible(ozCikti)) GetWindowTextW(ozCikti, kutu, 300);
-  std::string s = "mesaj odasi: " + std::to_string(mesajlar.l.size()) + " mesaj, " + std::to_string(mesajKisi.size()) + " kisi, " + std::to_string(yeni) + " yeni, acik " + (konusmaAcik() ? std::to_string(mesajKisi[odaAcikSatir].l.size()) : "-") + "; kutu: " + dar(kutu) + "; durum: " + dar(odaDurumYazi) + (mesajUyari().empty() || odaDurumYazi.empty() ? "" : " ") + dar(mesajUyari());
+  std::string s = "mesaj odasi: " + std::to_string(mesajlar.l.size()) + " mesaj, " + std::to_string(mesajKisi.size()) + " kisi, " + std::to_string(yeni) + " yeni, acik " + (konusmaAcik() ? std::to_string(mesajKisi[odaAcikSatir].l.size()) : "-") + "; kutu: " + dar(kutu) + "; durum: " + dar(odaAltYazi()) + (konusmaAcik() ? (odaAltYazi().empty() || mesajUyari().empty() ? "" : " ") + dar(mesajUyari()) : "");
   for (char& c : s)
     if (c == '\r' || c == '\n') c = ' ';
   return s;

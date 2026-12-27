@@ -225,12 +225,11 @@ static void isHaberi(int renk) {
 static bool odaYazili() { // a text or a password that is lost with the room
   for (HWND a : {ozAlan[0], ozAlan[1], ozAlan[2], ozParola})
     if (a && GetWindowTextLengthW(a) && !(a == ozAlan[0] && konusmaAdresi())) return true;
-  return ozRenk == 1 && formYazili();
+  return ozRenk == 1 && formYazili(-1);
 }
+static bool odaMesgul() { return beklenen > 0 || !IsWindowEnabled(ozPencere) || (odaGorulmedi && !odaDurumYazi.empty()); } // work, a question, a result nobody has seen
 static bool odaDolu() { // something would be lost if another room took its place
-  if (!ozPencere || odaSonuyor) return false;
-  if (beklenen > 0 || !IsWindowEnabled(ozPencere) || (odaGorulmedi && !odaDurumYazi.empty())) return true; // work, a question, a result nobody has seen
-  return odaYazili();
+  return ozPencere && !odaSonuyor && (odaMesgul() || odaYazili());
 }
 static HWND odaUstu() { // the window that takes the keys: the question that stands open over the room, or the room
   HWND on = ozPencere;
@@ -292,7 +291,7 @@ static void haberAc(const Haber& h) {
   }
   if (odaDolu() || (burasi && !baskaHesap)) { // what is written there stays
     if (!burasi) odaBaska |= 1 << h.oda;
-    else if ((h.kutu & 3) && !baskaHesap && !odaDolu()) odaKutuBasa();
+    else if ((h.kutu & 3) && !baskaHesap && !(h.oda == 1 ? odaMesgul() || GetWindowTextLengthW(ozParola) : odaDolu())) odaKutuBasa();
     if ((h.kutu & 3) && hesapNo()) odaAnaKutu = true;
     if (!burasi || baskaHesap) odaYenile();
     return odaOne();
