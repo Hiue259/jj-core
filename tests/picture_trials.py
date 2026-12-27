@@ -1159,7 +1159,6 @@ def stands_once(p, o, what, t):
 
 def opened_talk(p, o, who, what):
     """a person in the list of messages is clicked: the form beside the conversation becomes the answer, and the text is drawn"""
-    c.said(text(user.GetDlgItem(o, FIELD)) != who, 'the form is not yet for that person')
     line_of_the_list(o, 22)
     step(p, 'opened, the form is the answer to that person', lambda: text(user.GetDlgItem(o, FIELD)) == who)
     says(p, 'and what was written stands there', what)

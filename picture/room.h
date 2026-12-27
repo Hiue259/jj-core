@@ -1674,7 +1674,10 @@ static bool hareketSatiri(const std::vector<std::wstring>& p, OdaSatir& r) {
 static KasaYeri odaListeYer; // the list on the left was read there
 static int odaListeNo = 0;
 static void odaListeKur(const std::string& komut, const std::string& c, const KasaYeri& yer) {
-  if (komut == "msg-read") return mesajListeKur(c, yer);
+  if (komut == "msg-read") {
+    mesajListeKur(c, yer);
+    return konusmaBagla();
+  }
   const int no = ++odaListeNo, oda = odaNo;
   odaListeYer = yer;
   odaListeSil();

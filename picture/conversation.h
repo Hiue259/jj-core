@@ -314,7 +314,6 @@ static void mesajListeKur(const std::string& c, const KasaYeri& yer) { // the an
     ShowWindow(ozCikti, yazi.empty() ? SW_HIDE : SW_SHOWNA);
   }
   mesajYenidenAc(kim);
-  konusmaBagla();
 }
 static void mesajEkle(const std::string& jj, const std::string& metin, const KasaYeri& yer) { // the own message, at once. A later reading brings its copy, and takes the place of all of this
   const MesajGitti g = sonGiden;
