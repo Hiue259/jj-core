@@ -1045,18 +1045,18 @@ mod tests {
         assert_eq!([(300, 1), (300, 4), (300, 26), (300, 256), (300, 257), (900, 50)].map(|(i, n)| workers(s(i), n)), [(1, true), (1, true), (7, true), (64, true), (64, false), (5, true)]);
         let own = Stub::new(100, 0);
         let others: Vec<Stub> = (0..25).map(|_| Stub::new(100, 0).friend(&own)).collect();
-        others[3].is(|s| s.hangs = Some("/site-proof/"));
+        for n in &others[3..7] { n.is(|s| s.hangs = Some("/site-proof/")); }
         others[7].is(|s| s.slow = 1200 * TIMES);
         let mut d = prober(&std::iter::once(&own).chain(&others).collect::<Vec<_>>(), 1);
         (d.mail_wait, d.kind, d.workers) = (1, 1, workers(s(300), 26).0);
         for round in 0..2 {
             let begin = Instant::now();
             assert_eq!(next_round(&mut d), [""; 0]);
-            // one after the other they would take longer than these two together
-            assert!(begin.elapsed() < s(60), "{:?}", begin.elapsed());
+            // one after the other the four that hang would take this long already
+            assert!(begin.elapsed() < 4 * ends_of()[3].all, "{:?}", begin.elapsed());
             let t = own.got();
             own.is(|s| s.mined += 1);
-            for (i, n) in others.iter().enumerate() { assert_eq!(["mesaj", "site", "mail", "isim"].map(|w| says(&t[0], n, w)), [Some(true), Some(i != 3), (round > 0).then_some(true), Some(true)], "round {round}, {i}"); }
+            for (i, n) in others.iter().enumerate() { assert_eq!(["mesaj", "site", "mail", "isim"].map(|w| says(&t[0], n, w)), [Some(true), Some(!(3..7).contains(&i)), (round > 0).then_some(true), Some(true)], "round {round}, {i}"); }
         }
     }
     #[test]
@@ -1098,7 +1098,7 @@ mod tests {
         twin.is(|s| s.names = Some(own.address.clone()));
         let mut d = prober(&[&own, &twin], 1);
         d.one_kind();
-        assert!(d.heard.iter().any(|l| l.ends_with(&format!("{}, like {}: they count as one node", own.address, own.url))), "{:?}", d.heard);
+        assert!(d.heard.iter().any(|l| l.starts_with("WARNING: ") && l.ends_with(&format!("{}, like {}: they count as one node", own.address, own.url))), "{:?}", d.heard);
         std::fs::remove_dir_all(&dir).unwrap();
     }
     /// The list of a prober's nodes may be as long as the rules allow, and an own node whose answer is cut is named with the reason
@@ -1177,7 +1177,8 @@ mod tests {
         assert_eq!(says(&b.got()[0], &odd, "mesaj"), Some(true), "the other entry of this node did it");
         for n in [&a, &b] { n.is(|s| s.mined += 1); }
         twin.is(|s| s.floods = Some("/envelope"));
-        next_round(&mut d);
+        let l = next_round(&mut d);
+        assert!(l.iter().any(|l| l.starts_with("not measured") && l.contains(&format!("{} mesaj", twin.url))), "the first cut of this one: {l:?}");
         assert_eq!(says(&b.got()[0], &odd, "mesaj"), Some(false));
     }
     /// What the chain makes of it: who serves a part and lets the rest be cut loses the kind, and who is cut now and then loses nothing
