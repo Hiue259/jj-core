@@ -113,17 +113,15 @@ impl Write for Late {
     fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { std::thread::sleep(std::mem::take(&mut self.1)); self.0.write(b) }
     fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
 }
-/// A peer that is slow in each part of an exchange, but within the time of that part, and names one block after the other that it then gives a little at a time. It
-/// is the only peer, so no pause helps. The thread for the tips has 6 s for a block, the one for the votes 10 s for list and blocks together; with an end for each
-/// part alone it is 9 s for each request. That no request is over sooner than it can be is what a slow computer cannot change, so one that was is enough
-#[test]
-fn a_peer_that_gives_its_block_slowly_does_not_hold_the_node() {
+/// A peer for the node to ask. Before the upgrade answer and before its handshake message it waits for `wait`. `answer`: what it says to a path, and how many milliseconds pass
+/// after each 100 bytes of it (0: all at once; nothing to say: 404). `over`: each request that has ended, with its beginning and its end
+fn peer(wait: Duration, answer: impl Fn(&str) -> (String, u64) + Send + Sync + 'static) -> (String, std::sync::mpsc::Receiver<(String, Instant, Instant)>) {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
-    let (tell, told) = std::sync::mpsc::channel::<(String, Duration)>();
-    let local = std::sync::Arc::new(p2p::Local::new(&Identity::new_(), [8; 32], "0"));
-    std::thread::spawn(move || for mut c in l.incoming().flatten() { let (tell, local) = (tell.clone(), local.clone()); std::thread::spawn(move || {
-        let (begin, wait) = (Instant::now(), Duration::from_millis(1500));
+    let (tell, over) = std::sync::mpsc::channel();
+    let (local, answer) = (std::sync::Arc::new(p2p::Local::new(&Identity::new_(), [8; 32], "0")), std::sync::Arc::new(answer));
+    std::thread::spawn(move || for mut c in l.incoming().flatten() { let (tell, local, answer) = (tell.clone(), local.clone(), answer.clone()); std::thread::spawn(move || {
+        let begin = Instant::now();
         let (mut head, mut one) = (Vec::new(), [0u8; 1]);
         while !head.ends_with(b"\r\n\r\n") { if c.read(&mut one).unwrap_or(0) == 0 { return; } head.push(one[0]); }
         std::thread::sleep(wait);
@@ -132,27 +130,69 @@ fn a_peer_that_gives_its_block_slowly_does_not_hold_the_node() {
         let Ok((mut ch, _)) = p2p::respond(&mut c, &local) else { return };
         let Ok(q) = ch.recv_message(&mut c, 1 << 16, Instant::now() + Duration::from_secs(5)) else { return };
         let path = String::from_utf8_lossy(&q).split(' ').nth(1).unwrap_or("").to_string();
-        let new = |first: &str| { static N: AtomicU16 = AtomicU16::new(0); format!("{first}{:063x}", N.fetch_add(1, Ordering::SeqCst)) };
-        let (body, pause) = match &path[..] {
-            "/tip" => (format!("{{\"tepe\":\"{}\",\"yukseklik\":1}}", new("a")), 0),
-            p if p.starts_with("/finality-votes") => (format!("[{{\"ozet\":\"{}\",\"yukseklik\":1,\"imzalar\":[]}}]", new("b")), 0),
-            p if p.starts_with("/block/") => (format!("{{\"x\":\"{}\"}}", "x".repeat(20_000)), 200),
-            // the rules above all: whoever has other ones is no peer
-            _ => (String::new(), 0),
-        };
+        // the rules above all are not there: whoever has other ones is no peer
+        let (body, pause) = answer(&path);
         let mut sealed = Vec::new();
         ch.send_message(&mut sealed, format!("HTTP/1.1 {}\r\ncontent-length: {}\r\n\r\n{body}", if body.is_empty() { "404 Status" } else { "200 OK" }, body.len()).as_bytes()).unwrap();
         for p in sealed.chunks(if pause > 0 { 100 } else { 1 << 20 }) { if c.0.write_all(p).is_err() { break; } std::thread::sleep(Duration::from_millis(pause)); }
-        if let Some(h) = path.strip_prefix("/block/") { let _ = tell.send((h.to_string(), begin.elapsed())); }
+        let _ = tell.send((path, begin, Instant::now()));
     }); });
+    (url, over)
+}
+/// A hash that was not there before, beginning with `first`
+fn new(first: &str) -> String { static N: AtomicU16 = AtomicU16::new(0); format!("{first}{:063x}", N.fetch_add(1, Ordering::SeqCst)) }
+fn slow_block() -> (String, u64) { (format!("{{\"x\":\"{}\"}}", "x".repeat(20_000)), 200) }
+/// A peer that is slow in each part of an exchange, but within the time of that part, and names one block after the other that it then gives a little at a time. It
+/// is the only peer, so no pause helps. The thread for the tips has 6 s for a block, the one for the votes 10 s for list and blocks together; with an end for each
+/// part alone it is 9 s for each request. That no request is over sooner than it can be is what a slow computer cannot change, so one that was is enough
+#[test]
+fn a_peer_that_gives_its_block_slowly_does_not_hold_the_node() {
+    let (url, over) = peer(Duration::from_millis(1500), |path| match path {
+        "/tip" => (format!("{{\"tepe\":\"{}\",\"yukseklik\":1}}", new("a")), 0),
+        p if p.starts_with("/finality-votes") => (format!("[{{\"ozet\":\"{}\",\"yukseklik\":1,\"imzalar\":[]}}]", new("b")), 0),
+        p if p.starts_with("/block/") => slow_block(),
+        _ => (String::new(), 0),
+    });
     let n = node_with(&["--peers", &url]);
-    let (end, mut seen, mut quick) = (Instant::now() + Duration::from_secs(90), std::collections::HashSet::new(), [false; 2]);
-    let mut all = Vec::new();
+    let (end, mut seen, mut quick) = (Instant::now() + Duration::from_secs(180), std::collections::HashSet::new(), [false; 2]);
+    let (mut all, mut list) = (Vec::new(), Instant::now());
     while quick != [true; 2] {
-        let Ok((h, took)) = told.recv_timeout(end.saturating_duration_since(Instant::now())) else { panic!("{quick:?} {all:?}\n{}", n.said()) };
+        let Ok((path, from, to)) = over.recv_timeout(end.saturating_duration_since(Instant::now())) else { panic!("{quick:?} {all:?}\n{}", n.said()) };
+        if path.starts_with("/finality-votes") { list = from; }
         // a block that was not here in time is asked for again, by a thread of its own that may wait
-        if seen.insert(h.clone()) { quick[h.starts_with('b') as usize] |= took < Duration::from_millis(8_500); all.push((h[..1].to_string(), took)); }
+        let Some(h) = path.strip_prefix("/block/").filter(|h| seen.insert(h.to_string())) else { continue };
+        let took = to - from;
+        if h.starts_with('a') { quick[0] |= took < Duration::from_millis(7_500); } else { quick[1] |= took < Duration::from_millis(8_500) && to - list < Duration::from_secs(11); }
+        all.push((h[..1].to_string(), took, to - list));
     }
+}
+/// Beside a quick peer that gives votes, a slow one is not asked for them again for a minute
+#[test]
+fn a_slow_peer_for_votes_rests_beside_a_quick_one() {
+    let votes = |path: &str| -> String {
+        if !path.starts_with("/finality-votes") { return String::new(); }
+        let (hash, who) = (new("c"), jj_core::wallet::account_from_seed([3; 32]));
+        format!("[{{\"ozet\":\"{hash}\",\"yukseklik\":1,\"imzalar\":[{{\"adres\":\"{}\",\"imza\":\"{}\"}}]}}]", who.address, who.sign_(format!("kilit|{hash}").as_bytes()))
+    };
+    let (slow, over) = peer(Duration::from_millis(1500), move |p| if p.starts_with("/block/") { slow_block() } else { (votes(p), 0) });
+    let (quick, over2) = peer(Duration::ZERO, move |p| (votes(p), 0));
+    let n = node_with(&["--peers", &format!("{slow},{quick}")]);
+    let lists = |l: &std::sync::mpsc::Receiver<(String, Instant, Instant)>| l.try_iter().filter(|x| x.0.starts_with("/finality-votes")).count();
+    // each has been asked once: from here on the slow one rests, for what is left of its minute
+    let (t, mut had) = (Instant::now(), [0; 2]);
+    let mut blocks = 0;
+    while had[1] == 0 || blocks == 0 {
+        assert!(t.elapsed() < Duration::from_secs(120), "{had:?} {blocks}\n{}", n.said());
+        for x in over.try_iter() { had[0] += x.0.starts_with("/finality-votes") as usize; blocks += x.0.starts_with("/block/c") as usize; }
+        had[1] += lists(&over2);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // a list that it was asked for just before the quick one gave its first votes
+    std::thread::sleep(Duration::from_secs(12));
+    let _ = (lists(&over), lists(&over2));
+    std::thread::sleep(Duration::from_secs(25));
+    let l = (lists(&over), lists(&over2));
+    assert!(l.0 == 0 && l.1 >= 4, "{l:?}\n{}", n.said());
 }
 #[test]
 fn a_plain_request_that_comes_slowly_does_not_keep_its_connection() {
