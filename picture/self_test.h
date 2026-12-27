@@ -5177,7 +5177,8 @@ static int kendiniDene(const std::wstring& yol) {
             soruYalniz &= odaAltYazi() == kimeBag.soz;
             odaDurumYazi = genisMetin(gonderiSozu("", true));
             g.MeasureString(gorunen(odaAltYazi()).c_str(), -1, &f, Gdiplus::RectF(0, 0, y.Width, 5000), &o);
-            if (std::count(odaAltYazi().begin(), odaAltYazi().end(), L'\n') != 4 || o.Height > y.Height + 1) uyariOlmaz += " " + std::to_string(e[0]) + "@" + std::to_string(e[2]) + " " + std::to_string((int)o.Height) + ">" + std::to_string((int)y.Height);
+            const std::wstring alt = odaAltYazi();
+            if (std::count(alt.begin(), alt.end(), L'\n') != 4 || o.Height > y.Height + 1) uyariOlmaz += " " + std::to_string(e[0]) + "@" + std::to_string(e[2]) + " " + std::to_string((int)o.Height) + ">" + std::to_string((int)y.Height);
             odaAcikSatir = 0; // no more than is drawn: the image of the room does not have this size
             konusma.clear();
             konusmaKay = konusmaBoy = 0;
