@@ -250,7 +250,7 @@ final, in no block yet). It needs no password. JJ that come back without a trans
 out, are in no block and are not listed, so the lines need not add up to the balance.
 
 **Names that were begun.** Buying a name takes two transactions: a commitment with a deposit, and a few blocks later the name itself. A node that
-does not answer in between is asked again for 30 seconds. If the wallet stops before the second one, `name-register <name> --finish` goes on from there. It never sends a commitment, so it locks no deposit, and never renews a
+does not answer in between is asked again for 30 seconds, and one that says that it is still opening for five minutes; all these times together have an end after ten minutes. If the wallet stops before the second one, `name-register <name> --finish` goes on from there. It never sends a commitment, so it locks no deposit, and never renews a
 name. `jjnet names-unfinished` lists such purchases with their account and the height of the commitment, and says for each what the chain shows now:
 it can be finished (and for how many blocks), it still waits, its deposit is burned, somebody else has the name (and whether the deposit comes back),
 or another run of the wallet is finishing it at this moment. If the node cannot tell, the list says "not known" and why. The list needs no password
