@@ -224,7 +224,7 @@ static void isHaberi(int renk) {
 }
 static bool odaYazili() { // a text or a password that is lost with the room
   for (HWND a : {ozAlan[0], ozAlan[1], ozAlan[2], ozParola})
-    if (a && GetWindowTextLengthW(a)) return true;
+    if (a && GetWindowTextLengthW(a) && !(a == ozAlan[0] && konusmaAdresi())) return true;
   return false;
 }
 static bool odaDolu() { // something would be lost if another room took its place

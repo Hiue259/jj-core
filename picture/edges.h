@@ -43,6 +43,7 @@ static void taslakAl() { // the room is left for another one
   const HWND odak = GetFocus();
   for (int i = 0; i < 3; i++) {
     if (!ozAlan[i]) continue;
+    if (!i && konusmaAdresi()) continue; // nobody has written that
     t.alan[i] = alanHam(ozAlan[i]);
     t.var |= !t.alan[i].empty();
     if (ozAlan[i] != (odak ? odak : odaOdakTut)) continue;
@@ -80,7 +81,7 @@ static bool taslakKoy() { // a room is made: what waited there stands in it agai
 static bool odadaBekler(int r) { // something was written in this room and not sent
   std::array<std::wstring, 3> a;
   if (ozPencere && ozRenk == r)
-    for (int i = 0; i < 3; i++) a[i] = alanHam(ozAlan[i]);
+    for (int i = konusmaAdresi(); i < 3; i++) a[i] = alanHam(ozAlan[i]);
   return isBekler(r, a, ozPencere && ozRenk == r ? odaSekme : 0) || isBekler(r, odaTaslak[r].alan, odaTaslak[r].sekme);
 }
 static bool yaziBekler() { // and would be gone with the program

@@ -234,6 +234,7 @@ static bool kutuOkunduMu(const std::string& zarf) {
   std::lock_guard<std::mutex> k(kutuKilit);
   return kutuOkunan[0].count(kutuIz(zarf)) != 0;
 }
+static std::set<uint64_t> kutuOdada; // those that stand in the room by now (with the lock held)
 static void kutuZarf(const std::vector<std::pair<std::string, long long>>& l, bool okundu) { // messages one by one: they stand in the room and are no news any more; okundu: they were read, too. Beside each the time it was signed with
   const long long gun = _time64(nullptr) / 86400;
   std::lock_guard<std::mutex> k(kutuKilit);
@@ -241,11 +242,14 @@ static void kutuZarf(const std::vector<std::pair<std::string, long long>>& l, bo
     if (z.first.empty()) continue;
     const uint64_t iz = kutuIz(z.first);
     kutuBilinen[0].insert(iz);
+    kutuOdada.insert(iz);
     if (okundu) kutuOkunan[0][iz] = z.second > 0 ? std::min(z.second / 86400000, gun) : gun;
   }
   if (okundu && !l.empty()) kutuYaz();
   kutuSay();
-  if (ana) PostMessageW(ana, WM_APP + 12, 0, 1); // its notice goes
+  bool hepsi = !l.empty(); // its notice goes, unless it was given for one that does not stand here
+  for (const auto& v : kutuVar[0]) hepsi &= kutuOkunan[0].count(v.first) || kutuOdada.count(v.first);
+  if (ana && hepsi) PostMessageW(ana, WM_APP + 12, 0, 1);
 }
 static bool kutuGetir(const char* yol, const std::string& etiket, long long gun, std::map<uint64_t, long long>& out) {
   const std::string c = agIstek(L"GET", yolu(ham(yol + etiket)), "");
@@ -545,7 +549,7 @@ cuzdanKomutu(const std::vector<std::string>& kalan, const std::string& parola, D
     kod = 1;
     if (belirsiz) *belirsiz = true;
     y = D("HATA: Cüzdan programı sonucu söylemedi.");
-  }
+  } else if (kod && kod != 999 && kalan[0] == "msg-send" && belirsiz) *belirsiz = true; // it ran and gave no answer of its own: whatever else it says, that is not known (999: it was never started)
   return y;
 }
 // makes a wallet from a file with the 24 words; if kasa is not empty, there instead of the usual place
@@ -938,6 +942,8 @@ struct KimeBag {
 };
 static KimeBag kimeBag;
 static const std::wstring& odaDurumBu();
+static bool konusmaBaska(const std::vector<std::string>& giden); // conversation.h
+static void konusmaBagla();
 static void mesajEkle(const std::string& jj, const std::string& metin, const KasaYeri& yer);
 static void odaIsSozuAlta(int sekme);
 static bool kimeBagTutar(const std::string& yazilan, const KasaYeri& yer) { // the address of this name stands on the screen, for this place
@@ -1245,6 +1251,7 @@ static void ozCalistir(int i) {
     }
     kalan.push_back(v);
   }
+  const bool adres = kalan.size() > 1 && kucukYaz(kalan[1]).rfind("jj1", 0) == 0; // else a name: its address was shown and agreed to
   if ((komut == "msg-send" || komut == "mail-send") && !kimeBagla(kalan[1], yer)) {
     if (no == odaNo) odaIsSozuAlta(i);
     return;
@@ -1255,6 +1262,11 @@ static void ozCalistir(int i) {
     odaDurum(D(L"Önce kasa parolanı yaz."));
     odaIsSozuAlta(i);
     SetFocus(ozParola);
+    return;
+  }
+  if (komut == "msg-send" && adres && konusmaBaska(kalan)) { // the conversation beside the form is one with somebody else
+    odaDurum(D(L"Yine de göndermek için bir daha bas."));
+    odaIsSozuAlta(i);
     return;
   }
   const Iste iste;
@@ -1344,4 +1356,5 @@ static void ozCalistir(int i) {
   if (!kod && komut == "name-transfer") odaYineEkle({isimSade(kalan[1]), "", true, 5});
   odaBitti(no, komut, c, kod, yer, belirsiz);
   if (kod && no == odaNo) odaIsSozuAlta(i); // of the attempt before this one
+  if (no == odaNo) konusmaBagla();
 }

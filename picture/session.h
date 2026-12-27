@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------- messages that stay open for a while: the password is given once, and a process of the wallet program goes on without it
 // The picture starts the opener, a short run of jjnet: it gets the password, makes a key that can sign messages only and hands it to a second process, which has no way to the account key.
-// From then on JSON line by line (PROTOCOL.md, "Messages that stay open"): every line of ours has a number (nr), every answer says which one it is for (to); the program does one at a time.
+// From then on JSON line by line (PROTOCOL.md has a section about it from the pull request on that brings it into the wallet program): every line of ours has a number (nr), every answer says which one it is for (to); the program does one at a time.
 // Both processes belong to a job object of ours. It is closed together with the pipe, in one function (moKapat), and with the end of the picture: nothing stays that could still sign.
 // What is not known is said so: a message counts as not sent only when the program says so with a code that stands in the list of mesajGitmedi, or when it was never given to the program.
 enum MoNeden { MO_ISTEK = 1, MO_AYRILDI, MO_YER, MO_BOS, MO_SURE, MO_SAAT, MO_AG, MO_COKTU, MO_SUSTU, MO_ACILMADI }; // why a session ended
@@ -190,7 +190,7 @@ static bool moSatir(const std::string& s, ULONGLONG simdi, long long saat) {
     moBiter = jsonTam(d["biter"]);
     moBosluk = jsonTam(d["bosluk"]);
     moEnCok = jsonAdet(d["enCok"]);
-    if (!tamam || !tamAdres(moAdres) || (moKutu != "yeni" && moKutu != "eski" && moKutu != "yok") || moBiter <= saat || moBiter - saat > 3660000 || moBosluk <= 0 || moEnCok <= 0) return false;
+    if (!tamam || !tamAdres(moAdres) || (moKutu != "yeni" && moKutu != "eski" && moKutu != "yok" && moKutu != "bilinmiyor") || moBiter <= saat || moBiter - saat > 3660000 || moBosluk <= 0 || moEnCok <= 0) return false;
     moHazir = true;
     moSon = moKullanim = simdi;
     kayit("mesaj oturumu acildi");
@@ -224,7 +224,7 @@ static bool moSatir(const std::string& s, ULONGLONG simdi, long long saat) {
     i.h.gidenEksik |= d["gidenEksik"] == "true";
     i.h.dahaVar |= d["dahaVar"] == "true";
     if (const int n = jsonAdet(d["enCok"])) moEnCok = n;
-    if (const std::string k = jsonCoz(d["kutu"]); k == "yeni" || k == "eski" || k == "yok") moKutu = k;
+    if (const std::string k = jsonCoz(d["kutu"]); k == "yeni" || k == "eski" || k == "yok" || k == "bilinmiyor") moKutu = k;
     son = d["son"] == "true"; // without it a program that was stopped half way would look like a short list
     if (son) {
       h = std::move(i.h);
@@ -240,7 +240,8 @@ static bool moSatir(const std::string& s, ULONGLONG simdi, long long saat) {
   } else {
     if (d["kopya"] != "true" && d["kopya"] != "false") return false;
     h.olan = MO_KOPYA;
-    if (d["kopya"] == "true") h.id = jsonCoz(d["id"]);
+    h.id = jsonCoz(d["id"]);
+    h.kopyaBelli = d["kopya"] == "true" || h.id.empty(); // an id without a copy: the node did not say
   }
   if (son) moIsler.pop_front(); // before the room hears it: it may ask for the next thing at once
   const int nesil = moNesil;

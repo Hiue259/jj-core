@@ -1958,7 +1958,7 @@ def alive(pid):
 
 
 def session():
-    """messages that stay open: a stand-in for the wallet program, an opener that starts a second process and ends. The lines are those of PROTOCOL.md"""
+    """messages that stay open: a stand-in for the wallet program, an opener that starts a second process and ends. PROTOCOL.md has these lines from the pull request on that brings them into the wallet program"""
     make_wallet()
     py, cmd, pids, heard = work / 'opener.py', work / 'opener.cmd', work / 'pids.txt', work / 'heard.txt'
     py.write_text(f"""import json, os, subprocess, sys, time
@@ -2037,9 +2037,10 @@ def talk():
     def answer(items, **more):
         return json.dumps({'mesajlar': items, 'son': True, 'enCok': 4000, 'kutu': 'yeni', **more}) + '\n'
 
-    def run(what, code, *options, tab=1, wait=0, language='en'):
-        """what the wallet program says, and what it ends with"""
+    def run(what, code, *options, tab=1, wait=0, language='en', then=None):
+        """what the wallet program says, and what it ends with; then: what it says to a sending instead"""
         (work / 'says.txt').write_bytes(what if isinstance(what, bytes) else what.encode())
+        (work / 'then.txt').write_text(json.dumps(then) if then else '')
         heard.unlink(missing_ok=True)
         py.write_text(f"""import json, sys, time
 record = json.loads(sys.stdin.buffer.read())
@@ -2048,7 +2049,8 @@ if record['kalan'][0] in ('resolve', 'address'):
     sys.exit()
 open({str(heard)!r}, 'a').write(json.dumps(record) + '\\n')
 time.sleep({wait})
-sys.stdout.buffer.write(open({str(work / 'says.txt')!r}, 'rb').read())
+then = open({str(work / 'then.txt')!r}, 'rb').read() if record['kalan'][0] == 'msg-send' else b''
+sys.stdout.buffer.write(then or open({str(work / 'says.txt')!r}, 'rb').read())
 sys.stdout.flush()
 sys.exit({code})
 """)
@@ -2077,8 +2079,15 @@ sys.exit({code})
     check('talk: a wrong password is said in our own words', 'kutu: ERROR: Wrong keystore password.' in said and 'msg-read failed: parola' in log, said + log[-300:])
     said, _, log = run('{"hata":"secret text"}\n', 1)
     check('talk: a word that is none is neither shown nor written down', said.startswith('0 mesaj') and 'kutu: ERROR: The wallet program could not do it.' in said, said)
-    said, _, log = run(answer([item(1)], kutu='yok', dahaVar=True, gidenEksik=True), 0)
-    check('talk: what is not there is said', all(x in said for x in ('only the newest were read', 'only received messages are here', 'nobody can write to you')), said)
+    said, _, log = run(answer([item(1), item(2, 'giden')], kutu='yok', dahaVar=True, gidenEksik=True), 0)
+    check('talk: what is not there is said', all(x in said for x in ('there may be more messages', 'Some or all of what you sent could not be read.', 'nobody can write to you')), said)
+    for more in ({'dahaVar': True, 'kutu': 'bilinmiyor'}, {'gidenEksik': True}):
+        said, _, log = run(answer([], **more), 0)
+        check(f'talk: nothing was read, and {more}: not said as if there were none', 'kutu: No message could be read; there may be some.' in said and 'No messages in' not in said and 'mailbox' not in said, said)
+    said, _, log = run(answer([item(1), item(5, who='', good=False, kisi='', kisiJj='', kisiAd='', zaman=0)]), 0)
+    check('talk: one that names no sender hides nobody', said.startswith('2 mesaj, 2 kisi, 2 yeni, acik -; kutu: ; '), said)
+    said, _, log = run(answer([item(1), item(2), item(3)]), 0)
+    check('talk: three of one person', said.startswith('3 mesaj, 1 kisi, 3 yeni, '), said)
     # texts as somebody may write them: opened, they are drawn
     odd = [item(i, text=t, ago=1000 * i, name='') for i, t in enumerate(['\u202e' * 500 + 'x', 'w' * 60000, '\n' * 5000 + 'x', '\x1b[2J\x07\x00y', '\U0001f600' * 3000, 'e' + '\u0301' * 4000, '', ' ', '{"son":true}', '%s%n%x' * 50])]
     said, _, log = run(answer(odd), 0, '--satir-ac', 0, '--cevap', 1)
@@ -2092,6 +2101,21 @@ sys.exit({code})
     sent = {'tamam': True, 'alici': 'ab' * 44, 'zaman': now, 'kopya': True, 'id': '0123456789abcdef', 'kutu': 'yeni'}
     said, asked, log = run(json.dumps(sent) + '\n', 0, tab=0)
     check('talk: sent: said, and the text leaves the form', len(asked) == 1 and asked[0]['kalan'] == ['msg-send', here, 'hello there'] and asked[0]['sec'].get('as') == 'json' and 'Message sent.' in said and 'oda alanlari: 62, 0, 0 harf' in log, f'{said} {log[-300:]}')
+    # beside an open conversation
+    other = wallet('address', '1').stdout.decode().strip()
+    assert other.startswith('jj1') and other != here
+    said, asked, log = run(answer(two[:3]), 0, '--satir-ac', 0, '--sonra-yaz', 'hello there', '--sonra-bas', 1, then=sent)
+    check('talk: an answer to the open conversation goes out with one press, and stands there at once', [x['kalan'] for x in asked] == [['msg-read'], ['msg-send', here, 'hello there']] and said.startswith('4 mesaj, 2 kisi, 1 yeni, acik 3; ') and 'sonra: 0 harf; alici acik konusmanin: 1' in log, f'{said} {log[-300:]}')
+    draft = '--alan1', other, '--alan2', 'hello there', '--satir-ac', 0
+    said, asked, log = run(answer(two[:3]), 0, *draft, '--sonra-bas', 1, then=sent)
+    check('talk: a text for somebody else beside it: the first press sends nothing and says to whom it goes', [x['kalan'][0] for x in asked] == ['msg-read'] and f'does not go to the conversation on the left, but to: {other}' in said and said.endswith('press once more.') and 'sonra: 11 harf; alici acik konusmanin: 0' in log, f'{said} {log[-300:]}')
+    said, asked, log = run(answer(two[:3]), 0, *draft, '--sonra-bas', 2, then={**sent, 'alici': 'ef' * 44, 'id': 'ffff'})
+    check('talk: the second one sends it, and the empty form is then for the open conversation', [x['kalan'] for x in asked[1:]] == [['msg-send', other, 'hello there']] and 'Message sent.' in said and 'sonra: 0 harf; alici acik konusmanin: 1' in log, f'{said} {log[-300:]}')
+    for k in ('eski', 'yok', 'bilinmiyor'):
+        said, _, log = run(json.dumps({**sent, 'kutu': k}) + '\n', 0, tab=0)
+        check(f'talk: sent, and of the own mailbox: {k}', 'Message sent.' in said and ('could not be renewed' in said, 'nobody can write to you' in said) == (k == 'eski', k == 'yok') and ('mailbox' in said) == (k != 'bilinmiyor'), said)
+    said, _, log = run(json.dumps({'tamam': False, 'hata': 'uzun', 'enCok': 9215}) + '\n', 1, tab=0)
+    check('talk: too long: how long it can be', '9215 bytes at most' in said, said)
     said, _, log = run(json.dumps({**sent, 'kopya': False, 'id': None}) + '\n', 0, tab=0)
     check('talk: sent without a copy: said', 'No copy could be kept' in said and 'oda alanlari: 62, 0, 0 harf' in log, said)
     said, _, log = run(json.dumps({**sent, 'kopya': False}) + '\n', 0, tab=0)
@@ -2101,10 +2125,10 @@ sys.exit({code})
     for word, how in [('parola', 1), ('uzun', 1), ('kutu-yok', 1), ('ret', 1), ('parola', 0), ('dolu', 1), ('bilinmiyor', 1), ('secret text', 1), ('', 1)]:
         said, _, log = run(json.dumps({'tamam': False, 'hata': word}) + '\n', how, tab=0)
         sure = word in ('parola', 'uzun', 'kutu-yok', 'ret')
-        check(f'talk: refused with "{word}", {how}: {"not sent" if sure else "not known"}, and the text stays', ('The message was not sent.' in said) == sure and 'HATA: ' in said and 'Message sent' not in said and 'oda alanlari: 62, 11, 0 harf' in log, f'{said} {log[-300:]}')
-    for how, what, code in [('nothing', '', 0), ('nothing, and breaks down', '', 3), ('half an object', json.dumps(sent)[:40], 0), ('yes and no', json.dumps(sent) + '\n', 1), ('an old sentence', 'message sent -> x\n', 0)]:
+        check(f'talk: refused with "{word}", {how}: {"not sent" if sure else "not known"}, and the text stays', ('The message was not sent.' in said) == sure and ('It is not known whether it went.' in said) != sure and 'HATA: ' in said and 'Message sent' not in said and 'oda alanlari: 62, 11, 0 harf' in log, f'{said} {log[-300:]}')
+    for how, what, code in [('nothing', '', 0), ('nothing, and breaks down', '', 3), ('half an object', json.dumps(sent)[:40], 0), ('yes and no', json.dumps(sent) + '\n', 1), ('an old sentence', 'message sent -> x\n', 0), ('an error and no answer', 'ERROR: x\n', 1)]:
         said, _, log = run(what, code, tab=0)
-        check(f'talk: the wallet program says {how}: not known whether it went, and the text stays', 'was not sent' not in said and 'Message sent' not in said and 'HATA: ' in said and 'oda alanlari: 62, 11, 0 harf' in log, f'{said} {log[-300:]}')
+        check(f'talk: the wallet program says {how}: not known whether it went, and the text stays', 'was not sent' not in said and 'It is not known whether it went.' in said and 'Message sent' not in said and 'HATA: ' in said and 'oda alanlari: 62, 11, 0 harf' in log, f'{said} {log[-300:]}')
     # the room is left while it reads: nothing comes into the next one
     said, _, log = run(answer(two), 0, '--oda-degis', 1, wait=4)
     check('talk: the room was left while it read', 'mesaj, ' not in said or said.startswith('0 mesaj'), said)

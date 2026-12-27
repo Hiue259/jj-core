@@ -314,6 +314,12 @@ def clipboard():
         user.CloseClipboard()
 
 
+def empty_clipboard():
+    if user.OpenClipboard(None):
+        user.EmptyClipboard()
+        user.CloseClipboard()
+
+
 def step(p, what, good, seconds=20):
     """good() must become true while the program runs"""
     x = c.until(p, good, seconds)
@@ -981,12 +987,12 @@ def beside_a_node(p, node, address, watched):
     gone(p, c.NETWORK)
 
 
-def line_of_the_list(o, down):
-    """the lines are drawn, they are no windows: a click so far below the beginning of the list"""
+def line_of_the_list(o, down, right=80):
+    """the lines are drawn, they are no windows: a click so far below the beginning of the list, and right of it"""
     r = w.RECT()
     user.GetWindowRect(o, ctypes.byref(r))
     s = min((r.right - r.left) / 1920, (r.bottom - r.top) / 1080)
-    press_at(r.left + int((154 + 80) * s), r.top + int((448 + down) * s))
+    press_at(r.left + int((154 + right) * s), r.top + int((448 + down) * s))
 
 
 def copies(p, o, what, lines, address):
@@ -1129,11 +1135,36 @@ def opened_letter(p, o, what):
     answers(p, 'opening it')
 
 
+def texts_of(p, o, right):
+    """the texts of the open conversation on one side, from the top: a click on one copies it, and between two there is a gap where a click copies nothing"""
+    seen = ['']
+    for down in range(88, 464, 10):
+        empty_clipboard()
+        line_of_the_list(o, down, right)
+        c.until(p, clipboard, 0.2)
+        if (t := clipboard()) != seen[-1]:
+            seen.append(t)
+    return [t for t in seen if t]
+
+
+def stands_once(p, o, what, t):
+    """a text stands in the open conversation, whoever wrote it, and only there"""
+    def times():
+        seen[:] = texts_of(p, o, 40) + texts_of(p, o, 560)
+        return seen.count(t) == 1
+    seen = []
+    if not c.said(times() or times(), what, str(seen)):
+        raise Red
+
+
 def opened_talk(p, o, who, what):
     """a person in the list of messages is clicked: the form beside the conversation becomes the answer, and the text is drawn"""
+    c.said(text(user.GetDlgItem(o, FIELD)) != who, 'the form is not yet for that person')
     line_of_the_list(o, 22)
     step(p, 'opened, the form is the answer to that person', lambda: text(user.GetDlgItem(o, FIELD)) == who)
     says(p, 'and what was written stands there', what)
+    empty_clipboard()
+    c.said(any(line_of_the_list(o, down, right) or c.until(p, lambda: clipboard() == what, 0.3) for right in (40, 560) for down in range(88, 464, 30)), 'a click on it copies it', clipboard())
     answers(p, 'opening it')
 
 
@@ -1157,6 +1188,8 @@ def letters(p, node, n, mine, count, fields):
     step(p, 'the node has it', lambda: node.status().get(count, 0) > before, 90)
     answers(p, 'after sending')
     step(p, 'the picture has counted it', lambda: counted() > counts, 60)
+    if n == 1:
+        fill(p, o, FIELD, '', 'the recipient, emptied')
     read_box(p, o)
     list_has_lines(p, o, 'something stands in the inbox')
     if n == 1:
@@ -1182,6 +1215,16 @@ def comes_in(p, node, mine, sender):
     read_box(p, o)
     list_has_lines(p, o, 'something stands in the inbox')
     opened_talk(p, o, address_of(sender), 'from outside')
+    box = {'parola': PASSWORD, 'kalan': ['msg-read'], 'sec': {'keystore': str(sender), 'node': f'http://127.0.0.1:{node.port}', 'as': 'lines'}}
+    jjnet(record=box)  # the network knows the mailbox of the other one
+    fill(p, o, FIELD + 1, 'an answer', 'the answer')
+    fill(p, o, PASS, PASSWORD, 'password')
+    press(p, o, MAIN, 'send')
+    step(p, 'it has gone, and the form is still the answer to that person', lambda: not text(user.GetDlgItem(o, FIELD + 1)) and text(user.GetDlgItem(o, FIELD)) == address_of(sender), 90)
+    c.said('an answer' in jjnet(record=box), 'the other one can read it')
+    stands_once(p, o, 'what was sent stands in the conversation at once', 'an answer')
+    read_box(p, o)
+    stands_once(p, o, 'read again: its copy is there, and it stands there once', 'an answer')
     leave(p, o)
     step(p, 'nothing is unread any more', lambda: not count(), 60)
     if 'JJTepsi' in c.windows(p.pid):  # count() opened it; while it is open the program gives no notice, and the next trial waits for one
