@@ -1145,15 +1145,26 @@ def opened_letter(p, o, what):
     answers(p, 'opening it')
 
 
+def talk_end(o):
+    """how far down, for line_of_the_list, the texts of a conversation go: on a screen of 4:3 much further than on a wide one, and when there are many the newest stands there"""
+    r = w.RECT()
+    user.GetWindowRect(o, ctypes.byref(r))
+    return int((r.bottom - r.top) / min((r.right - r.left) / 1920, (r.bottom - r.top) / 1080)) - 604
+
+
 def texts_of(p, o, right):
     """the texts of the open conversation on one side, from the top: a click on one copies it, and between two there is a gap where a click copies nothing"""
-    seen = ['']
-    for down in range(88, 464, 10):
+    seen, last = [''], 88
+    for down in range(88, talk_end(o), 10):
         empty_clipboard()
         line_of_the_list(o, down, right)
         c.until(p, clipboard, 0.2)
         if (t := clipboard()) != seen[-1]:
             seen.append(t)
+        if t:
+            last = down
+        elif down - last > 300:
+            break  # below the last one
     return [t for t in seen if t]
 
 
@@ -1173,7 +1184,7 @@ def opened_talk(p, o, who, what):
     step(p, 'opened, the form is the answer to that person', lambda: text(user.GetDlgItem(o, FIELD)) == who)
     says(p, 'and what was written stands there', what)
     empty_clipboard()
-    c.said(any(line_of_the_list(o, down, right) or c.until(p, lambda: clipboard() == what, 0.3) for right in (40, 560) for down in range(88, 464, 30)), 'a click on it copies it', clipboard())
+    c.said(any(line_of_the_list(o, down, right) or c.until(p, lambda: clipboard() == what, 0.3) for right in (40, 560) for down in range(88, talk_end(o), 30)), 'a click on it copies it', clipboard())
     answers(p, 'opening it')
 
 
