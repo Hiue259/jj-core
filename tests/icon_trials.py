@@ -6,7 +6,12 @@ What it proves, with the finished file and the mouse:
 - "Always on top" does so, is kept, and is taken back;
 - "Open the log" and "Open the node's log" open the file in Notepad, and what stands there is what the program wrote;
 - "Network status" says the block of the node, and the version of the program as `jjnet --version` does; without a node it says that none can be reached.
+KNOWN is a fault of the program that this trial found on 27.12.2026: with "Always on top" the picture comes to lie over the program's own windows. Each line of the icon and of the menu ends with
+putting the picture on top again (window.h, menuYap), also above the window that the line has just opened. The window of the icon, once that line is pressed, and the one of the network opened from
+it have the picture in front of their buttons then. Esc closes both, and one that is opened again by a click on the icon is above the picture. It is a warning beside each run and not red. When it
+does not occur the run says "mended", and KNOWN has to be taken out.
 What it does not prove:
+- which other windows lie under the picture then: the desk and the one for a new wallet are opened by such lines too, and are not tried;
 - the largest size (5.0): it is made larger until it is above 1, no further;
 - that the picture is drawn well at another size, or lies exactly on a shape in a wallpaper: the runners have none of ours;
 - the wheel of the mouse on the picture, which changes its size too;
@@ -28,6 +33,7 @@ import picture_trials as t  # it stops here on any other computer
 c, user = t.c, t.user
 STEP, LEAST = 1.3, 180  # window.h: menuYap, OL_EN_AZ
 ON_TOP, FIT, LARGER, SMALLER, STATE, LOG, NODE_LOG = (t.ICON + n for n in (2, 3, 4, 5, 8, 11, 12))
+user.GetWindow.restype, user.GetWindow.argtypes = w.HWND, [w.HWND, w.UINT]
 user.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
 
 
@@ -153,15 +159,47 @@ def place():
     closes(p)
 
 
+def under_the_picture(p, h):
+    """by the order in which Windows has them: the picture has gaps that move, so a click can meet either"""
+    main, x = t.main_window(p), h
+    while x := user.GetWindow(x, 3):  # GW_HWNDPREV: the next one above
+        if x == main:
+            return True
+    return False
+
+
+def known_or_mended(p, h, what):
+    time.sleep(1)
+    if under_the_picture(p, h):
+        KNOWN.append(what)
+        print(f'KNOWN: with "always on top" the picture lies over {what}', flush=True)
+    else:
+        MENDED.append(what)
+
+
+KNOWN, MENDED = [], []
+
+
 def on_top():
     above = lambda p: bool(user.GetWindowLongPtrW(t.main_window(p), -20) & 8)  # noqa: E731  WS_EX_TOPMOST
     p = t.picture('--ag', t.free_port())
     c.said(not above(p), 'at first it lies below other windows')
-    line(p, ON_TOP, 'always on top')
-    t.step(p, 'it is above them', lambda: above(p) and user.GetWindowLongPtrW(user.GetDlgItem(t.icon(p), ON_TOP), -21) == 6)  # tray.h: 6 on, 5 off
+    i = t.icon(p)
+    c.said(not under_the_picture(p, i), 'the window of the icon is above it')
+    t.press(p, i, ON_TOP, 'always on top')
+    t.step(p, 'it is above other windows', lambda: above(p) and user.GetWindowLongPtrW(user.GetDlgItem(i, ON_TOP), -21) == 6)  # tray.h: 6 on, 5 off
+    known_or_mended(p, i, 'the window of the icon, once the line is pressed')
+    t.key(0x1B)
+    t.gone(p, 'JJTepsi')
+    i = t.icon(p)
+    c.said(not under_the_picture(p, i), 'opened again, the window of the icon is above it')
+    t.press(p, i, STATE, 'the state of the network')
+    known_or_mended(p, t.window(p, c.NETWORK), 'the window of the network, opened from the icon')
+    t.key(0x1B)
+    t.gone(p, c.NETWORK)
     closes(p)
     p = t.picture('--ag', t.free_port())
-    c.said(above(p), 'after a new start too')
+    c.said(above(p), 'after a new start it is above other windows too')
     line(p, ON_TOP, 'always on top')
     t.step(p, 'and below them again', lambda: not above(p) and user.GetWindowLongPtrW(user.GetDlgItem(t.icon(p), ON_TOP), -21) == 5)
     closes(p)
@@ -274,7 +312,8 @@ def without_a_node():
     time.sleep(3)
     line(p, STATE, 'the state of the network')
     s = t.window(p, c.NETWORK)
-    t.says(p, 'it says that there is no node', {'tr': 'Düğüme ulaşılamıyor.', 'en': 'The node cannot be reached.'}[t.language])
+    t.says(p, 'it says that there is no node', {'tr': 'JJ ağı bu bilgisayarda çalışmıyor. Başlat menüsündeki JJ ile aç.',
+                                                 'en': 'The JJ network is not running on this computer. Start it with JJ in the Start menu.'}[t.language])
     t.press(p, s, t.STATE_OK, 'ok')
     t.gone(p, c.NETWORK)
     closes(p)
@@ -294,16 +333,22 @@ def all_trials():
     for what, f, *more in (('smaller and larger', sizes), ('dragged, kept and put back', place), ('always on top', on_top), ('without a node', without_a_node), ('beside a node', with_a_node, rules, mine)):
         t.trial(what, f, *more)
         t.close_all()
+        ctypes.windll.kernel32.WritePrivateProfileStringW('pencere', 'ustte', None, str(t.ini))  # what is red in one trial is not taken into the next
+    if KNOWN:
+        print('::warning title=KNOWN fault of the program::with "always on top" the picture lies over ' + '; '.join(KNOWN), flush=True)
+    if MENDED:
+        print('::warning title=mended::with "always on top" the picture is no longer over ' + '; '.join(MENDED) + '. Take KNOWN out of tests/icon_trials.py', flush=True)
 
 
 if __name__ == '__main__':
     begun, at_first, t.tidy = time.time(), notepads(), tidy
     print("This shows: the icon's lines for size, place, always on top, the two logs and the state of the network do what they say. It does not show: the largest size, how the picture is drawn at\n"
-          'another size, the wheel, the line for notices, the warnings of a node, a log that cannot be opened.', flush=True)
+          'another size, the wheel, the line for notices, the warnings of a node, a log that cannot be opened. With "always on top" the picture lies over windows of the program: a known\n'
+          'fault, a warning here and not red.', flush=True)
     try:
         t.trial('all', all_trials)
         t.trial('what was logged', t.nothing_swallowed)
     finally:
         t.tidy()
-    print(f'all went well in {time.time() - begun:.0f} s' if not c.bad else f'{c.bad} did not')
+    print(f'nothing new is wrong; {len(KNOWN)} windows met the known fault; {time.time() - begun:.0f} s' if not c.bad else f'{c.bad} did not')
     sys.exit(bool(c.bad))
