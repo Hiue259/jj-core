@@ -228,8 +228,8 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 45
     env:
-      # the first version on main whose window a user could work with; there is no published release to take. It is built here in every run, out of the history: nothing is run that this job
-      # did not make itself from a commit named by its full hash
+      # the first version on main whose window a user could work with; there is no published release to take. It is built here in every run, out of the history, from a commit
+      # named by its full hash, and is not kept: so there is no older file to trust
       OLDER: 90189a20f6929984e13e5253e35a428657b26cd9
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
