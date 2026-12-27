@@ -53,7 +53,7 @@ static std::string oturumOkunan(MoHaber& h) { // a reading, as `msg-read` would 
   return s + "],\"son\":true,\"oturum\":true,\"eskiAnahtar\":" + (moEskiAnahtar ? "true" : "false") + ",\"gidenEksik\":" + (h.gidenEksik ? "true" : "false") + ",\"dahaVar\":" + (h.dahaVar ? "true" : "false") + ",\"kutu\":" + jsonMetin(moKutu) + ",\"adres\":" + jsonMetin(moAdres) +
          ",\"enCok\":" + std::to_string(moEnCok) + "}\n";
 }
-static void oturumBitti(const MoHaber& h) { // the one way in which it leaves the room: nothing that was read stays. An unsent text and its recipient do
+static void oturumBitti(const MoHaber& h) { // the one way in which it leaves the room: nothing that was read stays. The texts that were not sent do, each with its person
   for (OdaIs& s : odaIsler[1]) // the texts of what has gone; those that did not go are still in the form
     if (!s.surer && s.soz.empty()) sil(s.alan[1]);
   oturumYeniye = false;
@@ -65,20 +65,17 @@ static void oturumBitti(const MoHaber& h) { // the one way in which it leaves th
     if (odaDC && !odaSonuyor) odaYenile();
     return;
   }
-  const bool vardi = mesajVar;
-  if (konusmaAdresi()) SetWindowTextW(ozAlan[0], L""); // the conversation has put it there, and nobody has written it
-  if (vardi) {
+  if (mesajVar) {
+    const std::wstring n = oturumNeden(h.neden), soz = n + (n.empty() ? L"" : L" ") + D(L"Mesajlar kapandı ve buradan silindi. Yeniden okumak için kasa parolanı yaz.");
+    const std::wstring form = GetWindowTextLengthW(ozAlan[1]) ? odaForm : std::wstring();
     mesajSil();
-    odaListeSil();
     odaListeBas = 0;
     odaAcikSatir = -1;
-    if (ozCikti) {
-      const std::wstring n = oturumNeden(h.neden);
-      odaBosYazi.clear();
-      MoveWindow(ozCikti, odaCiktiYeri.left, odaCiktiYeri.top, odaCiktiYeri.right - odaCiktiYeri.left, odaCiktiYeri.bottom - odaCiktiYeri.top, FALSE);
-      SetWindowTextW(ozCikti, (n + (n.empty() ? L"" : L" ") + D(L"Mesajlar kapandı ve buradan silindi. Yeniden okumak için kasa parolanı yaz.")).c_str());
-      ShowWindow(ozCikti, SW_SHOWNA);
-    }
+    odaBosYazi.clear();
+    mesajSatirlari();
+    mesajKutuGoster(odaSatirlar.empty() ? soz : L"");
+    mesajYenidenAc(form);
+    if (!odaSatirlar.empty()) odaDurumYazi += (odaDurumYazi.empty() ? L"" : L"\n") + soz; // the rows of what was not sent stand in its place
   }
   if (!odaDC || odaSonuyor) return;
   odaYerlesim(); // the field for the password is there again
@@ -140,7 +137,14 @@ static void oturumDagit() { // what has happened goes to whoever waits for it, a
     }
     case MO_OKUNAMADI: // one that nobody has asked for: what stands there stays
       if (b) ver("{\"hata\":" + jsonMetin(neden()) + "}\n", 1);
-      else if (ozRenk == 1 && ozPencere && !mesajVar && ozCikti && h.kod != "bitti") SetWindowTextW(ozCikti, (L"HATA: " + mesajNeden(h.kod)).c_str());
+      else if (ozRenk == 1 && ozPencere && !mesajVar && ozCikti && h.kod != "bitti") {
+        const std::wstring s = L"HATA: " + mesajNeden(h.kod);
+        if (odaSatirlar.empty()) SetWindowTextW(ozCikti, s.c_str());
+        else if (odaDurumYazi.find(s) == std::wstring::npos) { // rows of what was not sent stand there
+          odaDurumYazi += (odaDurumYazi.empty() ? L"" : L"\n") + s;
+          if (odaDC && !odaSonuyor) odaYenile();
+        }
+      }
       break;
     case MO_GITTI:
       if (b) b->zaman = h.zaman; // the word about the copy follows

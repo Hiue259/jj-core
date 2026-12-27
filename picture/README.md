@@ -14,7 +14,8 @@ along the web to the next colour; the desktop is not shown in between.
   (`jjnet`, asked for `msg-room`) has neither the password nor the 24 words, only what it takes to read and to sign messages: it cannot pay or register a name. Its two mailbox keys
   would open mails as well, for whoever could read its memory. The room says until when they are open and has a button that ends it. They also end when the user leaves the computer, when the network, the wallet or the account is another one, when the clock
   jumps, when that process does not answer, and with the picture. Everything that was read is then wiped from the room.
-- The room of messages keeps the texts that were read, received and sent, in its memory until it is left, and then wipes them. Nothing of them is written to the disk; what is kept
+- The room of messages keeps the texts that were read, received and sent, in its memory until it is left, and then wipes them. A text that was not sent
+  belongs to the conversation it was written in; it waits there, also while another room is open, until the room is closed. Nothing of them is written to the disk; what is kept
   there is only which envelopes were read. Who wrote a message is told by the full address; one whose signature does not hold stands in no conversation (`messages.h`).
 - Before anything is sent the full terms are shown and the amount (or the name) has to be typed again (`confirm.h`, `swaps.h`). What is signed is what was shown.
 - What others can see: while a swap or an offer is open in the room, the node asks its peers for new words every few seconds. A peer can tell from this that somebody
