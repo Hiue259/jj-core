@@ -3719,7 +3719,7 @@ static int kendiniDene(const std::wstring& yol) {
         const std::string kilitliSoz = isimKesikSozu(a, acilir, y);
         y.adim = 3, y.kilitli = false;
         const std::string acikSoz = isimKesikSozu(a, acilir, y);
-        const std::string yeni = ingilizce ? "register the same name again" : "Aynı ismi yeniden al", depozito = ingilizce ? "deposit" : "depozito";
+        const std::string yeni = ingilizce ? "the same name again" : "Aynı ismi yeniden al", depozito = ingilizce ? "deposit" : "depozito";
         auto kac = [](std::string s, const std::string& p) {
           int n = 0;
           for (size_t i = 0; (i = s.find(p, i)) != std::string::npos; i += p.size()) n++;
