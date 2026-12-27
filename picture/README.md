@@ -51,6 +51,8 @@ A node's folder decides which network it joins, whom it calls and who is paid fo
                                  program for users, with the mouse itself
     python -X utf8 ../tests/picture_trials.py <the finished jjnet.exe> --mouse --language tr|en   the program for users beside real nodes: the rooms used, new
                                  wallets, another network, closing, starting with Windows. Only on the runners of GitHub (`windows.yml`, `release.yml`): it takes the mouse, the profile and settings of Windows
+    python -X utf8 ../tests/screen_trials.py <the finished jjnet.exe> --mouse --language tr|en   the same program at 1366x768 and 1920x1080 with 100 to 150 %, and while size or
+                                 scale change. Only in `windows.yml`. Its list `KNOWN` names what is known to leave the screen then: whoever mends that takes it out of the list
     python -X utf8 shots.py <check build of jjnet.exe> <folder>   an image of every window and of the setup in both languages, to look at them together; needs Pillow, and playwright for the setup
 
 **A trial shows nothing on the screen of whoever uses the computer.** A check build puts no icon and no notice beside the clock and does not open as a whole picture or a setup, unless it runs

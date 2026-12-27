@@ -185,6 +185,39 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+  # the finished file on other screens than the runner's own, and on one that changes while it runs
+  screens:
+    needs: file
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40 # the trial stops itself after 33
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { language: tr, os: windows-2022 }
+          - { language: en, os: windows-2025 }
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: finished-file
+          path: dist
+
+      - name: Other screens
+        shell: bash
+        env:
+          PYTHONUTF8: "1"
+        run: python tests/screen_trials.py "$(ls dist/jjnet-*.exe)" --mouse --language ${{ matrix.language }}
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: screens-other-${{ matrix.language }}
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
+          retention-days: 30
+
   # a swap up to the money on both sides: the finished wallet and node, told by the window of `alone`, which can be pointed at a stand-in for the other chain
   swap:
     needs: [file, alone]
@@ -227,7 +260,7 @@ jobs:
   # once). A run that somebody cancelled by hand therefore leaves this check skipped, and GitHub lets that pass: start it again before merging
   windows:
     if: ${{ !cancelled() }}
-    needs: [texts, file, alone, suite, libraries, picture, swap]
+    needs: [texts, file, alone, suite, libraries, picture, screens, swap]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
