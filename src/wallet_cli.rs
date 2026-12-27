@@ -577,12 +577,13 @@ fn read_swaps(keystore: &Path) -> Outcome<Vec<Kept>> {
 fn tip_height(node_: &str) -> Outcome<i64> {
     get_json(&format!("{}/tip", node_)).and_then(|t| crate::chain::height_of(&t)).filter(|h| *h >= 0).ok_or_else(|| format!("cannot reach node: {}", node_))
 }
-/// The node says nothing about what it was asked. `Silent`: no connection, or no answer in time. `Opening`: it says that it is still reading its chain (node.rs)
+/// The node says nothing about what it was asked. `Silent`: no connection, no answer in time, or no room for the question at the moment (429 from a node whose public port is full, 502 and 504 from what stands before one). `Opening`: it says that it is still reading its chain (node.rs)
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Mute { Silent, Opening }
 /// What the node has under this path; None: it answers, and this is not there. An answer that is wrong is an answer
 fn answered(node_: &str, path: &str) -> Result<Option<Value>, Mute> {
     let (code, body) = request("GET", &format!("{}{}", node_, path), None, 5000).ok_or(Mute::Silent)?;
+    if matches!(code, 429 | 502 | 504) { return Err(Mute::Silent); }
     let v = serde_json::from_slice::<Value>(&body).ok();
     if code == 503 && v.as_ref().map_or(false, |v| v["hata"] == "opening") { return Err(Mute::Opening); }
     Ok(v.filter(|_| (200..300).contains(&code)))
@@ -607,11 +608,13 @@ fn mined_height(node_: &str, is: &dyn Fn(&Value) -> bool, depth: usize) -> Resul
 struct Patience { pause: std::time::Duration, silent: std::time::Duration, opening: std::time::Duration, all: std::time::Duration,
     /// a node that was away may have lost its queue, and gets it back from the others in the first half minute: so long nothing is lost
     refill: std::time::Duration,
-    since: Option<(Mute, std::time::Instant)>, from: std::time::Instant, used: std::time::Duration }
+    since: Option<(Mute, std::time::Instant)>, from: std::time::Instant, used: std::time::Duration,
+    /// when it answered again the last time
+    back: Option<std::time::Instant> }
 impl Patience {
     fn new() -> Patience {
         let s = std::time::Duration::from_secs;
-        Patience { pause: s(3), silent: s(30), opening: s(300), all: s(600), refill: s(45), since: None, from: std::time::Instant::now(), used: s(0) }
+        Patience { pause: s(3), silent: s(30), opening: s(300), all: s(600), refill: s(45), since: None, from: std::time::Instant::now(), used: s(0), back: None }
     }
     /// It said nothing. Waits, and says whether to ask again
     fn again(&mut self, why: Mute) -> bool {
@@ -629,9 +632,27 @@ impl Patience {
         true
     }
     /// It answered, or it is asked only now
-    fn fresh(&mut self) { self.since = None; self.from = std::time::Instant::now(); }
+    fn fresh(&mut self) { self.from = std::time::Instant::now(); if self.since.take().is_some() { self.back = Some(self.from); } }
     /// whether it was away at any time of this run
     fn needed(&self) -> bool { self.used > std::time::Duration::ZERO }
+    /// It was away until just now: it answers from the chain that it had before, and gets the blocks that it missed from the others
+    fn just_back(&self) -> bool { self.back.map_or(false, |b| b.elapsed() < self.refill) }
+    /// Waits until the chain of a node that was away has moved, or until it has had the time for that. Err: it says nothing any more
+    fn settle(&mut self, node_: &str) -> Result<(), ()> {
+        let mut first = None;
+        self.fresh();
+        while self.just_back() {
+            match height_said(node_) {
+                Ok(Some(t)) => if *first.get_or_insert(t) != t { break },
+                Ok(None) => break,          // an answer that is wrong: what is asked next will say so
+                Err(m) => { if self.again(m) { continue } else { return Err(()) } }
+            }
+            self.fresh();
+            std::thread::sleep(self.pause);
+            self.fresh();
+        }
+        Ok(())
+    }
     /// why a run ends whose node says nothing any more
     fn over(&self, node_: &str) -> String { match self.since { Some((Mute::Opening, _)) => format!("the node is still opening: {}. Try again later", node_), _ => format!("cannot reach node: {}", node_) } }
 }
@@ -643,9 +664,9 @@ fn name_command(pick: &HashMap<String, String>, name: &str, account: usize, fini
 /// Waits until this commitment is mined and deep enough for a reveal in the next block. `seen`: hears each time in which block it is. Error if it is lost.
 /// `rules`: the node's rule set (the minimum commitment age is read at the height of the next block).
 /// Lost means: found nowhere three times in a row. Once proves nothing, because a block can take the commitment between the look into the chain
-/// and the look into the queue. A look that the node did not answer counts for nothing, and the count starts anew after it; from then on it takes `refill` as well.
+/// and the look into the queue. A look that the node did not answer counts for nothing, and the count starts anew after it; from then on it takes `refill` as well, and so does one that was seen before: the node can have started anew between two looks.
 fn wait_for_commit(node_: &str, is: &dyn Fn(&Value) -> bool, seen: &dyn Fn(i64), rules: &Config, patience: &mut Patience) -> Outcome<()> {
-    let (mut last, mut missing) = (None, None);                 // missing: how often in a row, and since when
+    let (mut last, mut missing, mut there) = (None, None, false);                 // missing: how often in a row, and since when; there: a look has seen it
     patience.fresh();
     loop {
         let tip = match height_said(node_) {
@@ -665,12 +686,13 @@ fn wait_for_commit(node_: &str, is: &dyn Fn(&Value) -> bool, seen: &dyn Fn(i64),
             },
         };
         if let Some(y) = mined { seen(y); }
+        there |= mined.is_some() || waits;
         missing = if mined.is_some() || waits { None } else { Some(missing.map_or((1, std::time::Instant::now()), |(n, since)| (n + 1, since))) };
         match mined {
             Some(y) if tip + 1 - y >= min_age => { say!("commitment is {} blocks deep (block {})", tip + 1 - y, y); return Ok(()); }
             Some(y) => if last != Some(tip) { say!("commitment mined in block {}; waiting for {} more block(s)...", y, min_age - (tip + 1 - y)); last = Some(tip); },
             None if waits => if last != Some(tip) { say!("waiting for the commitment to be mined (chain height {})...", tip); last = Some(tip); },
-            None if missing.map_or(true, |(n, since)| n < 3 || patience.needed() && since.elapsed() < patience.refill) => {}
+            None if missing.map_or(true, |(n, since)| n < 3 || (there || patience.needed()) && since.elapsed() < patience.refill) => {}
             None => return Err("the commitment is neither pending nor in a recent block of this node; what became of it is not known".into()),
         }
         std::thread::sleep(patience.pause);
@@ -1171,7 +1193,8 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                     let r = loop {
                         let mute = match answered(&node_, &format!("/name/{}", name_)) {
                             Ok(x) => {
-                                let Some(x) = x.filter(|x| x["bos"] == true || x["sahip"].as_str().map_or(false, is_address)) else { break None };
+                                // free, somebody's, or said to be nobody's
+                                let Some(x) = x.filter(|x| x["bos"] == true || x.get("sahip").map_or(false, |o| o.is_null() || o.as_str().map_or(false, is_address))) else { break None };
                                 let action = name_register_action(&x, &h.address);
                                 let Some(b) = b.filter(|_| matches!(action, NameAction::Taken { .. })) else { break Some((action, None)) };
                                 match names::look(&node_, rules_r, std::slice::from_ref(b)) {
@@ -1193,7 +1216,6 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                 };
                 let mut now = None;                         // what the look said that was the last one
                 let mut taken = Some(action);
-                let mut away = patience.used;               // how long the node had said nothing when `taken` was read
                 let mut ours = None;
                 let mut gone = None;                        // the chain takes no second step for what is kept
                 if let Some((b, l)) = begun.as_ref().filter(|_| ask) {
@@ -1287,13 +1309,12 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                     if !deep { wait_for_commit(&node_, &|t| names::is_commitment(t, &kept), &|y| mined_in(&kept, y), &Config::from_rules(rules_r, 0), &mut patience).map_err(|e| format!("{} {}", e, kept_in()))?; }
                     // Somebody registered it meanwhile: the reveal is still sent: it has no fee, and it is what brings the deposit back if that came after our commitment
                     (taken, now) = who(Some(&kept), &mut patience).map_err(|_| format!("{} {}", patience.over(&node_), kept_in()))?.map_or((None, None), |(a, l)| (Some(a), l));
-                    away = patience.used;
                     if !hand(&kept, &mut patience)? { return Err(format!("{} {}", rejected("name-commit"), kept_in())); }
                     ours = Some(kept);
                 }
-                // while the node said nothing, somebody else can have got the name
-                if taken.is_none() || patience.used != away {
-                    let Ok(Some((a, l))) = who(ours.as_ref(), &mut patience) else {
+                // While the node said nothing, somebody else can have got the name. That somebody has it does not change by asking again
+                if taken.is_none() || patience.just_back() && !matches!(taken, Some(NameAction::Taken { .. })) {
+                    let Ok(Some((a, l))) = patience.settle(&node_).and_then(|_| who(ours.as_ref(), &mut patience)) else {
                         return Err(format!("the second step of your purchase of {}.jj is sent, and it is not known who has the name now: the node does not say it. Look later with names-unfinished", name_));
                     };
                     (taken, now) = (Some(a), l);
@@ -1741,13 +1762,15 @@ mod tests {
                 if path == "/tip" { tips += 1; }
                 let (tip, queued) = at(tips);
                 if tip == "silent" || tip == "tip only" && path != "/tip" || tip == "no block" && path.starts_with("/block/") || tip == "no queue" && path == "/pending" { continue; }
+                if tip == "busy" { let _ = write!(c, "HTTP/1.1 429 Status\r\nConnection: close\r\n\r\n"); continue; }
                 if tip == "opening" { let _ = write!(c, "HTTP/1.1 503 Status\r\nConnection: close\r\n\r\n{}", json!({ "hata": "opening" })); continue; }
-                let height = match tip { "b" => 11, "below" => -7, _ => 10 };
+                let height = match tip { "b" => 11, "c" => 12, "below" => -7, _ => 10 };
                 let tip = if tip == "no queue" { "a" } else { tip };
                 let body = match path.as_str() {
                     "/tip" if tip == "error" => Value::Null,
                     "/tip" => json!({ "tepe": tip, "yukseklik": height }),
                     "/pending" => if queued { json!([{ "imza": "mine" }]) } else { json!([]) },
+                    "/block/c" => json!({ "yukseklik": 12, "onceki": "b", "txler": [] }),
                     "/block/b" => json!({ "yukseklik": 11, "onceki": "a", "txler": [{ "imza": "mine" }] }),
                     "/block/a" => json!({ "yukseklik": 10, "onceki": "0", "txler": [] }),
                     _ => Value::Null,
@@ -1758,10 +1781,11 @@ mod tests {
         address
     }
     /// The end of the wait, with `at` as the node; one that has no end fails here, and not when the runner gives up
-    fn waited(at: fn(usize) -> (&'static str, bool), mut patience: Patience) -> Outcome<()> {
+    fn waited(at: fn(usize) -> (&'static str, bool), patience: Patience) -> Outcome<()> { waited_for(1, at, patience) }
+    fn waited_for(age: i64, at: fn(usize) -> (&'static str, bool), mut patience: Patience) -> Outcome<()> {
         let (done, end) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let rules = Config::from_rules(&json!({ "params": [{ "height": 0, "values": { "nameCommitMinAge": 1 } }] }), 1);
+            let rules = Config::from_rules(&json!({ "params": [{ "height": 0, "values": { "nameCommitMinAge": age } }] }), 1);
             let _ = done.send(wait_for_commit(&fake_node(at), &|t| t["imza"] == "mine", &|_| {}, &rules, &mut patience));
         });
         end.recv_timeout(std::time::Duration::from_secs(60)).expect("the wait has no end")
@@ -1783,6 +1807,7 @@ mod tests {
         let ms = std::time::Duration::from_millis;
         // Looks without an answer count for nothing, also half answered ones, and the count starts anew: missing, missing, away, missing, missing, mined
         for away in [|tips| match tips { 1..=4 | 11..=14 => ("a", false), 5..=10 => ("silent", false), _ => ("b", false) }, |tips| match tips { 1..=4 | 11..=14 => ("a", false), 5..=10 => ("opening", false), _ => ("b", false) },
+            |tips| match tips { 1..=4 | 11..=14 => ("a", false), 5..=10 => ("busy", false), _ => ("b", false) },
             |tips| match tips { 1..=4 | 15..=18 => ("a", false), 5..=14 => ("no block", false), _ => ("b", false) }, |tips| match tips { 1..=4 | 15..=18 => ("a", false), 5..=14 => ("no queue", false), _ => ("b", false) },
             |tips| match tips { 1..=4 | 15..=18 => ("a", false), 5..=14 => ("tip only", false), _ => ("b", false) }] {
             assert_eq!(waited(away, Patience { refill: ms(0), ..patient() }), Ok(()));
@@ -1793,8 +1818,13 @@ mod tests {
         let back = |tips| match tips { 1 => ("silent", false), 2..=60 => ("a", false), _ => ("b", false) };
         assert_eq!(waited(back, patient()), Ok(()));
         assert!(waited(|tips| if tips == 1 { ("opening", false) } else { ("a", false) }, Patience { refill: ms(50), ..patient() }).unwrap_err().contains(LOST));
+        // nor for one that was seen before, waiting or in a block: it can have started anew between two looks
+        for at in [|tips| match tips { 1..=2 => ("a", true), 3..=60 => ("a", false), _ => ("c", false) }, |tips| match tips { 1..=2 => ("b", false), 3..=60 => ("a", false), _ => ("c", false) }] {
+            assert_eq!(waited_for(2, at, patient()), Ok(()));
+            assert!(waited_for(2, at, Patience { refill: ms(0), ..patient() }).unwrap_err().contains(LOST));
+        }
         // Each kind has its own end, and is not taken for a node that has nothing
-        for at in [|_| ("silent", false), |_| ("tip only", false), |_| ("no block", false), |_| ("no queue", false)] { let e = waited(at, Patience { silent: ms(20), ..patient() }).unwrap_err(); assert!(e.starts_with("cannot reach node"), "{e}"); }
+        for at in [|_| ("silent", false), |_| ("busy", false), |_| ("tip only", false), |_| ("no block", false), |_| ("no queue", false)] { let e = waited(at, Patience { silent: ms(20), ..patient() }).unwrap_err(); assert!(e.starts_with("cannot reach node"), "{e}"); }
         let e = waited(|_| ("opening", false), Patience { opening: ms(20), ..patient() }).unwrap_err();
         assert!(e.starts_with("the node is still opening"), "{e}");
         assert_eq!(waited(|tips| if tips < 20 { ("opening", false) } else { ("b", false) }, Patience { silent: ms(0), ..patient() }), Ok(()));
@@ -1815,6 +1845,33 @@ mod tests {
         for at in [|_| ("error", false), |_| ("below", false)] { let e = waited(at, patient()).unwrap_err(); assert!(e.starts_with("cannot reach node"), "{e}"); }
         let p = Patience::new();
         assert_eq!([p.pause, p.silent, p.opening, p.all, p.refill].map(|d| d.as_secs()), [3, 30, 300, 600, 45], "README.md, \"Names that were begun\"");
+    }
+    /// The chain of a node that was away is the one of before for a while
+    #[test]
+    fn a_node_that_is_back_gets_the_time_to_move_on() {
+        let ms = std::time::Duration::from_millis;
+        let settled = |at: fn(usize) -> (&'static str, bool), mut p: Patience| {
+            let (done, end) = std::sync::mpsc::channel();
+            std::thread::spawn(move || { let t = std::time::Instant::now(); let r = p.settle(&fake_node(at)); let _ = done.send((r, t.elapsed())); });
+            end.recv_timeout(std::time::Duration::from_secs(60)).expect("it has no end")
+        };
+        let back = || Patience { back: Some(std::time::Instant::now()), ..patient() };
+        // until the chain has moved once, or its time is over
+        assert_eq!(settled(|tips| if tips <= 20 { ("a", false) } else { ("b", false) }, back()).0, Ok(()));
+        let (r, t) = settled(|_| ("a", false), Patience { refill: ms(400), ..back() });
+        assert!(r.is_ok() && t >= ms(300), "{t:?}");
+        // away once more: its time begins anew. For good: said so. Wrong: not waited for
+        assert_eq!(settled(|tips| match tips { 1..=3 => ("a", false), 4..=6 => ("silent", false), 7..=20 => ("a", false), _ => ("b", false) }, back()).0, Ok(()));
+        assert_eq!(settled(|_| ("silent", false), Patience { silent: ms(20), ..back() }).0, Err(()));
+        assert_eq!(settled(|_| ("error", false), back()).0, Ok(()));
+        // one that was not away, or is back for long, is not waited for
+        assert_eq!(settled(|_| ("a", false), patient()).0, Ok(()));
+        let mut p = patient();
+        assert!(!p.just_back() && p.again(Mute::Silent) && !p.just_back());
+        p.fresh();
+        assert!(p.just_back());
+        p.refill = ms(0);
+        assert!(!p.just_back());
     }
     #[test]
     fn only_this_machine_gets_no_plain_http_warning() {
