@@ -1791,6 +1791,8 @@ def bought_meanwhile(p, node, mine):
                 answers(p, 'it goes on')
         c.said(not owner(node, MEANWHILE), 'the name is not bought yet')
         height = node.height()
+        shown = lambda: len(re.findall(r'(?:bildirim: Windows dedi|notice: Windows said) 0\b', written()))
+        before = shown()
         node.mines(True)
         step(p, 'a block comes', lambda: node.height() > height, 60)
         stands = CLOSING in c.windows(p.pid)  # first the window, then the log: the purchase needs some blocks more
@@ -1801,12 +1803,20 @@ def bought_meanwhile(p, node, mine):
     gone(p, CLOSING, 60)  # the question has no reason any more
     answers(p, 'and the picture is still there')
     c.said(owner(node, MEANWHILE) == raw[mine], 'the name belongs to who bought it', f'{owner(node, MEANWHILE)}')
+    if not NOT_TRIED:
+        step(p, 'a notice about it has come', lambda: shown() > before, 90)  # by the log: whether Windows has taken it away again by now is not asked
+        print(f'    on the screen: {[whose(h) for h in notices_there()]}', flush=True)
     o = room(p, 3)
     told(p, MEANWHILE)
     if not NOT_TRIED:  # taken back as the room opened. One that stays lies over the window of the icon in every trial after this one (Server 2022, five runs)
         step(p, 'the notice about it has gone', lambda: not notices_there(), 8)
     list_has_lines(p, o, 'its list has lines')
+    since = shown()
     leave(p, o)
+    if not NOT_TRIED:  # a room fills the screen, and Windows may have held it back until now
+        time.sleep(2)
+        step(p, 'and does not come back when the room is left', lambda: not notices_there() or shown() > since, 8)
+        print('    its log: ' + ' / '.join([x for x in written().splitlines() if re.search('bildirim|notice|tray icon', x)][-6:]), flush=True)
 
 
 BROKEN = 42

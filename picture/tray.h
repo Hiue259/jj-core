@@ -149,6 +149,9 @@ static bool bildirimVar() { // one is on the screen
   for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, L"Windows.UI.Core.CoreWindow", nullptr)) != nullptr;) {
     DWORD gizli = 0;
     if (!IsWindowVisible(h) || !sor || sor(h, 14 /* DWMWA_CLOAKED: there, but not on the screen */, &gizli, sizeof gizli) || gizli) continue;
+    RECT r, gorunen;
+    MONITORINFO mi{sizeof mi};
+    if (!GetWindowRect(h, &r) || !GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &mi) || !IntersectRect(&gorunen, &r, &mi.rcMonitor) || gorunen.right - gorunen.left < 50 || gorunen.bottom - gorunen.top < 50) continue; // an empty one can stay beside the screen
     if (bildirimMi(h)) return true;
   }
   return false;
@@ -156,12 +159,13 @@ static bool bildirimVar() { // one is on the screen
 // On Windows 10 and its servers a notice that was taken back stays now and then, and saying it again does nothing: for Windows it has gone. It goes with its icon. Once for each that was taken back, and only if one stands there
 static void haberKaldir(ULONGLONG simdi) {
   const ULONGLONG ms = simdi - haberCekAn;
+  if (haberVerildi && !haberGoruldu) return; // the next one was given and has not come up: it takes the place of this one, or is held up by it (20 s, haberBak)
   if (!haberBakis || ms < (haberDurur || haberBakis == 2 ? 300 : 1000)) return; // it needs a moment to go. Nothing is open that it lies over: more of it, for the icon is better left alone
   if (haberBakis == 2) {
     haberBakis = 0;
     kayit("bildirim: simge yenilendikten sonra ekranda %d", (int)bildirimVar());
-  } else if (ms > 3000) haberBakis = 0;
-  else if (bildirimVar()) {
+  } else if (haberBakildi && ms > 3000) haberBakis = 0;
+  else if (haberBakildi = true; bildirimVar()) {
     haberBakis = 2;
     haberCekAn = simdi;
     haberSimge = true;
