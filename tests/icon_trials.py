@@ -159,50 +159,149 @@ def place():
     closes(p)
 
 
+# "always on top" and the program's own windows. {what is said of it: is it in KNOWN}
+KNOWN = {'the window of the icon, once a line for a setting is pressed', 'the network, from the icon', 'the network, from the menu', 'a new wallet, from the icon', 'the desk for swaps, from the icon'}
+met, mended = [], []
+
+
 def under_the_picture(p, h):
     """by the order in which Windows has them: the picture has gaps that move, so a click can meet either"""
     main, x = t.main_window(p), h
     while x := user.GetWindow(x, 3):  # GW_HWNDPREV: the next one above
         if x == main:
-            return True
+            return bool(user.IsWindowVisible(main))  # while a room is open it is hidden
     return False
 
 
-def known_or_mended(p, h, what):
+def buttons(h):
+    out = []
+    user.EnumChildWindows(h, t.EACH(lambda d, _: (user.IsWindowVisible(d) and user.IsWindowEnabled(d) and out.append(d)) or True), 0)
+    return out
+
+
+def ground(h):
+    """a point of the window itself that the mouse meets, beside its parts and beside the picture"""
+    r = w.RECT()
+    user.GetWindowRect(h, ctypes.byref(r))
+    for y in range(r.top + 12, r.bottom - 12, 9):
+        for x in range(r.left + 12, r.right - 12, 9):
+            if user.WindowFromPoint(w.POINT(x, y)) == h:
+                return x, y
+
+
+def beside_the_picture(p, h, name, what, esc=True):
+    """is it above the picture, which of its buttons does the mouse meet, does a click on its ground lift it, does Esc close it. What is in KNOWN may lie below the picture, nothing else"""
     time.sleep(1)
-    if under_the_picture(p, h):
-        KNOWN.append(what)
-        print(f'KNOWN: with "always on top" the picture lies over {what}', flush=True)
+    under, all_ = under_the_picture(p, h), buttons(h)
+    hits = dict.fromkeys(all_, 0)
+    for _ in range(10):  # the picture moves
+        for d in all_:
+            hits[d] += user.WindowFromPoint(w.POINT(*t.middle(d))) == d
+        time.sleep(0.15)
+    always, never = [d for d in all_ if hits[d] == 10], [d for d in all_ if not hits[d]]
+    print(f'TABLE {what}: {"UNDER" if under else "above"} the picture; the mouse meets {len(always)} of {len(all_)} buttons each time, {len(never)} never: '
+          f'{[t.text(d)[:24] for d in all_ if d not in always]}', flush=True)
+    if what in KNOWN:
+        (met if under else mended).append(what)
     else:
-        MENDED.append(what)
+        c.said(not under and len(always) == len(all_) > 0, f'{what}: it is above the picture, and the mouse meets each button', f'NEW: under it: {under}; not met: {[t.text(d) for d in all_ if d not in always]}')
+    if under and (at := ground(h)):
+        t.press_at(*at)
+        time.sleep(0.7)
+        print(f'TABLE {what}: a click on its ground {"does not lift it" if under_the_picture(p, h) else "lifts it above the picture"}', flush=True)
+    if esc:
+        t.key(0x1B)
+        shut = bool(c.until(p, lambda: name not in c.windows(p.pid), 5))
+        print(f'TABLE {what}: Esc {"closes" if shut else "does NOT close"} it', flush=True)
+        if not shut:
+            user.PostMessageW(h, 0x10, 0, 0)  # WM_CLOSE: as from the taskbar
+        t.gone(p, name)
 
 
-KNOWN, MENDED = [], []
+def by_a_line(p, no, name, what, esc=True):
+    i = t.icon(p)
+    c.said(not under_the_picture(p, i), 'the window of the icon, just opened, is above the picture')
+    t.press(p, i, no, f'the line for {what}')
+    h = t.window(p, name)
+    beside_the_picture(p, h, name, what, esc)
+    return h
+
+
+def is_on_top(p):
+    return bool(user.GetWindowLongPtrW(t.main_window(p), -20) & 8)  # WS_EX_TOPMOST
+
+
+def goes_on_top(p, on):
+    i = t.icon(p)
+    t.press(p, i, ON_TOP, 'always on top')
+    t.step(p, f'the picture is {"above" if on else "below"} other windows', lambda: is_on_top(p) == on and user.GetWindowLongPtrW(user.GetDlgItem(i, ON_TOP), -21) == (6 if on else 5))  # tray.h
+    return i
 
 
 def on_top():
-    above = lambda p: bool(user.GetWindowLongPtrW(t.main_window(p), -20) & 8)  # noqa: E731  WS_EX_TOPMOST
     p = t.picture('--ag', t.free_port())
-    c.said(not above(p), 'at first it lies below other windows')
+    c.said(not is_on_top(p), 'at first it lies below other windows')
+    beside_the_picture(p, goes_on_top(p, True), 'JJTepsi', 'the window of the icon, once a line for a setting is pressed')
     i = t.icon(p)
-    c.said(not under_the_picture(p, i), 'the window of the icon is above it')
-    t.press(p, i, ON_TOP, 'always on top')
-    t.step(p, 'it is above other windows', lambda: above(p) and user.GetWindowLongPtrW(user.GetDlgItem(i, ON_TOP), -21) == 6)  # tray.h: 6 on, 5 off
-    known_or_mended(p, i, 'the window of the icon, once the line is pressed')
+    t.press(p, i, FIT, 'another setting')
+    time.sleep(1)
+    for what in ('closes', 'opens'):
+        c.icon(c.LEFT)(t.body(p))
+        t.step(p, f'a click on the icon {what} its window', lambda: ('JJTepsi' in c.windows(p.pid)) == (what == 'opens'))
+        time.sleep(1)  # one that comes at once is taken for the second half of a double click
+    c.said(not under_the_picture(p, t.icon(p)), 'and then it is above the picture')
     t.key(0x1B)
     t.gone(p, 'JJTepsi')
-    i = t.icon(p)
-    c.said(not under_the_picture(p, i), 'opened again, the window of the icon is above it')
-    t.press(p, i, STATE, 'the state of the network')
-    known_or_mended(p, t.window(p, c.NETWORK), 'the window of the network, opened from the icon')
-    t.key(0x1B)
-    t.gone(p, c.NETWORK)
+    by_a_line(p, STATE, c.NETWORK, 'the network, from the icon')
+    m, lines = t.menu(p)
+    t.choose(m, next(n for n, x in enumerate(lines) if x.startswith({'tr': 'Ağın durumu', 'en': 'Network status'}[t.language])))
+    beside_the_picture(p, t.window(p, c.NETWORK), c.NETWORK, 'the network, from the menu')
+    s = t.clicked(p, lambda: c.click(t.body(p), False, True), c.NETWORK)
+    beside_the_picture(p, s, c.NETWORK, 'the network, by a click on the JJ of the picture')
     closes(p)
     p = t.picture('--ag', t.free_port())
-    c.said(above(p), 'after a new start it is above other windows too')
-    line(p, ON_TOP, 'always on top')
-    t.step(p, 'and below them again', lambda: not above(p) and user.GetWindowLongPtrW(user.GetDlgItem(t.icon(p), ON_TOP), -21) == 5)
+    c.said(is_on_top(p), 'after a new start it is above other windows too')
+    goes_on_top(p, False)
     closes(p)
+
+
+def on_top_beside_a_node(p, aside):
+    """what only opens beside a node: the window for a new wallet, the question before closing, a room, and the desk once it is open. Gives back the picture, which was started anew"""
+    goes_on_top(p, True)
+    t.key(0x1B)
+    t.gone(p, 'JJTepsi')
+    by_a_line(p, t.ICON + 6, t.WALLET_WINDOW, 'a new wallet, from the icon')
+    by_a_line(p, t.ICON + 9, t.CLOSING, 'the question before closing, from the icon')
+    line(p, t.ICON + 9, 'close')
+    t.press(p, t.window(p, t.CLOSING), t.KEEP_NODE, 'the node stays')
+    t.ended(p, 'it closes')
+    keystore = t.home / 'cuzdanlar' / f'{t.NET}.json'
+    keystore.parent.mkdir(parents=True, exist_ok=True)
+    keystore.write_bytes(aside.read_bytes())
+    p = t.picture()
+    t.step(p, 'it hears the node', lambda: t.NET in '\n'.join(t.menu_once(p)), 60)
+    t.press(p, t.icon(p), t.ICON + 20, 'the line of a room')
+    o = t.arrived(p, t.window(p, t.ROOM), 0)
+    beside_the_picture(p, o, t.ROOM, 'a room, from the icon', esc=False)
+    t.tab(p, o, 4, 'swaps')
+    t.press_until(p, o, t.MAIN, 'the desk', lambda: t.DESK in c.windows(p.pid))
+    d = t.window(p, t.DESK)
+    t.fill(p, d, t.SWAP['a1'], t.PASSWORD, 'the password of the desk')
+    t.press(p, d, t.SWAP['main'], 'open the desk')
+    t.control(p, d, t.SWAP['desk'], 'close the desk', 90)
+    t.press(p, d, t.SWAP['hide'], 'hide')
+    t.gone(p, t.DESK)
+    t.leave(p, o)
+    by_a_line(p, t.ICON + 24, t.DESK, 'the desk for swaps, from the icon')
+    goes_on_top(p, False)
+    t.key(0x1B)
+    t.gone(p, 'JJTepsi')
+    d = by_a_line(p, t.ICON + 24, t.DESK, 'the desk, without "always on top"', esc=False)
+    t.press(p, d, t.SWAP['desk'], 'close the desk')
+    t.control(p, d, t.SWAP['a1'], 'the password again')
+    t.press(p, d, t.SWAP['hide'], 'close the window')
+    t.gone(p, t.DESK)
+    return p
 
 
 def notepads():
@@ -279,7 +378,7 @@ def state(p, what, parts):
     t.gone(p, c.NETWORK)
 
 
-def with_a_node(rules, mine):
+def with_a_node(rules, mine, aside):
     folder, port = t.as_setup_makes_it('own', rules)
     t.setting('kapi', str(port))
     t.setting('baslattigim', str(folder))
@@ -300,6 +399,7 @@ def with_a_node(rules, mine):
     words = {'tr': ('Blok ', ', kayıt '), 'en': ('Block ', ', commit ')}[t.language]
     c.said(bool(commit), 'the program says its commit', version)
     state(p, 'it says the block of the node, and the version', [f'{words[0]}{height} ', f'jjnet {number}{words[1]}{commit[1] if commit else ""}'])
+    p = on_top_beside_a_node(p, aside)
     line(p, t.ICON + 9, 'close')
     t.press(p, t.window(p, t.CLOSING), t.STOP_NODE, 'the node stops too')
     t.ended(p, 'it closes', 60)
@@ -330,14 +430,14 @@ def all_trials():
     t.raw[mine] = json.loads(aside.read_text())['adresler'][0]
     rules = json.dumps(dict(network=t.NET, timedHeight=1, blockTime=1000, window=20, initialWork=256, scoreHeight=1, feeHeight=1, networkSigHeight=1, strictBlockHeight=1, transferHeight=1,
                             nameCommitHeight=1, swapHeight=1, blockLimitHeight=1, p2pEncryption='require'))
-    for what, f, *more in (('smaller and larger', sizes), ('dragged, kept and put back', place), ('always on top', on_top), ('without a node', without_a_node), ('beside a node', with_a_node, rules, mine)):
+    for what, f, *more in (('smaller and larger', sizes), ('dragged, kept and put back', place), ('always on top', on_top), ('without a node', without_a_node), ('beside a node', with_a_node, rules, mine, aside)):
         t.trial(what, f, *more)
         t.close_all()
         ctypes.windll.kernel32.WritePrivateProfileStringW('pencere', 'ustte', None, str(t.ini))  # what is red in one trial is not taken into the next
-    if KNOWN:
-        print('::warning title=KNOWN fault of the program::with "always on top" the picture lies over ' + '; '.join(KNOWN), flush=True)
-    if MENDED:
-        print('::warning title=mended::with "always on top" the picture is no longer over ' + '; '.join(MENDED) + '. Take KNOWN out of tests/icon_trials.py', flush=True)
+    if met:
+        print('::warning title=KNOWN fault of the program::with "always on top" the picture lies over: ' + '; '.join(met), flush=True)
+    if mended:
+        print('::warning title=mended::with "always on top" the picture is no longer over: ' + '; '.join(mended) + '. Take that out of KNOWN in tests/icon_trials.py', flush=True)
 
 
 if __name__ == '__main__':
@@ -350,5 +450,5 @@ if __name__ == '__main__':
         t.trial('what was logged', t.nothing_swallowed)
     finally:
         t.tidy()
-    print(f'nothing new is wrong; {len(KNOWN)} windows met the known fault; {time.time() - begun:.0f} s' if not c.bad else f'{c.bad} did not')
+    print(f'nothing new is wrong; the known fault was met at {len(met)} windows; {time.time() - begun:.0f} s' if not c.bad else f'{c.bad} did not')
     sys.exit(bool(c.bad))
