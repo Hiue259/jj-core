@@ -4200,6 +4200,12 @@ static int kendiniDene(const std::wstring& yol) {
         odaSatirAc(-1);
         birak(0);
         bak("accounts: a text in a row of the list was seen as well", hesapNo() == 2 && !konusmaAcik() && odaSatirlar.size() == 1 && odaSatirlar[0].metin == L"iki" && satirVar(odaDurumYazi, gecti));
+        odaSekmeSec(1);
+        const bool sekmede = satirVar(odaDurumYazi, gecti);
+        hesap(L"0");
+        bak("accounts: and in the other tab it goes with another choice", sekmede && !satirVar(odaDurumYazi, gecti));
+        hesap(L"2");
+        odaSekmeSec(0);
         odaSatirAc(0);
         SetWindowTextW(ozAlan[1], L"");
         odaSatirAc(-1);
