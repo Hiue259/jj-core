@@ -139,7 +139,7 @@ static void oturumDagit() { // what has happened goes to whoever waits for it, a
     }
     case MO_OKUNAMADI: // one that nobody has asked for: what stands there stays
       if (b) ver("{\"hata\":" + jsonMetin(neden()) + "}\n", 1);
-      else if (ozRenk == 1 && ozPencere && !mesajVar && ozCikti && h.kod != "bitti") {
+      else if (ozRenk == 1 && ozPencere && !mesajVar && ozCikti && h.kod != "bitti" && moYeri.hesap == hesapNo()) {
         mesajBosNeden = L"HATA: " + mesajNeden(h.kod);
         if (odaSatirlar.empty()) SetWindowTextW(ozCikti, mesajBosNeden.c_str());
         else if (odaDC && !odaSonuyor) odaYenile();

@@ -1051,7 +1051,8 @@ static std::wstring odaEksikYazi, odaUzunYazi;
 static std::wstring mesajUzunSozu(); // the room of messages: conversation.h
 static bool konusmaAcik();
 static bool konusmaAdresi();
-static std::wstring mesajUyari();
+static float mesajUyariCiz(Gdiplus::Graphics& g, float y, bool ciz);
+static int odaListeUst();
 static void formGec(const std::wstring& yeni, const std::wstring& ad);
 static void formDon(bool kutu);
 static void formSil();
@@ -1131,10 +1132,7 @@ static std::wstring odaNotu() { // the note beside the button: the first of thes
 }
 static bool alanYazilir(int i) { return ozRenk != 1 || odaForm.empty() || (i && odaForm != FORM_YOK); } // beside a conversation the recipient is shown and not typed
 static std::wstring odaAltYazi() { // below the button: result of the last job, or what is missing; in the mining tab, if there is nothing, what was earned so far
-  std::wstring y = odaDurumYazi.empty() && kazmaAcik ? kazmaOzet : odaDurumYazi;
-  if (ozRenk == 1 && !konusmaAcik() && (kimeBag.soz.empty() || odaDurumYazi.rfind(kimeBag.soz, 0))) // what the reading left out: as long as that reading stands there. Not below the question about an address, which needs the place
-    if (const std::wstring u = mesajUyari(); !u.empty()) y += (y.empty() ? L"" : L"\n") + u;
-  return y;
+  return odaDurumYazi.empty() && kazmaAcik ? kazmaOzet : odaDurumYazi;
 }
 static void odaStatikCiz() {
   if (!odaPx || odaTemel.size() != (size_t)penW * penH) return;
@@ -1213,10 +1211,11 @@ static void odaStatikCiz() {
     iki.SetTrimming(Gdiplus::StringTrimmingEllipsisWord);
     Gdiplus::SolidBrush onB(Gdiplus::Color(232, 255, 255, 255));
     float gen = (float)(odaCiktiYeri.right - sol);
-    const int ust0 = odaCiktiYeri.top, alt = odaCiktiYeri.bottom, adet = (int)odaSatirlar.size();
+    const int ust0 = odaListeUst(), alt = odaCiktiYeri.bottom, adet = (int)odaSatirlar.size();
     odaSatirYeri.clear();
     odaGeriYeri = odaCevapYeri = RECT{0, 0, 0, 0};
     auto boy = [&](const OdaSatir& r) { return ow(r.tur == 0 ? 62.f : r.tur == 3 ? 82.f : r.tur == 1 ? 104.f : 118.f); };
+    if (ozRenk == 1 && !konusmaAcik()) mesajUyariCiz(g, (float)odaCiktiYeri.top, true);
     if (konusmaAcik()) konusmaCiz(g);
     else if (odaAcikSatir >= 0 &&
         odaAcikSatir <
@@ -2117,6 +2116,16 @@ static void odaListeGetir(const char* komut) {
     odaListeKur(komut, c, yer);
   }
 }
+static void odaDuranSoz(const std::wstring& duran) { // what was said of the room, and not of a form or a tab, stays: what became of work elsewhere, and that the node is silent as long as it is
+  std::wstring soz;
+  satirKat(soz, odaBaskaSoz);
+  for (size_t a = 0; a < soz.size();) {
+    const size_t j = std::min(soz.find(L'\n', a), soz.size());
+    if (satirVar(duran, soz.substr(a, j - a))) odaSatirEkle(soz.substr(a, j - a));
+    a = j + 1;
+  }
+  if (odaSustu && satirVar(duran, odaSusSon)) odaSatirEkle(odaSusSon);
+}
 static void odaSekmeSec(int i) {
   if (i < 0 || i > 4 || !OZELLIK[ozRenk].sekme[i] || !ozPencere) return;
   if (i != odaSekme) {
@@ -2149,7 +2158,7 @@ static void odaSekmeSec(int i) {
     }
   }
   odaSekme = i;
-  odaDurumYazi.clear();
+  const std::wstring duran = std::exchange(odaDurumYazi, std::wstring());
   odaYerlesim();
   if (ozRenk == 0 && !kazmaAcik) {
     const char* liste = !strcmp(OZELLIK[0].komut[i], "history") ? "history" : "balance";
@@ -2159,6 +2168,7 @@ static void odaSekmeSec(int i) {
   } // the list on the left follows the tab
   if (odaHazir) { // and only now, for the reading takes the line for itself: the text in this tab was given to a job already; it was written for another account
     odaIsSozu();
+    if (ozRenk == 1) odaDuranSoz(duran);
     if (hesapOnce >= 0) odaSatirEkle(odaHesapSoz);
     odaKalanSoz();
   }
@@ -2619,7 +2629,7 @@ static void odaKutuBasa() { // the room of messages or mails as it opens when so
   if (ozRenk == 1) mesajSatirlari(); // what was written and not sent stays in the list
   odaListeBas = 0;
   odaAcikSatir = -1;
-  MoveWindow(ozCikti, odaCiktiYeri.left, odaCiktiYeri.top, odaCiktiYeri.right - odaCiktiYeri.left, odaCiktiYeri.bottom - odaCiktiYeri.top, FALSE);
+  MoveWindow(ozCikti, odaCiktiYeri.left, odaListeUst(), odaCiktiYeri.right - odaCiktiYeri.left, odaCiktiYeri.bottom - odaListeUst(), FALSE);
   odaBosYaz();
   ShowWindow(ozCikti, odaSatirlar.empty() ? SW_SHOWNA : SW_HIDE);
   odaYenile();

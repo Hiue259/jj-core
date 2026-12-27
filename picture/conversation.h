@@ -94,7 +94,7 @@ static bool konusmaAdresi() { // nothing stands in the form but the address of i
   return ozRenk == 1 && !odaForm.empty() && ozAlan[1] && !GetWindowTextLengthW(ozAlan[1]);
 }
 static std::wstring odaninSozu() { // what can stand below the button and belongs to the room, or is said for a moment: it stays with no form
-  std::wstring y = odaSusSon + L"\n" + odaHesapSoz + L"\n" + odaBaskaSoz + L"\n" + D(L"Mesaj kopyalandı.") + L"\n" + D(L"Kopyalanamadı; yeniden dene.");
+  std::wstring y = odaSusSon + L"\n" + odaHesapSoz + L"\n" + odaBaskaSoz + L"\n" + D(L"Mesaj kopyalandı.") + L"\n" + D(L"Kopyalanamadı; yeniden dene.") + L"\n" + kutuSozu("yok") + L"\n" + kutuSozu("eski");
   for (int r = 0; r < 4; r++) y += L"\n" + isHaberYazi(r);
   return y;
 }
@@ -128,14 +128,7 @@ static void formGec(const std::wstring& yeni, const std::wstring& ad) { // the o
     if (!odaSekme) { // of the form, and below it what is true of the room now
       odaDurumYazi = f.soz;
       odaIsSozu();
-      std::wstring kalan;
-      satirKat(kalan, odaBaskaSoz);
-      for (size_t a = 0; a < kalan.size();) {
-        const size_t j = std::min(kalan.find(L'\n', a), kalan.size());
-        if (satirVar(duran, kalan.substr(a, j - a))) odaSatirEkle(kalan.substr(a, j - a));
-        a = j + 1;
-      }
-      if (odaSustu && satirVar(duran, odaSusSon)) odaSatirEkle(odaSusSon);
+      odaDuranSoz(duran);
       if (hesapOnce >= 0) odaSatirEkle(odaHesapSoz);
       odaKalanSoz();
     }
@@ -220,7 +213,7 @@ static std::wstring baskaHesapSozu() { // a text that was written with another a
   return y.empty() ? y : yerKoy(D(L"Göndermediğin bir yazı bekliyor: {1}."), y);
 }
 static const wchar_t* mesajYokSozu();
-static std::wstring mesajUyari() { // what the reading left out, whether answers can arrive, and what waits elsewhere: true now, and said anew each time. Above an open conversation, else below the button
+static std::wstring mesajUyari() { // what the reading left out, whether answers can arrive, and what waits elsewhere: true now, and said anew each time. Above the list, or above the open conversation
   std::wstring y = baskaHesapSozu();
   if (!mesajVar && !odaSatirlar.empty() && !mesajBosNeden.empty()) y = mesajBosNeden + (y.empty() ? L"" : L"\n") + y; // the rows of what was not sent stand in its place
   if (mesajVar)
@@ -232,6 +225,25 @@ static std::wstring mesajUyari() { // what the reading left out, whether answers
 }
 static const wchar_t* mesajYokSozu() { // no text was read. That something may have come is said by dahaVar alone
   return mesajlar.dahaVar ? D(L"Hiçbir mesaj okunamadı; gelmiş olanlar olabilir.") : mesajlar.gidenEksik ? D(L"Son 7 günde gelen mesaj yok.") : D(L"Son 7 günde mesaj yok.");
+}
+static float mesajUyariCiz(Gdiplus::Graphics& g, float y, bool ciz) { // returns the height that it takes
+  const std::wstring u = mesajUyari();
+  if (u.empty()) return 0;
+  Gdiplus::FontFamily aile(L"Segoe UI");
+  Gdiplus::Font f(&aile, (float)oyazi(13), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+  Gdiplus::SolidBrush beyaz(Gdiplus::Color(255, 255, 255, 255));
+  const float gen = (float)(odaCiktiYeri.right - odaCiktiYeri.left);
+  Gdiplus::RectF o;
+  g.MeasureString(u.c_str(), -1, &f, Gdiplus::RectF(0, 0, gen, 1e4f), nullptr, &o);
+  if (ciz) g.DrawString(u.c_str(), -1, &f, Gdiplus::RectF((float)odaCiktiYeri.left, y, gen, o.Height + 1), nullptr, &beyaz);
+  return ceilf(o.Height);
+}
+static int odaListeUst() { // where the rows begin, or the sentence in their place
+  if (ozRenk != 1 || !odaDC || konusmaAcik()) return odaCiktiYeri.top;
+  Gdiplus::Graphics g(odaDC);
+  g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit); // as it is drawn
+  const int b = (int)mesajUyariCiz(g, 0, false);
+  return odaCiktiYeri.top + (b ? b + ow(12) : 0);
 }
 static const wchar_t* konusmaBasi() { return mesajlar.dahaVar ? D(L"Son 7 gün; hepsi okunamadı, daha fazlası olabilir") : D(L"Son 7 günün mesajları"); }
 static const wchar_t* konusmaSonu() { // beside the way back
@@ -264,13 +276,7 @@ static void konusmaCiz(Gdiplus::Graphics& g) { // in the image of the room, wher
     g.DrawString(D(L"İmza tutmuyor: bu mesajları kimin yazdığı bilinmiyor."), -1, &fKucuk, Gdiplus::RectF((float)sol, y, gen, satir), &tek, &beyaz);
   } else g.DrawString(genis(k.jj).c_str(), -1, &fKucuk, Gdiplus::RectF((float)sol, y, gen, satir), &tek, &soluk); // all of it: a name can be anybody's
   y += satir;
-  if (const std::wstring u = mesajUyari(); !u.empty()) {
-    Gdiplus::RectF o;
-    g.MeasureString(u.c_str(), -1, &fKucuk, Gdiplus::RectF(0, 0, gen, 1e4f), nullptr, &o);
-    g.DrawString(u.c_str(), -1, &fKucuk, Gdiplus::RectF((float)sol, y, gen, o.Height + 1), nullptr, &beyaz);
-    y += ceilf(o.Height);
-  }
-  y += ow(8);
+  y += mesajUyariCiz(g, y, true) + ow(8);
   g.DrawLine(&cizgi, (float)sol, y, (float)odaCiktiYeri.right, y);
   konusmaUst = (int)y + 1;
   konusmaAlt = alt - ow(44);
@@ -354,7 +360,8 @@ static void konusmaAc(int i) { // clicked
 }
 static void mesajKutuGoster(const std::wstring& yazi) { // where the list stands: a sentence, or the rows
   if (!ozCikti) return;
-  MoveWindow(ozCikti, odaCiktiYeri.left, odaCiktiYeri.top, odaCiktiYeri.right - odaCiktiYeri.left, odaCiktiYeri.bottom - odaCiktiYeri.top, FALSE);
+  const int ust = odaListeUst();
+  MoveWindow(ozCikti, odaCiktiYeri.left, ust, odaCiktiYeri.right - odaCiktiYeri.left, odaCiktiYeri.bottom - ust, FALSE);
   SetWindowTextW(ozCikti, gorunen(yazi).c_str());
   ShowWindow(ozCikti, yazi.empty() ? SW_HIDE : SW_SHOWNA);
 }
@@ -382,12 +389,17 @@ static void formDon(bool kutu) { // the room is made, and its fields stand as th
   mesajBosGoster();
   mesajYenidenAc(form);
 }
-static void formHesapGec() { // another account stands in the box: what was written with the one before waits
+static void formHesapGec() { // another account stands in the box: what was written with the one before waits, and what was read with it goes: a conversation never stands beside a form that would write from another account
   if (ozRenk != 1 || formKalir || !ozAlan[1] || hesapNo() == formHesap) return;
   satirCikar(odaDurumYazi, odaHesapSoz);
   odaHesapSoz.clear();
+  mesajBosTemiz(); // of the box of that one
   const std::wstring form = odaForm;
   formGec(form, std::wstring(odaFormAd));
+  if (mesajVar && mesajYeri.hesap != formHesap) {
+    mesajSil();
+    odaListeBas = 0;
+  }
   mesajSatirlari();
   mesajBosGoster();
   mesajYenidenAc(form);
@@ -395,6 +407,7 @@ static void formHesapGec() { // another account stands in the box: what was writ
 }
 static std::string mesajAcikKim() { return konusmaAcik() ? mesajKisi[odaAcikSatir].kisi : std::string(); }
 static void mesajListeKur(const std::string& c, const KasaYeri& yer) { // the answer to a reading
+  if (yer.hesap != hesapNo()) return mesajBosGoster(); // another account was chosen while it was read
   MesajOkuma o;
   std::string kod;
   std::wstring yazi;
@@ -499,7 +512,7 @@ static std::string mesajDurumu() { // for the log of the check build: numbers an
   for (const OdaSatir& r : odaSatirlar) yeni += r.yeni;
   wchar_t kutu[300] = L"";
   if (ozCikti && IsWindowVisible(ozCikti)) GetWindowTextW(ozCikti, kutu, 300);
-  std::string s = "mesaj odasi: " + std::to_string(mesajlar.l.size()) + " mesaj, " + std::to_string(mesajKisi.size()) + " kisi, " + std::to_string(yeni) + " yeni, acik " + (konusmaAcik() ? std::to_string(mesajKisi[odaAcikSatir].l.size()) : "-") + "; kutu: " + dar(kutu) + "; durum: " + dar(odaAltYazi()) + (konusmaAcik() ? (odaAltYazi().empty() || mesajUyari().empty() ? "" : " ") + dar(mesajUyari()) : "");
+  std::string s = "mesaj odasi: " + std::to_string(mesajlar.l.size()) + " mesaj, " + std::to_string(mesajKisi.size()) + " kisi, " + std::to_string(yeni) + " yeni, acik " + (konusmaAcik() ? std::to_string(mesajKisi[odaAcikSatir].l.size()) : "-") + "; kutu: " + dar(kutu) + "; durum: " + dar(odaAltYazi()) + (odaAltYazi().empty() || mesajUyari().empty() ? "" : " ") + dar(mesajUyari());
   for (char& c : s)
     if (c == '\r' || c == '\n') c = ' ';
   return s;
