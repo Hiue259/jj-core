@@ -49,13 +49,15 @@ static void haberIleri() { // the next one, if none is on the screen
     haberSira.erase(haberSira.begin());
     kutuKart(ne);
   }
-  // of a purchase that was cut off: not on the way into the room that lists it, which takes it back once it stands there
-  if (ozPencere && ozRenk == 3 && !odaSonuyor && (!odaHazir || odaOnde())) {
-    std::stable_partition(haberSira.begin(), haberSira.end(), [](const Haber& h) { return !(h.kutu & HB_YARIM); });
-    if (!haberSira.empty() && (haberSira[0].kutu & HB_YARIM)) return;
-  }
+  // of a purchase that was cut off: not on the way into the room that lists it, which takes it back once it stands there. And one that waited or was taken back does not come up over a window of this
+  // program: a menu takes it back, and what was chosen in the menu can be that window. It has time until the window is closed
+  const bool yolda = ozPencere && ozRenk == 3 && !odaSonuyor && (!odaHazir || odaOnde()), acik = pencereAcik();
+  auto durur = [&](const Haber& h) { return (h.kutu & HB_YARIM) && (yolda || (h.bekledi && acik)); };
+  std::stable_partition(haberSira.begin(), haberSira.end(), [&](const Haber& h) { return !durur(h); }); // it holds up no other one
+  if (!haberSira.empty() && durur(haberSira[0])) return;
   if (haberSira.empty() || !haberGonder(haberSira[0].ust, haberSira[0].yazi)) return; // not taken (the taskbar is gone): it waits for haberBak or tepsiKoy
   haberBu = haberSira[0];
+  if (haberBu.kutu & HB_YARIM) haberBu.bekledi = true; // if it is ever given again
   haberSira.erase(haberSira.begin());
   haberAn = GetTickCount64();
   haberGoruldu = false;

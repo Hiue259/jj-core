@@ -2058,6 +2058,38 @@ static int kendiniDene(const std::wstring& yol) {
       kapat_();
       haberBak(GetTickCount64());
       bak("a purchase that was cut off is said again when it is closed, unless its room has shown it", yarimDurur && yarimYine && !haberVar && haberSira.empty());
+      { // the menu took it back, and what was chosen there is a window of the program
+        auto yarimSirada = [] { return !haberVar && haberSira.size() == 1 && haberSira[0].kutu == HB_YARIM; };
+        temiz();
+        haberVer(3, L"JJ", L"cut off", HB_YARIM);
+        goster();
+        ac();
+        durumAc(0);
+        kapat_();
+        haberBak(GetTickCount64());
+        const bool bekler1 = durumPencere && yarimSirada();
+        tepsiKoy(); // as when a notice stays although it was taken back
+        const bool bekler2 = yarimSirada();
+        haberVer(-1, L"question", L"x", HB_SORU);
+        const bool gecer = haberVar && haberBu.kutu == HB_SORU && haberSira.size() == 1;
+        haberGeri(HB_SORU);
+        const bool bekler3 = yarimSirada();
+        if (durumPencere) DestroyWindow(durumPencere);
+        haberBak(GetTickCount64());
+        const bool sonra = haberVar && haberVerildi && haberBu.kutu == HB_YARIM && haberSira.empty();
+        bak("a purchase that was cut off is not said again over a window of the program, holds up no other one, and comes when that is closed", bekler1 && bekler2 && gecer && bekler3 && sonra);
+        temiz();
+        durumAc(0);
+        haberVer(3, L"JJ", L"cut off", HB_YARIM);
+        const bool hemen = durumPencere && haberVar && haberBu.kutu == HB_YARIM;
+        goster();
+        tepsiKoy(); // the taskbar is there anew: what stood there is gone with the old one
+        const bool durur = yarimSirada();
+        if (durumPencere) DestroyWindow(durumPencere);
+        haberBak(GetTickCount64());
+        bak("one that is new is said at once, whatever is open; given again it waits as well", hemen && durur && haberVar && haberBu.kutu == HB_YARIM);
+        temiz();
+      }
       // where the settings are, said once in the life of a wallet
       temiz();
       haberVer(-1, L"JJ", L"first");
