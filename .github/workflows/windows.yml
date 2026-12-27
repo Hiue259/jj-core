@@ -266,7 +266,7 @@ jobs:
         run: python tests/update_trials.py "$(ls dist/jjnet-*.exe)" "$(ls older/jjnet-*.exe)" --mouse --language tr
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: failure()
+        if: failure() || cancelled()
         with:
           name: screens-update
           path: ${{ runner.temp }}/shots
