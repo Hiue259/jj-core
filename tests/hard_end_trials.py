@@ -31,6 +31,7 @@ import time
 import picture_trials as t  # it stops here on any other computer
 
 c, JJ, FEE = t.c, 100_000_000, 100_000  # FEE: the least that this JJ network takes (src/chain.rs, MIN_FEE), and the window asks for no more
+t.shots = lambda of=t.shots: (of() / 'hard-end').mkdir(exist_ok=True) or of() / 'hard-end'  # the trial before it in the same job numbers its photos from 1 too
 KEYSTORE = t.home / 'cuzdanlar' / f'{t.NET}.json'
 c.kernel.CreateJobObjectW.argtypes, c.kernel.CreateJobObjectW.restype = [ctypes.c_void_p, w.LPCWSTR], w.HANDLE
 c.kernel.AssignProcessToJobObject.argtypes = [w.HANDLE, w.HANDLE]
