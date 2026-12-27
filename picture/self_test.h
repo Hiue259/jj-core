@@ -1159,6 +1159,7 @@ static int kendiniDene(const std::wstring& yol) {
     auto temiz = [] { // nothing is said, nothing waits
       haberSira.clear();
       haberVar = haberVerildi = false;
+      haberBakis = 0;
       kutuDendi[0] = kutuDendi[1] = 0;
       kutuBorc = 0;
     };
@@ -2080,6 +2081,40 @@ static int kendiniDene(const std::wstring& yol) {
           while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
         bak("its own timer looks", haberBakis == 2 && tepsiPencere && tepsiVar);
         kapat_();
+        temiz();
+        // it was read while nothing was open, and it stays
+        auto okundu2 = [&] {
+          haberVer(3, L"x", L"y", HB_SONUC);
+          goster();
+          haberGeri(HB_SONUC, 3);
+        };
+        okundu2();
+        const bool erken3 = kondu(400), gider = kondu(1020);
+        ac();
+        const bool birKez = !kondu(1400) && !kondu(2000);
+        kapat_();
+        bak("one that was read and stands there all the same: it goes with its icon although nothing opens, once", !erken3 && gider && birKez);
+        temiz();
+        okundu2();
+        for (const ULONGLONG son = GetTickCount64() + 5000; haberBakis == 1 && GetTickCount64() < son; Sleep(2))
+          while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+        bak("a timer looks for that one too", haberBakis == 2 && tepsiVar); // nobody opens anything
+        temiz();
+        okundu2();
+        ac();
+        const bool cabuk = kondu(320);
+        kapat_();
+        temiz();
+        haberVer(3, L"x", L"y", HB_SONUC);
+        goster();
+        ac();
+        kapat_(); // before anybody looked
+        const bool kapali = !kondu(400) && kondu(1020);
+        bak("the window opens or closes before anybody has looked: looked for all the same", cabuk && kapali);
+        temiz();
+        okundu2();
+        haberVer(2, L"x", L"next");
+        bak("another one was given since: what stands there is that one", haberVar && !kondu(1020) && !kondu(2000));
         temiz();
         // Windows has not shown it yet
         haberVer(3, L"x", L"y");

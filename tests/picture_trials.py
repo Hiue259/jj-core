@@ -1803,6 +1803,8 @@ def bought_meanwhile(p, node, mine):
     c.said(owner(node, MEANWHILE) == raw[mine], 'the name belongs to who bought it', f'{owner(node, MEANWHILE)}')
     o = room(p, 3)
     told(p, MEANWHILE)
+    if not NOT_TRIED:  # taken back as the room opened. One that stays lies over the window of the icon in every trial after this one (Server 2022, five runs)
+        step(p, 'the notice about it has gone', lambda: not notices_there(), 8)
     list_has_lines(p, o, 'its list has lines')
     leave(p, o)
 
