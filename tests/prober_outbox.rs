@@ -215,12 +215,12 @@ fn at_the_height_the_prober_starts_over_and_does_not_go_back() {
     let mut said = Vec::new();
     for i in 0..200 {
         if i == 100 { out.push(rounds(1).remove(0)); }
-        let (sent, notes) = step(&mut out, seen(19, false, 17, 0));
+        let (sent, notes) = step(&mut out, seen(19, false, 14, 0));
         assert!(sent.is_empty());
         said.extend(notes);
     }
     // one line when the node is believed, and then one for each round
-    assert!(said.len() == 3 && said[0].contains("the node is 19 and the next number 17, and an earlier look saw 21 and 15") && said[1..].iter().all(|n| n.contains("the node is 19, below the height")), "{:?}", said);
+    assert!(said.len() == 3 && said[0].contains("the node is 19 and the next number 14, and an earlier look saw 21 and 15") && said[1..].iter().all(|n| n.contains("the node is 19, below the height")), "{:?}", said);
     assert_eq!(step(&mut out, seen(20, true, 15, 0)), record(15));
     assert_eq!(step(&mut out, seen(21, true, 16, 0)), record(16));
     assert_eq!(step(&mut out, seen(22, true, 17, 0)), (vec![], vec![]));

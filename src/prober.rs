@@ -429,6 +429,9 @@ mod tests {
         let l = own.got();
         assert!(l.len() == 1 && liar.got().is_empty());
         for n in [&own, &liar] { assert_eq!((says(&l[0], n, "site"), says(&l[0], n, "isim"), says(&l[0], n, "mesaj")), (None, None, Some(false))); }
+        // the network stands still again, at a height that is known: a new round does not go out either
+        own.is(|s| s.age = Some(31));
+        assert!(next_round(&mut d).len() == 1 && own.got().is_empty() && liar.got().is_empty());
     }
     #[test]
     fn own_nodes_that_do_not_agree_judge_nobody() {
