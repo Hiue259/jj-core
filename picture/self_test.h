@@ -1533,7 +1533,10 @@ static int kendiniDene(const std::wstring& yol) {
       while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
     bak("and are tried again by themselves", hedef() == 3 && haberSira.size() == 1);
     tepsiKoy();
-    bak("the icon was put there again: the next one at once", haberVar && hedef() == -1 && haberSira.empty());
+    const bool gorulmedi = haberVar && hedef() == 3 && haberSira.size() == 1; // nobody has seen it: the same one again
+    haberTiklandi(NIN_BALLOONSHOW);
+    tepsiKoy();
+    bak("the icon was put there again: the next one at once, but not before the one that was out has been seen", gorulmedi && haberVar && hedef() == -1 && haberSira.empty());
     temiz();
     haberVer(-1, L"desk", L"x", HB_TAKAS);
     haberVer(3, L"a", L"x");
