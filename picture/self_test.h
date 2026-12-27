@@ -4416,6 +4416,21 @@ static int kendiniDene(const std::wstring& yol) {
         oturumYenile(true);
         der(okuma({kayit("90", "gelen", A, ayse, "", 9000, "eski"), kayit("91", "gelen", V, veli, "", 50, "en yeni"), kayit("92", "gelen", A, ayse, "", 1, "imzasiz", false)}));
         bak("open messages: a notice leads to the newest one that was not read", mesajAcikKim() == V && kutuOkunduMu("z91") && !kutuOkunduMu("z90") && alanOku(ozAlan[1]).empty() && formlar[L""].metin == L"taslak");
+        {
+          odaSatirAc(-1);
+          const std::string yeni = okuma({kayit("94", "gelen", A, ayse, "", 1, "yeni"), kayit("91", "gelen", V, veli, "", 50, "en yeni")});
+          oturumYenile(true);
+          SetWindowTextW(ozAlan[1], L"");
+          for (wchar_t c : {L'a', L'b'}) SendMessageW(ozAlan[1], WM_CHAR, c, 0);
+          der(yeni);
+          bak("open messages: whoever has begun to write is not led away from it", !konusmaAcik() && odaForm.empty() && alanOku(ozAlan[1]) == "ab" && !kutuOkunduMu("z94"));
+          SetWindowTextW(ozAlan[1], L"taslak");
+          for (int i = 0; i < (int)odaSatirlar.size(); i++)
+            if (odaSatirlar[i].adres == genis(veli)) {
+              odaSatirAc(i);
+              break;
+            }
+        }
         denemeArkada = true;
         oturumYenile(false);
         der(okuma({kayit("91", "gelen", V, veli, "", 50, "en yeni"), kayit("93", "gelen", V, veli, "", 1, "arkadayken")}));

@@ -1240,14 +1240,11 @@ def comes_in(p, node, mine, sender):
     step(p, 'one message is unread', lambda: count() == {'tr': '1 yeni', 'en': '1 new'}[language], 60)
     press(p, icon(p), line, 'the line for messages')
     o = arrived(p, window(p, ROOM), 1)
-    read_box(p, o)
-    list_has_lines(p, o, 'something stands in the inbox')
-    leave(p, o)
-    c.said(count() == {'tr': '1 yeni', 'en': '1 new'}[language], 'read into the list, and not opened: it still counts as unread', count())
-    press(p, icon(p), line, 'the line for messages, once more')
-    o = arrived(p, window(p, ROOM), 1)
-    read_box(p, o)
-    list_has_lines(p, o, 'something stands in the inbox')
+    if user.IsWindowVisible(user.GetDlgItem(o, PASS)):
+        read_box(p, o)
+        list_has_lines(p, o, 'something stands in the inbox')
+    else:
+        step(p, 'the messages are open: it leads to whoever wrote', lambda: text(user.GetDlgItem(o, FIELD)) == address_of(sender), 90)
     opened_talk(p, o, address_of(sender), 'from outside')
     fill(p, o, FIELD + 1, 'a draft', 'a draft for that person')
     back_to_list(p, o)
@@ -1939,6 +1936,13 @@ def breaks_down(p, node):
     leave(p, o)
 
 
+def own_form(p, o):
+    """the form of the list. While the messages are open the room can have led to the newest one that is not read"""
+    tab(p, o, 0, 'write')
+    if user.GetWindowLongW(user.GetDlgItem(o, FIELD), -16) & 0x800:  # GWL_STYLE, ES_READONLY
+        back_to_list(p, o)
+
+
 def to_a_name(p, node, mine, other):
     """money to a name that somebody else has by now; a message to one of our own: the first press shows whose it is and sends nothing"""
     o = room(p, 0)
@@ -1955,7 +1959,7 @@ def to_a_name(p, node, mine, other):
     leave(p, o)
     o, count = room(p, 1), lambda: node.status().get('zarf')
     before = count()
-    tab(p, o, 0, 'write')
+    own_form(p, o)
     for i, t in enumerate((MEANWHILE, 'to a name')):
         fill(p, o, FIELD + i, t, f'field {i + 1}')
     password(p, o)

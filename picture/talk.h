@@ -67,7 +67,7 @@ static void oturumBitti(const MoHaber& h) { // the one way in which it leaves th
   }
   if (mesajVar) {
     const std::wstring n = oturumNeden(h.neden), soz = n + (n.empty() ? L"" : L" ") + D(L"Mesajlar kapandı ve buradan silindi. Yeniden okumak için kasa parolanı yaz.");
-    const std::wstring form = GetWindowTextLengthW(ozAlan[1]) ? odaForm : std::wstring();
+    const std::wstring form = odaForm;
     mesajSil();
     odaListeBas = 0;
     odaAcikSatir = -1;
@@ -281,6 +281,10 @@ static void oturumBurada() { // the user types or clicks in the room
     odaYenile();
   }
   if (oturumda()) moBurada(GetTickCount64());
+}
+static void oturumDokundu(HWND alan) { // the same. Whoever has begun something here is not led away from it. alan: the field that has changed; nullptr: a click
+  if (!alan || (!formKuruluyor && (alan == ozAlan[0] || alan == ozAlan[1]))) oturumYeniye = false;
+  oturumBurada();
 }
 static void oturumYenile(bool yeniye) { // the room has opened, or something new is in the box: read again without being asked. yeniye: a notice leads there
   if (ozRenk != 1 || !ozPencere || !moAcik(simdikiKasa())) return;

@@ -1070,6 +1070,7 @@ static bool oturumda(); // the messages that stay open: talk.h
 static std::wstring oturumYazi();
 static void oturumKapat();
 static void oturumBurada();
+static void oturumDokundu(HWND alan);
 static void oturumYenile(bool yeniye);
 static void oturumOdada();
 static RECT odaKapatYeri{0, 0, 0, 0}; // "Şimdi kapat"
@@ -2836,7 +2837,7 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     haberGeri(HB_SONUC, ozRenk);
   }
   if (odakGeri(h, m, w, odaOdakTut)) return 0;
-  if (ozRenk == 1 && (m == WM_LBUTTONDOWN || m == WM_MOUSEWHEEL || (m == WM_COMMAND && HIWORD(w) == EN_CHANGE))) oturumBurada();
+  if (ozRenk == 1 && (m == WM_LBUTTONDOWN || m == WM_MOUSEWHEEL || (m == WM_COMMAND && (HIWORD(w) == EN_CHANGE || HIWORD(w) == BN_CLICKED)))) oturumDokundu(m == WM_COMMAND && HIWORD(w) == EN_CHANGE ? (HWND)l : nullptr);
   switch (m) {
   case WM_ERASEBKGND: return 1;
   case WM_PAINT: {

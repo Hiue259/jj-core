@@ -106,7 +106,6 @@ static void formGec(const std::wstring& yeni, const std::wstring& ad) { // the o
     formBosalt(f);
   }
   if (!ad.empty()) odaFormAd = ad;
-  oturumBurada(); // one whose program does not know the key of the session needs the password, the next one does not
   SendMessageW(ozAlan[0], EM_SETREADONLY, !alanYazilir(0), 0);
   SendMessageW(ozAlan[1], EM_SETREADONLY, !alanYazilir(1), 0);
   odaEksikBak();

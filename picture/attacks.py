@@ -2174,7 +2174,7 @@ sys.exit(0 if second else {code})
     went = json.dumps({'to': 1, 'tamam': True, 'zaman': now}) + '\n' + json.dumps({'to': 1, 'kopya': True, 'id': 'ffff'}) + '\n'
     # the same while the messages are open and no password is asked for
     said, asked, log = run(answer(two[:3]), 0, *draft, '--sonra-yaz', 'an answer', '--sonra-alici', other, '--sonra-bas', 1, later=went)
-    check('talk: open: what is typed beside a conversation goes to its person', out(asked) == [[known[0], 'an answer']] and 'Message sent.' in said, f'{said} {log[-300:]}')
+    check('talk: open: what is typed beside a conversation goes to its person', out(asked) == [[known[1], 'an answer']] and 'Message sent.' in said, f'{said} {log[-300:]}')
     said, asked, log = run(answer(two[:3]), 0, *draft, '--sonra-geri', 1, '--sonra-bas', 1, later=went)
     check('talk: open: the form of the list goes to its own recipient', [x[1] for x in out(asked)] == ['hello there'] and all(len(x[0]) == 88 and x[0] not in known for x in out(asked)) and 'Message sent.' in said, f'{said} {log[-300:]}')
     for presses in (1, 2):
