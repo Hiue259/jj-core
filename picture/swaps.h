@@ -1550,6 +1550,9 @@ static int takasAdimlar(const std::wstring& adimlar) {
       if (!ozPencere) return 8;
       SendMessageW(ozPencere, WM_COMMAND, O_DUGME + _wtoi(v.c_str()), 0);
       don(700);
+    } else if (ne == L"isimson") { // until the purchase has ended, but so many ms at most; and then until that is shown
+      for (const DWORD bas = GetTickCount(); isimSuruyor && GetTickCount() - bas < (DWORD)_wtoi(v.c_str());) don(50);
+      don(700);
     } else if (ne == L"tamam") { // the main button, whatever it says
       if (!ozPencere || !ozAna) return 8;
       SendMessageW(ozPencere, WM_COMMAND, GetDlgCtrlID(ozAna), (LPARAM)ozAna);
@@ -1557,7 +1560,16 @@ static int takasAdimlar(const std::wstring& adimlar) {
     else if (ne == L"yarimbak" || ne == L"yarimsatir" || ne == L"yarimoku") { // the form for a name: what the button and the note say about the one that is typed (yarimbak), or chosen in the list (yarimsatir: number of the line), or stands there (yarimoku)
       if (!ozPencere || ozRenk != 3) {
         ozellikAc(3);
-        don(5000);
+        const DWORD bas = GetTickCount();
+        for (bool durur = false; !durur && GetTickCount() - bas < 15000;) { // the room is there and both lists have been read. 5 s at most when one cannot be
+          don(1000);
+          bool okundu;
+          {
+            std::lock_guard<std::mutex> kl(yarimKilit);
+            okundu = ayniKasa(yarimYer, simdikiKasa()) && !yarimGoster;
+          }
+          durur = odaHazir && odaYaziBitti && !odaOkuyor && (okundu || GetTickCount() - bas >= 5000);
+        }
       }
       if (!ozPencere || !ozAna) return 8;
       if (ne == L"yarimbak") SetWindowTextW(ozAlan[0], v.c_str());
