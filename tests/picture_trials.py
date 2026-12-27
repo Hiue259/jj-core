@@ -713,9 +713,23 @@ def lines_of(at):
 
 
 def choose(m, i):
-    r = w.RECT()
+    """a line of an open menu, once nothing lies over it: a click on a notice that is just going would not reach the menu"""
+    r, name = w.RECT(), ctypes.create_unicode_buffer(80)
     assert user.GetMenuItemRect(None, m, i, ctypes.byref(r)), ctypes.get_last_error()
-    press_at((r.left + r.right) // 2, (r.top + r.bottom) // 2)
+    at = (r.left + r.right) // 2, (r.top + r.bottom) // 2
+
+    def free():
+        name.value = ''
+        user.GetClassNameW(user.WindowFromPoint(w.POINT(*at)), name, 80)
+        return name.value == c.MENU
+    begun = time.time()
+    if not wait(free, 10):
+        c.said(False, 'a line of the menu can be pressed', f'over it lies {whose(user.GetAncestor(user.WindowFromPoint(w.POINT(*at)), 2))}')
+        shot()
+        raise Red
+    if time.time() - begun > 0.1:
+        print(f'    the line of the menu was free after {time.time() - begun:.1f} s', flush=True)
+    press_at(*at)
 
 
 def icon(p):
@@ -2398,7 +2412,21 @@ def menu_watched(p):
     return lines
 
 
+def off_the_notice(p):
+    """a notice that comes while no other window is open gets the keyboard, and Windows gives it to no program then: one that is taken back can stay. A user has clicked somewhere before; here it is a click
+    on the empty desktop. What the menu does while a notice has the keyboard is tried by keyboard_with_a_notice"""
+    if user.GetForegroundWindow() not in notices_there():
+        return
+    at = user.GetSystemMetrics(0) - 40, 40
+    under = whose(user.GetAncestor(user.WindowFromPoint(w.POINT(*at)), 2))
+    press_at(*at)
+    c.until(p, lambda: user.GetForegroundWindow() not in notices_there(), 3)
+    print(f'    a notice had the keyboard; after a click on {under} it is with {whose(user.GetForegroundWindow())}', flush=True)
+
+
 def menu_once(p, tell=False):
+    if not tell:
+        off_the_notice(p)
     lines = menu_watched(p)
     held = esc_held()
     try:
