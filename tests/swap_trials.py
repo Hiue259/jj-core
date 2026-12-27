@@ -78,7 +78,8 @@ class Swap:
         return tuple((self.node.has(a), self.coin.has(n)) for a, n in zip((self.mine, self.other), self.nim))
 
     def picture(self):
-        p = t.picture(line=[str(t.exe.with_name('jj.exe')), '--ag', str(self.node.port), '--takas-ek', f',"nimiq":"{self.coin.url}"'])
+        """the trial build has no settings file (picture/window.h, ayarYolu): its language, too, is an option"""
+        p = t.picture(line=[str(t.exe.with_name('jj.exe')), '--ag', str(self.node.port), '--dil', t.language, '--takas-ek', f',"nimiq":"{self.coin.url}"'])
         t.step(p, 'it hears the node', lambda: t.NET in '\n'.join(t.menu_once(p)), 60)
         o = t.room(p, 0)
         t.tab(p, o, 4, 'swaps')
@@ -210,7 +211,6 @@ def all_trials():
         return address
     own, sender = t.home / 'cuzdanlar' / f'{t.NET}.json', t.work / 'other.json'
     mine, other, miner = wallet('mine', own), wallet('other', sender), wallet('miner', t.work / 'miner.json')
-    t.setting('dil', {'tr': '1', 'en': '2'}[t.language], 'pencere')
     folder = t.home / 'by-hand'
     folder.mkdir(parents=True)
     (folder / 'rules.json').write_text(json.dumps(dict(network=t.NET, timedHeight=1, blockTime=1000, window=20, initialWork=256, scoreHeight=1, feeHeight=1, networkSigHeight=1, strictBlockHeight=1,
