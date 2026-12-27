@@ -1409,7 +1409,7 @@ static void takasDongu() {
     yer.hesap = 0; // the swaps of every account
     const std::wstring& k = yer.yol;
     if (k.empty() || GetFileAttributesW((k.substr(0, k.find_last_of(L'\\')) + L"\\takas").c_str()) == INVALID_FILE_ATTRIBUTES) continue;
-    std::string g = cuzdanGirdi({"swaps"}, "", ",\"data\":\"1\"", yer);
+    std::string g = cuzdanGirdi({"swaps"}, "", ",\"data\":\"1\"" + dar(takasEk), yer);
     Silen gSil(g);
     DWORD kod;
     const std::string c = calistirIs(jjnetKomutu(), g, kod);
