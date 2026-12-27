@@ -233,7 +233,7 @@ def says(p, what, *parts):
 
 
 # Windows' own reader of pictures, on the screen made larger in three ways: small letters that are read wrong in one are often read right in another
-READER = r'''param([int]$x, [int]$y, [int]$w, [int]$h, $file)
+READER = r'''param([int]$x, [int]$y, [int]$w, [int]$h, $file, [int]$turned)
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $ErrorActionPreference = 'Stop'
 Add-Type -A System.Drawing, System.Runtime.WindowsRuntime
@@ -248,7 +248,14 @@ foreach ($k in 2, 3, 4) {
   $b = New-Object Drawing.Bitmap ($w * $k), ($h * $k)
   $g = [Drawing.Graphics]::FromImage($b)
   $g.InterpolationMode = 'HighQualityBicubic'
-  $g.DrawImage($a, 0, 0, $b.Width, $b.Height)
+  $c = New-Object Drawing.Imaging.ImageAttributes
+  if ($turned) {
+    $m = New-Object Drawing.Imaging.ColorMatrix
+    foreach ($i in 0, 1, 2) { foreach ($j in 0, 1, 2) { $m."Matrix$i$j" = [single](-(0.299, 0.587, 0.114)[$i]) } }
+    $m.Matrix40 = $m.Matrix41 = $m.Matrix42 = [single]1
+    $c.SetColorMatrix($m)
+  }
+  $g.DrawImage($a, (New-Object Drawing.Rectangle 0, 0, $b.Width, $b.Height), 0, 0, $a.Width, $a.Height, 'Pixel', $c)
   $b.Save($file)
   $f = Wait-For ([Windows.Storage.StorageFile]::GetFileFromPathAsync($file)) ([Windows.Storage.StorageFile])
   $s = Wait-For ($f.OpenAsync('Read')) ([Windows.Storage.Streams.IRandomAccessStream])
@@ -262,12 +269,12 @@ foreach ($k in 2, 3, 4) {
 '''
 
 
-def on_screen(x=0, y=0, width=None, height=None):
-    """what can be read in this part of the screen, once for each size. The photo goes at once: it is not for the report"""
+def on_screen(x=0, y=0, width=None, height=None, turned=False):
+    """what can be read in this part of the screen, once for each size. turned: in grey, with light and dark the other way round. The photo goes at once: it is not for the report"""
     script, photo = work / 'reader.ps1', work / 'reader.png'
     script.write_text(READER, encoding='utf-8-sig')
     try:
-        r = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script), *map(str, (x, y, width or user.GetSystemMetrics(0), height or user.GetSystemMetrics(1), photo))],
+        r = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script), *map(str, (x, y, width or user.GetSystemMetrics(0), height or user.GetSystemMetrics(1), photo, int(turned)))],
                            capture_output=True, timeout=60, creationflags=NO_WINDOW)
     finally:
         photo.unlink(missing_ok=True)
@@ -293,6 +300,8 @@ def alike(sentence, reading):
 
 def readable(sentence, seen):
     of = [(alike(sentence, x), x) for x in on_screen()]
+    if max(of)[0] < 0.85:  # it left out a whole address that stood there in light letters on dark, at each size and every time, and read it in dark letters on light
+        of += [(alike(sentence, x), x) for x in on_screen(turned=True)]
     best = max(of)
     print('    read:', ', '.join(f'{n:.2f}' for n, _ in of), '' if best[0] >= 0.85 or best[0] in seen else best[1][-900:], flush=True)
     seen.append(best[0])
