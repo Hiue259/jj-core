@@ -291,6 +291,11 @@ static float aralikliBoy(Gdiplus::Graphics& g, const std::wstring& s, const Gdip
   }
   return x;
 }
+static std::wstring odaListeBasligi(Gdiplus::Graphics& g, const Gdiplus::Font& f, std::wstring y, float gen) { // above the list; where the room for it is small, only its first part
+  const size_t i = y.find(L"   \u00B7   ");
+  if (i != std::wstring::npos && aralikliBoy(g, y, f, ow(34) / 10.f) > gen) y.erase(i);
+  return y;
+}
 static std::wstring odaHesapEtiketi(Gdiplus::Graphics& g, const Gdiplus::Font& f) { // above the narrow field: what is typed there, and which number is the first account, if there is room for that
   const std::wstring uzun = D(L"Hesap (0: ana)");
   return aralikliBoy(g, buyukHarf(uzun), f, ow(16) / 10.f) <= odaHesapYeri.right - odaHesapYeri.left + ow(10) ? uzun : std::wstring(D(L"Hesap"));
@@ -1189,11 +1194,7 @@ static void odaStatikCiz() {
   g.DrawString(o.aciklama, -1, &fMetin, Gdiplus::RectF((float)(sol - ow(4)), (float)ow(284), (float)(sx - sol - ow(60)), (float)ow(120)), &sf,
                &soluk);
   // left: the list. Accounts and names line by line (odaListeKur); output it does not know (received messages, mail) as plain text in the same place (ozCikti)
-  aralikliYaz(g,
-              buyukHarf(kazmaAcik                  ? D(L"Son bloklar")
-                        : odaListeTur == "history" ? D(L"Hareketler")
-                                                   : o.liste),
-              fRenk, (float)sol, (float)(odaCiktiYeri.top - ow(40)), ow(34) / 10.f, soluk);
+  float basligaYer = (float)(odaCiktiYeri.right - sol);
   odaKapatYeri = RECT{0, 0, 0, 0};
   if (const std::wstring acikYazi = ozRenk == 1 ? oturumYazi() : L""; !acikYazi.empty()) { // until when the messages are open, and the way to end it
     const wchar_t* kapat = D(L"Şimdi kapat");
@@ -1205,7 +1206,9 @@ static void odaStatikCiz() {
     g.DrawString(kapat, -1, &fNot, Gdiplus::PointF(kx, ky), &vurguK);
     g.DrawString(acikYazi.c_str(), -1, &fNot, Gdiplus::PointF(kx - ow(14) - oy.Width, ky), &soluk);
     odaKapatYeri = RECT{(int)kx - ow(8), (int)ky - ow(8), odaCiktiYeri.right + ow(8), odaCiktiYeri.top - ow(8)};
+    basligaYer = kx - ow(14) - oy.Width - ow(14) - sol;
   }
+  aralikliYaz(g, odaListeBasligi(g, fRenk, buyukHarf(kazmaAcik ? D(L"Son bloklar") : odaListeTur == "history" ? D(L"Hareketler") : o.liste), basligaYer), fRenk, (float)sol, (float)(odaCiktiYeri.top - ow(40)), ow(34) / 10.f, soluk);
   g.DrawLine(&cizgi, (float)sol, (float)(odaCiktiYeri.top - ow(10)), (float)odaCiktiYeri.right, (float)(odaCiktiYeri.top - ow(10)));
   {
     const Gdiplus::FontStyle R = Gdiplus::FontStyleRegular;

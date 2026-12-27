@@ -1252,8 +1252,8 @@ def comes_in(p, node, mine, sender):
     if user.IsWindowVisible(user.GetDlgItem(o, PASS)):
         read_box(p, o)
         list_has_lines(p, o, 'something stands in the inbox')
-    else:
-        step(p, 'the messages are open: it leads to whoever wrote', lambda: text(user.GetDlgItem(o, FIELD)) == address_of(sender), 90)
+    else:  # the messages are open: the room reads by itself. A notice would lead to whoever wrote, the icon to the list
+        list_has_lines(p, o, 'the messages are open: it stands in the list')
     opened_talk(p, o, address_of(sender), 'from outside')
     fill(p, o, FIELD + 1, 'a draft', 'a draft for that person')
     back_to_list(p, o)
