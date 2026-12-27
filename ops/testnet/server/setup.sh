@@ -162,7 +162,11 @@ firewall-keep)
 start)
   need_root; if [ "$DRY" = 1 ] && [ $# = 1 ]; then read_conf "$1"; else read_conf "$CONF"; fi
   [ "$DRY" = 1 ] || systemctl is-enabled -q jj-testnet-firewall.service || die "first the firewall: setup.sh firewall, then firewall-keep"
-  if [ "$ROLE" = prober ]; then run systemctl enable --now jj-testnet-prober.service; exit 0; fi
+  if [ "$ROLE" = prober ]; then
+    run systemctl enable --now jj-testnet-prober.service
+    echo "Its own node, whose word it takes: $(conf PROBE_NODES | cut -d, -f1). Each prober of the network needs another one (docs/PROBERS.md)"
+    exit 0
+  fi
   run systemctl enable --now jj-testnet.service
   wait_for_node || die "the node does not answer. Why: journalctl --namespace=jj-testnet -u jj-testnet -n 50"
   run systemctl enable --now jj-testnet-backup.timer jj-testnet-health.timer

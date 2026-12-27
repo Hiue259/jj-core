@@ -3,6 +3,7 @@
 //! prober's side (writing a record, and handing rounds over in order). What a record does to the state is in
 //! `chain::apply_tx`.
 use crate::chain::sha;
+use crate::services::is_address;
 use crate::wallet::Account;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashSet, VecDeque};
@@ -122,12 +123,19 @@ impl View {
             nodes: v["nodes"].as_array()?.iter().map(|x| x.as_str().map(String::from)).collect::<Option<_>>()? })
     }
 }
+/// One result for each node and kind. Two entries can have the same identity (two addresses of one node): the good one counts
+pub fn merge(round: Vec<Outcome>) -> Vec<Outcome> {
+    let mut l: Vec<Outcome> = Vec::new();
+    for o in round { match l.iter_mut().find(|x| x.address == o.address && x.work == o.work) { Some(x) => x.success |= o.success, None => l.push(o) } }
+    l
+}
 /// A round as a record on the list of `view`. Returns the record (None: nothing fits) and the results that did not fit: new nodes beyond
 /// the size limit, and those for which the list has no room (second list). Two results for one node and kind in a round (two addresses of
 /// one node): the good one counts.
 pub fn write(k: &Account, view: &View, round: &[Outcome], seq: i64, network: Option<&str>) -> (Option<Value>, Vec<Outcome>, Vec<Outcome>) {
     let mut results: BTreeMap<&str, [Option<bool>; 4]> = BTreeMap::new();
-    for o in round { if let Some(w) = WORKS.iter().position(|w| *w == o.work) { let x = &mut results.entry(&o.address).or_default()[w]; *x = Some(x.unwrap_or(false) || o.success); } }
+    // an address of another form would make the whole record one that no block takes
+    for o in round.iter().filter(|o| is_address(&o.address)) { if let Some(w) = WORKS.iter().position(|w| *w == o.work) { let x = &mut results.entry(&o.address).or_default()[w]; *x = Some(x.unwrap_or(false) || o.success); } }
     let byte = |r: &[Option<bool>; 4]| r.iter().fold(0u8, |b, x| b << 2 | match x { None => 0, Some(false) => 1, Some(true) => 2 });
     let mut numbered: Vec<u8> = view.nodes.iter().map(|n| results.get(n.as_str()).map_or(0, byte)).collect();
     while numbered.last() == Some(&0) { numbered.pop(); }
@@ -164,12 +172,16 @@ struct Item { round: u64, result: Outcome, seq: Option<i64> }
 #[derive(Default)]
 pub struct Outbox { items: VecDeque<Item>, next_round: u64, compact: Option<bool>, high: i64, mined: i64, behind: u32,
     /// the round that came since the last look; and how many rounds there were when the last line about a node below the height was said
-    fresh: Option<u64>, said: Option<u64> }
+    fresh: Option<u64>, said: Option<u64>,
+    /// how many rounds there were when a refusal was last said
+    refusal: Option<u64> }
 /// rounds that wait at most; with more the oldest is given up (the chain stands still, or the prober is not in the rules)
 pub const WAITING: u64 = 100;
 /// looks at a node whose tip, or whose next number, is below one seen before, until it is believed (blocks were left for others, or no better node is there)
 const BEHIND: u32 = 60;
 impl Outbox {
+    /// `mined`: the highest next number that an earlier run believed
+    pub fn go_on_from(&mut self, mined: i64) { self.mined = self.mined.max(mined); }
     pub fn is_empty(&self) -> bool { self.items.is_empty() }
     /// Is this node's tip, or the prober's next number at it, below one seen before?
     pub fn is_below(&self, view: &View) -> bool { view.height < self.high || view.mined < self.mined }
@@ -184,7 +196,7 @@ impl Outbox {
         let number = self.next_round;
         self.next_round += 1;
         self.fresh = Some(number);
-        self.items.extend(round.into_iter().map(|result| Item { round: number, result, seq: None }));
+        self.items.extend(merge(round).into_iter().filter(|o| is_address(&o.address)).map(|result| Item { round: number, result, seq: None }));
         let before = self.items.len();
         self.items.retain(|i| i.round + WAITING > number);
         self.items.len() == before
@@ -195,12 +207,12 @@ impl Outbox {
         // a node that is behind knows neither the txs of the last blocks nor, at the height, the form: a round would be lost or written twice
         if self.is_below(view) {
             if self.behind < BEHIND { self.behind += 1; return notes; }
-            notes.push(format!("the next block of the node is {} and the next number {}, and an earlier look saw {} and {}: after {} looks the node is believed", view.height, view.mined, self.high, self.mined, BEHIND));
+            notes.push(format!("the next block of the node is {} and the next number {}, and what was seen before is {} and {}: after {} looks the node is believed", view.height, view.mined, self.high, self.mined, BEHIND));
             self.mined = self.mined.min(view.mined);
         }
         (self.high, self.behind) = (view.height, 0);
         if self.compact == Some(true) && !view.compact {
-            if self.said.replace(self.next_round) != Some(self.next_round) { notes.push(format!("the next block of the node is {}, below the height for records: nothing is written until it is there again", view.height)); }
+            if self.said.replace(self.next_round) != Some(self.next_round) { notes.push(format!("the next block of the node is {}, below the height for records: nothing is written until it is there again. If that height never came, start the prober anew", view.height)); }
             return notes;
         }
         self.mined = view.mined;
@@ -227,6 +239,12 @@ impl Outbox {
                 notes.push(format!("the list is full ({} nodes): the results of {} nodes are not written", view.nodes_max, full.len()));
                 self.items.retain(|i| i.round != round || i.seq != bound || !full.contains(&i.result.address));
             }
+            // the list was longer when it was signed: they have their number, and there is no room at it any more
+            if bound.is_some() && !later.is_empty() {
+                let of = |i: &Item| i.round == round && i.seq == bound && later.contains(&i.result.address);
+                notes.push(format!("{} results of a round that is written again have no room at its number any more; given up", self.items.iter().filter(|i| of(i)).count()));
+                self.items.retain(|i| !of(i));
+            }
             let Some(tx) = tx else { return notes };
             for i in self.items.iter_mut().filter(|i| i.round == round && i.seq == bound && !later.contains(&i.result.address)) { i.seq = Some(seq); }
             if let Answer::Refused(why) = send(&tx) { if let Some(n) = refused(&why) { notes.push(n); self.items.retain(|i| i.round != round); } }
@@ -241,7 +259,8 @@ impl Outbox {
             match send(&k.signed(f)) {
                 Answer::Taken => seq += 1,
                 Answer::Unknown => break,
-                Answer::Refused(why) => match refused(&why) { Some(n) => { notes.push(n); given_up = Some(i.round); break; } None => break },
+                Answer::Refused(why) => match refused(&why) { Some(n) => { notes.push(n); given_up = Some(i.round); break; }
+                    None => { if why != "queue-per-sender" && self.refusal.replace(self.next_round) != Some(self.next_round) { notes.push(format!("a result was refused: {}; it is tried again", why)); } break; } },
             }
         }
         // the rest of a refused round: nothing of it was sent after the refusal

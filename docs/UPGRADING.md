@@ -136,6 +136,12 @@ The order matters. Do not start a step before the one above it is confirmed.
 7. **After H:** `/status` `finalityV2`: `active`, then the first final voted by the members, then finals at a normal pace, `halted` stays null.
 8. Only then consider `bondHeight`.
 
+## Probers: which node is their own
+
+A prober now takes the word of its own nodes only, and hands its rounds to them only ([`PROBERS.md`](PROBERS.md), "Its own nodes"). Without a new option that is the **first entry of `--nodes`**. Until now
+the next entry took over when the first one did not answer; now the rounds wait. If the second entry is yours too, add `--own 2`. If the first one is not a node that you run or trust, change the order.
+The first line of the log says which entries are its own. Probers keep a new small file beside the key, `<key file>.next`.
+
 ## Activating compact prober records
 
 `proberRecordHeight` H changes how probers write their results ([`PROBERS.md`](PROBERS.md), "Compact records"). The same results give the same scores as before. What changes: scores for nodes that a prober

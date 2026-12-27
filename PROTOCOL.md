@@ -132,9 +132,13 @@ because a second one cannot enter the same block. A node reads `POST /tx` bodies
 | `nodes` | the prober's list, by number |
 
 **Whose word a prober takes** (behaviour of the program, not a rule of the chain). A prober has nodes of its own: the first entry of `--nodes`, or as many as `--own` says. Only they tell it what is in the
-chain, get its rounds, and say what the others are measured by (which page and which name are asked for, and who owns the name). The other entries are measured and nothing more: what one of them answers
+chain, get its rounds, and say what the others are measured by (which page, which name and which mail are asked for, and who owns the name). The other entries are measured and nothing more: what one of them answers
 decides about the results of the identity that it gives (`adres`) and about no others. The program asks the first own node that is up to date by its own word (`/status`: its newest block is not older than 30 block times; no answer is no yes). If none is,
-the rounds wait, and no page and no name is asked for. Own nodes that are up to date and do not say the same about a page or an owner: no result of that kind in that round.
+the rounds wait, and no page, no name and no mail is asked for. Own nodes that are up to date and do not say the same about a page or an owner: no result of that kind in that round. The mail is left at an
+own node, and a node fails `mail` only if an own node has it when it is asked for.
+
+An entry of `--nodes` has one identity for as long as the program runs: the first `adres` that it gives, if it has the form of an identity. In a round in which it gives another one or none, everything of it counts
+as failed. Two entries with one identity are one node, and the good result counts, with single results as with records. Every answer has a time and a size.
 
 A result is signed under one sequence number and under no other one, whatever a node answers. `mined` below a value seen before is believed after 60 looks only (five minutes), and `compact` has to fit `height`
 and the rules. A record for a wrong list is refused by the chain. What a wrong word of an own node can still do is in [`docs/PROBERS.md`](docs/PROBERS.md), "Its own nodes".

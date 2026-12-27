@@ -45,29 +45,51 @@ sets 300 explicitly.** No consensus rule knows the interval: a score moves with 
 
 A prober cannot find out by itself who owns a name, which pages there are, or what is in the chain. It takes the word of its **own nodes** for that: the first entry of `--nodes`, or the first N with `--own N`.
 All other entries are measured only. They never take the place of an own node, however late or silent that one is, and what one of them answers
-decides about the results of the identity that it gives, and about no others.
+decides about the results of the identity that it gives, and about no others. That identity is the first one that it gave since the prober was started; from then on another one counts as a failure.
+The program does not check that an entry holds the identity that it names. So take only nodes into the list whose address their operator has told you, and compare the identity with what the operator says.
+
+Every answer has a time and a size, so that a slow or endless one costs a node its own measures and not the round: 1 MB, for a file of a site 9 MB, for `/status`, `/sites` and `/name-list` 32 MB and ten seconds.
 
 - **Put a node that you run yourself first.** With two or more of them, put them all in front and say how many (`--own 2`): the program uses the first one that is up to date, asks the others too who
-  owns a name and which pages there are, and compares once in a round what they have in the chain.
+  owns a name and which pages there are, and compares once in a round what they have in the chain. They need the same rules file.
 - **Without a node of your own,** put first the node of somebody you trust, and know that this prober is then as good as that node.
 - **The probers of a network must not take the same node's word.** The list of nodes can be the same for all; the first entry is a different one for each. Otherwise one node decides for all of them, and
   the median of the columns protects nobody.
 
-What a wrong word of an own node can do: name a wrong owner or a page that nobody else has, so that the others fail `isim` and `site` with this prober (with two own nodes both must say it); say that rounds are in
-the chain that are not, or take them and keep them, so that they are lost. What it cannot do: have one round counted twice, or make a result of `mesaj` or `mail`, which each node gives by itself.
+What a wrong word of an own node can do: name a wrong owner or a page that nobody else has, so that the others fail `isim` and `site` with this prober (with two own nodes both must say it as long as both are
+up to date; otherwise the one that is left decides alone); keep the probe mail for itself, so that the others fail `mail`; say that rounds are in the chain that are not, or take them and keep them, so that they are
+lost; name a next number far ahead, to which the round is then bound; name another network or other rules, or nothing at all, so that nothing is measured or written. Whoever can change what comes over plain HTTP
+between the prober and its own node can do the same. What it cannot do: have one round counted twice, or make a result of `mesaj`, which each node gives by itself.
+
+The program keeps the highest next number in `<key file>.next`. After a restart an own node that names a lower one is so believed after 60 looks only, as in the run before. The number
+is kept with the name of the network and counts for that one only. If a network begins anew under the same name, the wait comes once; the file can also be deleted.
 
 What the log says:
 
 | Line | Meaning |
 |---|---|
-| `the rounds go to <node> now; <node>: <why>` | another own node is used from here on, and what is wrong with those before it. A node counts as up to date if it answers and its newest block is not older than 30 block times by its own clock |
-| `WARNING: no node of its own is up to date` | in each round until one is. The own nodes are syncing or not running, or the network stands still. The rounds wait; they have results of `mesaj` and `mail` only |
+| `the rounds go to <node> now; <node>: <why>` | another own node is used from here on, or the same one again after a wait, and what is wrong with those before it. A node counts as up to date if it answers and its newest block is not older than 30 block times by its own clock |
+| `WARNING: no node of its own is up to date` | in each round until one is. The own nodes are syncing or not running, or the network stands still. The rounds wait; they have results of `mesaj` only |
 | `WARNING: no node of --nodes answers` | nothing was measured, and nothing is made up for later |
 | `WARNING: its own nodes do not name the same owner`, `… the same pages` | nothing of that kind is measured in this round. Now and then right after a change; look at the nodes if it stays |
-| `WARNING: <node> said that the results up to number N are in the chain, and <node> has them only up to M` | one of the two is on another branch, or says something wrong |
+| `WARNING: none of its own nodes has the mail that was left there` | no `mail` in this round. The own node was started anew, or does not keep mail |
+| `WARNING: <node> said a round ago that the next number in the chain is N, and <node> says M now` | one of the two is on another branch, or says something wrong |
+| `WARNING: the rules of <node> are others than those that are used` | an own node has another rules file: `proberRecordHeight` or `network` differs |
+| `WARNING: <node> says that block N takes records` (or `single results`)`, and its rules say something else` | it is not believed, and gets no rounds |
+| `WARNING: <node>: the next block of the node is N …: after 60 looks the node is believed` | it was below what was seen before, and no other own node was up to date |
+| `WARNING: <node>: … below the height for records` | nothing is written until that height is there again. If it never came (one wrong answer named it), start the prober anew |
+| `WARNING: <node>: a round was refused: <why>`, `a result was refused: <why>` | `unauthorized`: the key is not in the rules. `kind`: the wrong form, so an old rules file or an old program |
+| `WARNING: <node>: the list is full`, `… have no room at its number any more` | the results that are named there are not written |
+| `WARNING: 100 rounds wait for the chain; the oldest is given up` | the network stands still, or the own node does not pass the records on |
+| `WARNING: <node> gives another identity than before`, `… no identity (adres)` | all of it counts as failed, or it is not measured if it never gave one. Its operator made a new identity: start the prober anew |
+| `WARNING: cannot write <file>`, `… holds no number` | the file with the next number, see above |
+| `FAILED: <node> <kind>, …` | the results of this round that are failures |
 | `WARNING: this round is not written` | only on a network without `proberRecordHeight`: there nothing waits. Also when no own node has answered since the start |
 
-With one own node nobody contradicts it. Every 20 rounds the log says how many results are in the chain and how many rounds wait; compare that now and then with `/probe-list/<address>` of a node elsewhere.
+With one own node nobody contradicts it. Every 20 rounds, and when 5 of them wait, the log says `the next number in the chain is N, and M rounds wait`. Compare N now and then with `mined` in
+`/probe-list/<address>` of a node elsewhere.
+
+On a network that gets block times at a later height (`timedHeight`), a node below that height does not count as up to date. A prober there waits until the height is reached.
 
 ## Compact records (`proberRecordHeight`)
 

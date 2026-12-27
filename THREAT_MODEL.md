@@ -225,6 +225,8 @@ With three probers and `proberSetHeight`, the effective score is the middle one 
 - With bonds, a dishonest majority of probers cannot bring in an identity without a bond. It can still keep everyone else out. If it
   has enough bonded identities of its own, they can become the whole set. Bonds make this cost something, and make contradicting votes
   punishable. They do not make it impossible.
+- A prober takes the word of its own node for the owner of a name, the pages, the mail and what is in the chain. **Whoever runs a prober's own node has nearly the power of that prober,** and one node that is the own
+  one of several probers decides for all of them. The other nodes in its list decide about their own results only; that they hold the identity they name is not checked.
 - Probers cannot take coins, names or mail.
 - **Three keys held by one person are one prober.** The code cannot see who holds a key. Independence comes only from the procedure.
 

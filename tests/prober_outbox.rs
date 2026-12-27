@@ -220,7 +220,7 @@ fn at_the_height_the_prober_starts_over_and_does_not_go_back() {
         said.extend(notes);
     }
     // one line when the node is believed, and then one for each round
-    assert!(said.len() == 3 && said[0].contains("the node is 19 and the next number 14, and an earlier look saw 21 and 15") && said[1..].iter().all(|n| n.contains("the node is 19, below the height")), "{:?}", said);
+    assert!(said.len() == 3 && said[0].contains("the node is 19 and the next number 14, and what was seen before is 21 and 15") && said[1..].iter().all(|n| n.contains("the node is 19, below the height")), "{:?}", said);
     assert_eq!(step(&mut out, seen(20, true, 15, 0)), record(15));
     assert_eq!(step(&mut out, seen(21, true, 16, 0)), record(16));
     assert_eq!(step(&mut out, seen(22, true, 17, 0)), (vec![], vec![]));
@@ -246,6 +246,13 @@ fn one_wrong_height_stops_the_prober_for_a_while_only() {
     out.push(rounds(1).remove(0));
     let looks: Vec<_> = (0..61).map(|_| look(&mut out, seen(30, true, 5, 0))).collect();
     assert!(looks[..60].iter().all(|l| *l == (0, vec![])) && looks[60].0 == 1 && looks[60].1.len() == 1, "{:?}", looks);
+    // a lower height alone is enough, and so is a lower number
+    for lower in [seen(20, true, 5, 0), seen(30, true, 4, 0)] {
+        let mut out = Outbox::default();
+        assert_eq!(look(&mut out, seen(30, true, 5, 0)).0, 0);
+        out.push(rounds(1).remove(0));
+        assert_eq!(((0..60).map(|_| look(&mut out, View { nodes: vec![], ..lower }).0).sum::<usize>(), look(&mut out, View { nodes: vec![], ..lower }).0), (0, 1));
+    }
     // numbers that no chain can have are no answer
     let with = |name: &str, n: i64| { let mut v = seen(30, true, 5, 0).json(); v[name] = json!(n); View::from_json(&v).is_some() };
     for name in ["height", "mined", "waiting", "nodesMax"] { assert_eq!([0, (1 << 53) - 1, 1 << 53, i64::MAX, -1].map(|n| with(name, n)), [true, true, false, false, false], "{name}"); }
@@ -329,4 +336,34 @@ fn a_round_that_can_never_enter_is_given_up_with_a_word() {
     // a chain that stands still: the newest rounds are kept
     for i in 0..probes::WAITING { assert!(out.push(one(i as usize))); }
     assert!(!out.push(one(0)));
+}
+/// A record was signed for a list that is shorter now. Under its number only what fits can go out again, and no result gets a second number
+#[test]
+fn what_has_no_room_any_more_is_given_up_with_a_line() {
+    let (p, mut out) = (acct(1), Outbox::default());
+    let list: Vec<String> = (0..4000).map(node).collect();
+    out.push(list.iter().map(|a| Outcome { address: a.clone(), work: "mesaj", success: true }).collect());
+    let look = |out: &mut Outbox, nodes: &[String], mined: i64| { let mut l = Vec::new(); let v = View { nodes: nodes.to_vec(), ..seen(20, true, mined, 0) }; let notes = out.step(&p, &v, Some("box"), |t| { l.push(t.clone()); Answer::Unknown }); (l, notes) };
+    let (sent, notes) = look(&mut out, &list, 7);
+    assert!(sent.len() == 1 && sent[0]["yeni"] == "" && notes.is_empty(), "{notes:?}");
+    let (sent, notes) = look(&mut out, &[], 7);
+    let written = sent[0]["yeni"].as_str().unwrap().len() / 90;
+    assert!(sent.len() == 1 && sent[0]["sira"] == 7 && written > 100 && written < 4000, "{written}");
+    assert!(notes.len() == 1 && notes[0].starts_with(&format!("{} results of a round", 4000 - written)), "{notes:?}");
+    assert_eq!((look(&mut out, &[], 7).1, look(&mut out, &[], 8).0.len(), out.is_empty()), (vec![], 0, true));
+}
+/// A record that names something else than an identity would be taken by no block, and all after it would wait
+#[test]
+fn what_is_no_identity_comes_into_no_record() {
+    let p = acct(1);
+    let of = |a: &str| Outcome { address: a.into(), work: "mesaj", success: true };
+    let v = seen(20, true, 7, 0);
+    for odd in ["x", "", &format!("{}02{}", node(1), node(1)), &node(1).to_uppercase()] {
+        let (tx, later, full) = jj_core::probes::write(&p, &v, &[of(odd), of(&node(2))], 7, Some("box"));
+        assert!(tx.unwrap()["yeni"] == format!("{}80", node(2)) && later.is_empty() && full.is_empty(), "{odd}");
+        assert!(jj_core::probes::write(&p, &v, &[of(odd)], 7, Some("box")).0.is_none(), "{odd}");
+        let mut out = Outbox::default();
+        out.push(vec![of(odd)]);
+        assert!(out.is_empty(), "{odd}");
+    }
 }
