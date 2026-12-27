@@ -988,11 +988,11 @@ def closing():
     check('the payment was refused after the yes and its room is left: said', code == 0 and not sent and told(log) == ['0'] and len(room) == 1 and any(x in room[0] for x in ('onaylarken', 'While you were')), f'{code} sent {sent} {told(log)} {room} {log[-900:]}')
     # a higher fee is asked for after the room was left: no answer can count as a yes to it
     fee = 'ERROR: the node asks for a network fee of 0.05 JJ, the standard minimum is 0.001 JJ; this wallet pays at most 0.01 JJ without asking; add --fee 0.05'
-    for leave, sent in (('bekle:100', 5), ('birak', 1)):
+    for step, job, leave, sent in [(*x, *y) for x in (('mesaj', 'msg-send'), ('posta', 'mail-send')) for y in (('bekle:100', 5), ('birak', 1))]:
         (work / 'jobs.txt').unlink(missing_ok=True)
-        code, log = go(f'posta:{address};{leave};sonra;bekle:500', *sending, '--ucret-dene', 'kabul', '--cuzdan-programi', wallet_that_says(fee, wait=8 if leave == 'birak' else 2, slow=('mail-send',)), seconds=90)
-        times = (work / 'jobs.txt').read_text().split().count('mail-send')
-        check(f'a higher fee is asked for, {leave}: the mail is tried {sent} times', code == 0 and times == sent, f'{code} {times} {log[-900:]}')
+        code, log = go(f'{step}:{address};{leave};sonra;bekle:500', *sending, '--ucret-dene', 'kabul', '--cuzdan-programi', wallet_that_says(fee, wait=8 if leave == 'birak' else 2, slow=(job,)), seconds=90)
+        times = (work / 'jobs.txt').read_text().split().count(job)
+        check(f'a higher fee is asked for, {leave}: {job} is tried {sent} times', code == 0 and times == sent, f'{code} {times} {log[-900:]}')
     # the room is left while its terms are read: one notice that nothing was sent, and no question
     (work / 'jobs.txt').unlink(missing_ok=True)
     code, log = go(f'okurken:{address};oda:0', *sending, '--cuzdan-programi', wallet_that_says('ERROR: x'))
@@ -2067,7 +2067,9 @@ def talk():
     make_wallet()
     (here, other, third), now = [wallet('address', n).stdout.decode().strip() for n in '012'], int(time.time() * 1000)
     assert all(x.startswith('jj1') for x in (other, third)) and len({here, other, third}) == 3
-    py, cmd, heard, node = work / 'talk.py', work / 'talk.cmd', work / 'heard.txt', quiet_node()
+    py, cmd, heard, node, pids = work / 'talk.py', work / 'talk.cmd', work / 'heard.txt', quiet_node(), work / 'pids.txt'
+    over = threading.Event()
+    hangs = Node(lambda h, path, body: {'/rules': {'network': NET}, '/status': status(rulesHash='aa')}.get(path) or over.wait(300) and None)
 
     def item(i, way='gelen', who='ab', good=True, text='secret text', ago=5000, name='ayse.jj', **more):
         return {'id': f'{i:016x}', 'gecici': f'{i:064x}', 'yon': way, 'kisi': who * 44, 'kisiJj': other if who == 'cd' else here, 'kisiAd': name, 'metin': text, 'zaman': now - ago, 'imzaTamam': good, 'imzaTuru': 'hesap', **more}
@@ -2075,16 +2077,21 @@ def talk():
     def answer(items, **more):
         return json.dumps({'mesajlar': items, 'son': True, 'enCok': 4000, 'kutu': 'yeni', **more}) + '\n'
 
+    shut = {'tamam': False, 'hata': 'surec'}  # it does not stay open: with the password each time
     begin = {'tamam': True, 'biter': now + 3000000, 'bosluk': 900000, 'enCok': 4000, 'kutu': 'yeni', 'adres': 'cd' * 44}
 
+    addresses = json.loads((work / 'k.json').read_text())['adresler']
+
     def run(what, code, *options, tab=1, wait=0, language='en', press=1, opening=begin, later='', behind='', then=None):
-        """what the wallet program says, and what it ends with. opening: the first answer of the process that stays open, later: what that says to each line; behind: the reading after a message was sent; then: what the short run says to a sending instead"""
+        """what the wallet program says, and what it ends with. opening: the first answer of the process that stays open, later: what that says to each line after the reading that the room begins by itself, parts of it
+        one after the other if there is '---' between them (STOP: it ends); behind: the reading after a message was sent; then: what the short run says to a sending instead"""
         (work / 'later.txt').write_text(later)
         (work / 'behind.txt').write_text(behind)
         (work / 'says.txt').write_bytes(what if isinstance(what, bytes) else what.encode())
         (work / 'then.txt').write_text(json.dumps(then) if then else '')
         heard.unlink(missing_ok=True)
-        py.write_text(f"""import json, sys, time
+        (work / 'itself.txt').unlink(missing_ok=True)
+        py.write_text(f"""import json, os, subprocess, sys, time
 record = json.loads(sys.stdin.buffer.raw.readline())
 if record['kalan'][0] in ('resolve', 'address'):
     print({third!r} if record['kalan'][1:] == ['mehmet.jj'] else {here!r})
@@ -2093,15 +2100,35 @@ note = lambda x: open({str(heard)!r}, 'a').write(json.dumps(x) + '\\n')
 note(record)
 second = record['kalan'][0] == 'msg-read' and ({not tab} or 'msg-send' in open({str(heard)!r}).read())
 if record['kalan'][0] == 'msg-room':
-    print(json.dumps({opening!r}), flush=True)
-    for n, line in enumerate(iter(sys.stdin.buffer.raw.readline, b'')):
-        note(json.loads(line))
-        sys.stdout.buffer.write(open({str(work / 'later.txt')!r}, 'rb').read().replace(b'"to": 1,', b'"to": %d,' % (n + 1)))
+    opening = {opening!r}
+    if 'adres' in opening:
+        opening['adres'] = {addresses!r}[int(record['sec'].get('account', 0))]
+    print(json.dumps(opening), flush=True)
+    parts, by_itself = [x.lstrip() for x in open({str(work / 'later.txt')!r}, 'rb').read().split(b'---')], True
+    for line in iter(sys.stdin.buffer.raw.readline, b''):
+        asked = json.loads(line)
+        if by_itself and asked['is'] == 'oku':
+            print(json.dumps({{'to': asked['nr'], 'mesajlar': [], 'son': True}}), flush=True)
+            open({str(work / 'itself.txt')!r}, 'a').write('x')
+            by_itself = False
+            continue
+        note(asked)
+        answer = parts.pop(0) if len(parts) > 1 else parts[0]
+        if answer == b'STOP':
+            sys.exit()
+        sys.stdout.buffer.write(answer.replace(b'"to": 1,', b'"to": %d,' % asked['nr']))
         sys.stdout.flush()
     sys.exit()
 time.sleep({wait})
 then = open({str(work / 'then.txt')!r}, 'rb').read() if record['kalan'][0] == 'msg-send' else b''
 then = then.replace(b'ab' * 44, {{{other!r}: b'cd', {third!r}: b'ef'}}.get(record['kalan'][1], b'ab') * 44) if then else then  # who that is
+if second and open({str(work / 'behind.txt')!r}, 'rb').read() == b'REAL':  # the wallet program itself, and a node that does not come to an end
+    record['sec']['node'] = 'http://127.0.0.1:{hangs.port}'
+    real = subprocess.Popen([{str(exe)!r}], stdin=subprocess.PIPE)
+    open({str(pids)!r}, 'w').write('%d %d' % (os.getpid(), real.pid))
+    real.stdin.write(json.dumps(record).encode() + b'\\n')
+    real.stdin.close()
+    real.wait()
 sys.stdout.buffer.write(then or open({str(work / 'behind.txt')!r} if second else {str(work / 'says.txt')!r}, 'rb').read())
 sys.stdout.flush()
 sys.exit(0 if second else {code})
@@ -2119,6 +2146,7 @@ sys.exit(0 if second else {code})
     said, asked, log = run(answer(two[:2]).replace(', "son": true', '') + answer(two[2:]), 0)
     check('talk: read in two lines: people by their address', said.startswith('4 mesaj, 3 kisi, 3 yeni, acik -; kutu: ; durum: '), said)
     check('talk: asked for lines, once, for the network that is shown, and then they stay open', [x['kalan'][0] for x in asked] == ['msg-read', 'msg-room'] and asked[1]['sec'].get('expect-network') == NET and 'as' not in asked[1]['sec'] and asked[0]['kalan'] == ['msg-read'] and asked[0]['sec'].get('as') == 'lines' and asked[0]['sec'].get('expect-network') == NET, str(asked)[:300].replace('attack-pass-1', '*'))
+    check('talk: open: the room reads by itself what came meanwhile, once', (work / 'itself.txt').read_text() == 'x')
     whole = 'The messages could not be read in full; try again.'
     for how, what in [('without its last line', answer(two).replace(', "son": true', '')), ('cut in the middle', answer(two)[:-150]), ('with something behind its end', answer(two) + answer(two)), ('nothing at all', ''), ('something else', 'no messages\n'),
                       ('an address that does not hold', answer([item(1), item(2, kisiJj=here[:-1] + ('q' if here[-1] != 'q' else 'p'))])), ('no address', answer([item(1, kisi='')])), ('a way that nobody knows', answer([item(1, 'both')])),
@@ -2131,10 +2159,10 @@ sys.exit(0 if second else {code})
     check('talk: a wrong password is said in our own words', 'kutu: ERROR: Wrong keystore password.' in said and 'msg-read failed: parola' in log, said + log[-300:])
     said, _, log = run('{"hata":"secret text"}\n', 1)
     check('talk: a word that is none is neither shown nor written down', said.startswith('0 mesaj') and 'kutu: ERROR: The wallet program could not do it.' in said, said)
-    said, _, log = run(answer([item(1), item(2, 'giden')], kutu='yok', dahaVar=True, gidenEksik=True), 0)
+    said, _, log = run(answer([item(1), item(2, 'giden')], kutu='yok', dahaVar=True, gidenEksik=True), 0, opening=shut)
     check('talk: what is not there is said', all(x in said for x in ('there may be more messages', 'Some or all of what you sent could not be read.', 'nobody can write to you')), said)
     for more in ({'dahaVar': True, 'kutu': 'bilinmiyor'}, {'gidenEksik': True}):
-        said, _, log = run(answer([], **more), 0)
+        said, _, log = run(answer([], **more), 0, opening=shut)
         check(f'talk: nothing was read, and {more}: not said as if there were none', ('No message came in during the last 7 days.' if 'gidenEksik' in more else 'No message could be read; there may be some.') in said and 'No messages in' not in said and 'mailbox' not in said, said)
     said, _, log = run(answer([item(1), item(5, who='', good=False, kisi='', kisiJj='', kisiAd='', zaman=0)]), 0)
     check('talk: one that names no sender hides nobody', said.startswith('2 mesaj, 2 kisi, 2 yeni, acik -; kutu: ; '), said)
@@ -2155,7 +2183,6 @@ sys.exit(0 if second else {code})
     check('talk: sent: said, and the text leaves the form', [x['kalan'][0] for x in asked] == ['msg-send', 'msg-read'] and asked[0]['kalan'] == ['msg-send', here, 'hello there'] and asked[0]['sec'].get('as') == 'json' and 'Message sent.' in said and 'oda alanlari: 62, 0, 0 harf' in log, f'{said} {log[-300:]}')
     # beside an open conversation
     out = lambda asked: [x['kalan'] for x in asked if 'kalan' in x and x['kalan'][0] == 'msg-send'] + [[x['kime'], x['metin']] for x in asked if x.get('is') == 'gonder']  # noqa: E731
-    shut = {'tamam': False, 'hata': 'surec'}  # it does not stay open: with the password each time
     said, asked, log = run(answer(two[:3]), 0, '--satir-ac', 0, '--sonra-yaz', 'hello there', '--sonra-bas', 1, then=sent, opening=shut)
     check('talk: an answer to the open conversation goes out with one press, and stands there at once', out(asked) == [['msg-send', here, 'hello there']] and said.startswith('4 mesaj, 2 kisi, 1 yeni, acik 3; ') and 'sonra: 0 harf; alici acik konusmanin: 1' in log, f'{said} {log[-300:]}')
     draft = '--alan1', third, '--alan2', 'hello there', '--satir-ac', 0
@@ -2181,6 +2208,16 @@ sys.exit(0 if second else {code})
     for presses in (1, 2):
         said, asked, log = run(answer(two[:3]), 0, *named, '--sonra-bas', presses, later=went)
         check(f'talk: open: to a name, {presses}', [x[1] for x in out(asked)] == ['hello there'] * (presses - 1) and not any(len(x[0]) != 88 or x[0] in known for x in out(asked)) and (third in said) == (presses == 1) and ('Message sent.' in said) == (presses == 2), f'{said} {log[-300:]}')
+    # it ends, or does not understand, while a message is on its way
+    beside = *draft, '--sonra-yaz', 'an answer', '--sonra-bas'
+    said, asked, log = run(answer(two[:3]), 0, *beside, 1, later='{"bitti":"sure"}\n')
+    check('talk: open: its time is over before it has taken the message: not sent, why, the text stays, and nothing that was read', len(out(asked)) == 1 and 'The time they stay open is over.' in said and 'The message was not sent.' in said and said.startswith('0 mesaj') and 'sonra: 9 harf' in log, f'{said} {log[-300:]}')
+    said, asked, log = run(answer(two[:3]), 0, *beside, 2, later='{"to": null,"hata":"uzun","enCok":9215}\n---\n' + went)
+    check('talk: open: a line that it could not read: not sent, and the next press sends it', out(asked) == [[known[1], 'an answer']] * 2 and 'Message sent.' in said, f'{said} {log[-300:]}')
+    said, asked, log = run(answer(two[:3]), 0, *beside, 1, later='STOP')
+    check('talk: open: it breaks down with the message: not known whether it went, once, and the text stays', len(out(asked)) == 1 and 'It is not known whether it went.' in said and 'was not sent' not in said and said.startswith('0 mesaj') and 'sonra: 9 harf' in log, f'{said} {log[-300:]}')
+    said, asked, log = run(answer(two[:3]), 0, *beside, 1, later=went, opening={**begin, 'kutu': 'bilinmiyor'})
+    check('talk: open: nothing is known of the own mailbox: it opens, and nothing is said of it', out(asked) == [[known[1], 'an answer']] and 'Message sent.' in said and 'mailbox' not in said, f'{said} {log[-300:]}')
     # what the wallet got, of two people who are written to in turn. Rows: 0 the one at here, 1 the one at other, 2 those whose signature does not hold; whoever was written to last stands on top
     def steps(what, script, letters, *more, then=sent, options=(), opening=shut):
         said, asked, log = run(answer(two), 0, *options, '--sira', script, then=then, opening=opening)
@@ -2202,6 +2239,32 @@ sys.exit(0 if second else {code})
     steps('open for another account after a reading with it: what is written there goes that way, and the draft of the first one does not', 'row:0;text:from the main one;account:2;press:1;read:1;row:0;text:from the second;press:1;account:0;press:1', [('open', 'from the second', '2'), (here, 'from the main one')], opening=begin)
     steps('nobody can answer those whose signature does not hold', 'row:2;press:1', [], 'These messages cannot be answered: it is not known who wrote them.')
     steps('an address in capitals, with a blank behind it: its conversation is open then', f'to:{third.upper()} ;text:hello there;press:1', [(third, 'hello there')], 'step press: room 1, account 0, conversation 0, 0 letters', then={**sent, 'alici': 'ef' * 44, 'id': 'ffff'})
+    # the room is left while the wallet program itself still reads behind a message that was sent: it is ended at once with everything it has started, and nothing is opened when the user comes back
+    before, names, seen = (work / 'k.json').read_bytes(), set(os.listdir(work)), []
+    pids.unlink(missing_ok=True)
+
+    def look():
+        said = lambda: (work / 'log.txt').read_text(encoding='utf-8', errors='replace') if (work / 'log.txt').exists() else ''  # noqa: E731
+        end = time.time() + 100
+        while time.time() < end and not ('step wait' in said() and pids.exists()):
+            time.sleep(0.05)
+        seen.append([alive(int(x)) for x in pids.read_text().split()] if pids.exists() else None)
+        while time.time() < end and 'step room: room 2' not in said():
+            time.sleep(0.05)
+        time.sleep(1)
+        seen.append([alive(int(x)) for x in pids.read_text().split()] if pids.exists() else None)
+        seen.append(said().count('step '))
+    (work / 'log.txt').unlink(missing_ok=True)
+    looks = threading.Thread(target=look)
+    looks.start()
+    said, asked, log = run(answer(two), 0, '--sira', 'row:0;text:hello there;press:1;wait:12000;room:2;wait:4000;room:1;wait:3000', then=sent, behind='REAL', opening=shut)
+    looks.join()
+    over.set()
+    paths = [x for x, _ in hangs.asked if x not in ('/rules', '/status')]
+    check('talk: the room is left while it reads behind a message: the wallet program was in the middle of it', bool(paths) and seen[0] == [True, True] and out(asked) == [['msg-send', here, 'hello there']], f'{seen} {paths[:3]} {log[-300:]}')
+    check('talk: and is gone with everything it had started, while the picture goes on', seen[1] == [False, False] and seen[2] < log.count('step '), f'{seen} {log.count("step ")}')
+    check('talk: nothing is opened when the user comes back, and the password is asked for', [x['kalan'][0] for x in asked].count('msg-room') == 1 and 'messages stay open: begun' not in log and log.rstrip().count('step room: room 1') == 1 and said.startswith('0 mesaj'), f'{said} {asked}'.replace('attack-pass-1', '*'))
+    check('talk: the wallet and its folder are as they were', (work / 'k.json').read_bytes() == before and not {x for x in set(os.listdir(work)) - names if x not in ('pids.txt', 'itself.txt', 'log.txt', 'heard.txt')}, str(set(os.listdir(work)) - names))
     for k in ('eski', 'yok', 'bilinmiyor'):
         said, _, log = run(json.dumps({**sent, 'kutu': k}) + '\n', 0, tab=0)
         check(f'talk: sent, and of the own mailbox: {k}', 'Message sent.' in said and ('could not be renewed' in said, 'nobody can write to you' in said) == (k == 'eski', k == 'yok') and ('mailbox' in said) == (k != 'bilinmiyor'), said)
@@ -2221,14 +2284,15 @@ sys.exit(0 if second else {code})
         said, _, log = run(what, code, tab=0)
         check(f'talk: the wallet program says {how}: not known whether it went, and the text stays', 'was not sent' not in said and 'It is not known whether it went.' in said and 'Message sent' not in said and 'HATA: ' in said and 'oda alanlari: 62, 11, 0 harf' in log, f'{said} {log[-300:]}')
     # the room is left while it reads: nothing comes into the next one
-    said, _, log = run(answer(two), 0, '--oda-degis', 1, wait=4)
+    said, asked, log = run(answer(two), 0, '--oda-degis', 1, wait=4)
     check('talk: the room was left while it read', 'mesaj, ' not in said or said.startswith('0 mesaj'), said)
+    check('talk: and nothing stays open for whoever comes back', [x['kalan'][0] for x in asked if 'kalan' in x] == ['msg-read'], f'{len(asked)}')
     # it stays open: after a whole reading only, and from then on the password goes to nobody
     said, asked, log = run('{"hata":"dugum"}\n', 1)
     check('talk: a reading that fails opens nothing', [x['kalan'][0] for x in asked] == ['msg-read'] and 'msg-read failed: dugum' in log, f'{said} {asked}'.replace('attack-pass-1', '*'))
     more = json.dumps({'to': 1, 'mesajlar': [item(2, 'giden', ago=4000), item(9, who='ef')], 'son': True, 'dahaVar': True, 'eskiAnahtar': True}) + '\n'
     said, asked, log = run(answer(two), 0, press=2, later=more, opening={**begin, 'eskiAnahtar': True})
-    check('talk: read again without the password: what only the password reads still stands there', len(asked) == 3 and asked[2] == {'nr': 1, 'is': 'oku'} and said.startswith('5 mesaj, 4 kisi') and 'there may be more' not in said, f'{said} {len(asked)}')
+    check('talk: read again without the password: what only the password reads still stands there', len(asked) == 3 and asked[2] == {'nr': 2, 'is': 'oku'} and said.startswith('5 mesaj, 4 kisi') and 'there may be more' not in said, f'{said} {len(asked)}')
     said, asked, log = run(answer(two), 0, press=2, later=more.replace('"son": true', '"son": false'))
     check('talk: half a reading of the open one changes nothing', said.startswith(('4 mesaj, 3 kisi', '0 mesaj, 0 kisi')), said)
     said, asked, log = run(answer(two), 0, press=2, later='{"to": 7,"mesajlar":[],"son":true}\n')

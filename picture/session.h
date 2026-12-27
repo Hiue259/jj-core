@@ -275,7 +275,7 @@ static void moGeldi(int w, LPARAM no) { // WM_APP + 16
 }
 static void moSaat(ULONGLONG simdi) { // every two seconds
   if (!moVar()) return;
-  if (baskaYer(moYeri)) moKapat(MO_YER);
+  if (moYeri.hesap != hesapNo() || baskaYer(moYeri)) moKapat(MO_YER); // the account by itself: a silent node says nothing about it
   else if (!moHazir && simdi - moSon > MO_ACILIS) moKapat(MO_ACILMADI, "surec");
   else if (moHazir && !moIsler.empty() && simdi - moSon > MO_SUSKUN) moKapat(MO_SUSTU);
 }
