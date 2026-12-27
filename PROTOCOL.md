@@ -137,8 +137,9 @@ decides about the results of the identity that it gives (`adres`) and about no o
 the rounds wait, and no page, no name and no mail is asked for. Own nodes that are up to date and do not say the same about a page or an owner: no result of that kind in that round. The mail is left at an
 own node, and a node fails `mail` only if an own node has it when it is asked for.
 
-An entry of `--nodes` has one identity for as long as the program runs: the first `adres` that it gives, if it has the form of an identity. In a round in which it gives another one or none, everything of it counts
-as failed. Two entries with one identity are one node, and the good result counts, with single results as with records. Every answer has a time and a size.
+An entry of `--nodes` has one identity, also after a restart: the first `adres` that it gives, if it has the form of an identity. In a round in which it gives another one or none, everything of it counts
+as failed. Two entries with one identity are one node, and the good result counts, with single results as with records. Every answer has a time and a size, and every entry one time
+for a round: what was cut is not measured, and is no failure.
 
 A result is signed under one sequence number and under no other one, whatever a node answers. `mined` below a value seen before is believed after 60 looks only (five minutes), and `compact` has to fit `height`
 and the rules. A record for a wrong list is refused by the chain. What a wrong word of an own node can still do is in [`docs/PROBERS.md`](docs/PROBERS.md), "Its own nodes".

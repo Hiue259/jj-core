@@ -164,7 +164,8 @@ start)
   [ "$DRY" = 1 ] || systemctl is-enabled -q jj-testnet-firewall.service || die "first the firewall: setup.sh firewall, then firewall-keep"
   if [ "$ROLE" = prober ]; then
     run systemctl enable --now jj-testnet-prober.service
-    echo "Its own node, whose word it takes: $(conf PROBE_NODES | cut -d, -f1). Each prober of the network needs another one (docs/PROBERS.md)"
+    own=$(conf PROBE_OWN)
+    echo "Its own nodes, whose word it takes: $(conf PROBE_NODES | cut -d, -f"1-${own:-1}"). Each prober of the network needs others (docs/PROBERS.md)"
     exit 0
   fi
   run systemctl enable --now jj-testnet.service

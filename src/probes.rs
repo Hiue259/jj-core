@@ -155,8 +155,7 @@ pub fn write(k: &Account, view: &View, round: &[Outcome], seq: i64, network: Opt
 
 /// what became of a tx that was sent
 pub enum Answer { Taken, Refused(String), Unknown }
-/// `seq`: the sequence number it was signed with. A result is signed under one number and never under another one, whatever a node says or refuses: what was signed can
-/// be kept by whoever saw it, and would count once for each number.
+/// `seq`: the sequence number it was signed with. A result is signed under one number only, whatever a node answers.
 struct Item { round: u64, result: Outcome, seq: Option<i64> }
 /// The results that are not in the chain yet, oldest first. With `proberRecordHeight` in the rules the prober hands everything over
 /// through it: single results below the height, one record per block from it on. What a node no longer has (a restart, a list that changed) goes out
@@ -174,11 +173,17 @@ pub struct Outbox { items: VecDeque<Item>, next_round: u64, compact: Option<bool
     /// the round that came since the last look; and how many rounds there were when the last line about a node below the height was said
     fresh: Option<u64>, said: Option<u64>,
     /// how many rounds there were when a refusal was last said
-    refusal: Option<u64> }
+    refusal: Option<u64>,
+    /// the height and the next number that the last look saw, if they are below what was seen before
+    low: Option<(i64, i64)>,
+    /// so many times in a row there was no answer to what was sent
+    unanswered: u32 }
 /// rounds that wait at most; with more the oldest is given up (the chain stands still, or the prober is not in the rules)
 pub const WAITING: u64 = 100;
 /// looks at a node whose tip, or whose next number, is below one seen before, until it is believed (blocks were left for others, or no better node is there)
 const BEHIND: u32 = 60;
+/// An answer is lost now and then. So many in a row are worth a line
+const UNANSWERED: u32 = 10;
 impl Outbox {
     /// `mined`: the highest next number that an earlier run believed
     pub fn go_on_from(&mut self, mined: i64) { self.mined = self.mined.max(mined); }
@@ -189,6 +194,13 @@ impl Outbox {
     pub fn is_new(&self) -> bool { self.high == 0 }
     /// the next number in the chain, as last believed: so many results or records are there
     pub fn passed(&self) -> i64 { self.mined }
+    /// what the node says that is not believed yet
+    fn low(&self, (height, mined): (i64, i64)) -> String {
+        let numbers = format!("names {} as the next number in the chain, and {} was believed before", mined, self.mined);
+        if height < self.high { format!("names {} as the next block, and {} was seen before; it {}", height, self.high, numbers) } else { numbers }
+    }
+    /// Why nothing goes out although a node was asked
+    pub fn waits(&self) -> Option<String> { self.low.map(|l| format!("{}. It is believed after {} more looks", self.low(l), BEHIND + 1 - self.behind)) }
     /// how many rounds wait
     pub fn rounds(&self) -> usize { self.items.iter().map(|i| i.round).collect::<HashSet<_>>().len() }
     /// false: an old round had to be given up
@@ -204,10 +216,11 @@ impl Outbox {
     /// One step: compares with what the node has, and sends what can go now. Returns what the operator should know.
     pub fn step(&mut self, k: &Account, view: &View, network: Option<&str>, mut send: impl FnMut(&Value) -> Answer) -> Vec<String> {
         let mut notes = Vec::new();
+        self.low = None;
         // a node that is behind knows neither the txs of the last blocks nor, at the height, the form: a round would be lost or written twice
         if self.is_below(view) {
-            if self.behind < BEHIND { self.behind += 1; return notes; }
-            notes.push(format!("the next block of the node is {} and the next number {}, and what was seen before is {} and {}: after {} looks the node is believed", view.height, view.mined, self.high, self.mined, BEHIND));
+            if self.behind < BEHIND { self.behind += 1; self.low = Some((view.height, view.mined)); return notes; }
+            notes.push(format!("{}: after {} looks the node is believed", self.low((view.height, view.mined)), BEHIND));
             self.mined = self.mined.min(view.mined);
         }
         (self.high, self.behind) = (view.height, 0);
@@ -247,7 +260,14 @@ impl Outbox {
             }
             let Some(tx) = tx else { return notes };
             for i in self.items.iter_mut().filter(|i| i.round == round && i.seq == bound && !later.contains(&i.result.address)) { i.seq = Some(seq); }
-            if let Answer::Refused(why) = send(&tx) { if let Some(n) = refused(&why) { notes.push(n); self.items.retain(|i| i.round != round); } }
+            // it is tried again at every look, and said once in a round
+            let answer = send(&tx);
+            let again = match answer {
+                Answer::Taken => { self.unanswered = 0; return notes }
+                Answer::Refused(why) => match refused(&why) { Some(n) => { notes.push(n); self.items.retain(|i| i.round != round); return notes; } None => format!("a round was refused: {}; it is tried again", why) },
+                Answer::Unknown => { self.unanswered += 1; if self.unanswered < UNANSWERED { return notes; } format!("a round was sent {} times and not answered; it is tried again", self.unanswered) }
+            };
+            if self.refusal.replace(self.next_round) != Some(self.next_round) { notes.push(again); }
             return notes;
         }
         let mut given_up = None;
@@ -257,8 +277,12 @@ impl Outbox {
             if let Some(a) = network { f.push(("ag", json!(a))); }
             i.seq = Some(seq);
             match send(&k.signed(f)) {
-                Answer::Taken => seq += 1,
-                Answer::Unknown => break,
+                Answer::Taken => { self.unanswered = 0; seq += 1 }
+                Answer::Unknown => {
+                    self.unanswered += 1;
+                    if self.unanswered >= UNANSWERED && self.refusal.replace(self.next_round) != Some(self.next_round) { notes.push(format!("a result was sent {} times and not answered; it is tried again", self.unanswered)); }
+                    break;
+                }
                 Answer::Refused(why) => match refused(&why) { Some(n) => { notes.push(n); given_up = Some(i.round); break; }
                     None => { if why != "queue-per-sender" && self.refusal.replace(self.next_round) != Some(self.next_round) { notes.push(format!("a result was refused: {}; it is tried again", why)); } break; } },
             }

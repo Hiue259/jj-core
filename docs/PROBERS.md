@@ -19,7 +19,7 @@ On the public test network all three probers are run by the project. **That give
 - **Generation and storage:** each operator creates the prober key on the machine that runs it, from a fresh seed. The seed is written down offline and never stored in chat, mail, cloud notes or the repository.
 - **Separation:** the prober key is used for nothing else: no wallet funds, no node identity, no mailbox.
 - **On disk:** the key file lives in the prober's data directory with owner-only permissions, and the machine runs nothing else that is reachable from the internet.
-- **Rotation:** at least once a year, and immediately after any doubt.
+- **Rotation:** at least once a year, and immediately after any doubt. The state file beside the old key goes with it ("Its own nodes").
 
 ## Interval
 
@@ -45,10 +45,16 @@ sets 300 explicitly.** No consensus rule knows the interval: a score moves with 
 
 A prober cannot find out by itself who owns a name, which pages there are, or what is in the chain. It takes the word of its **own nodes** for that: the first entry of `--nodes`, or the first N with `--own N`.
 All other entries are measured only. They never take the place of an own node, however late or silent that one is, and what one of them answers
-decides about the results of the identity that it gives, and about no others. That identity is the first one that it gave since the prober was started; from then on another one counts as a failure.
-The program does not check that an entry holds the identity that it names. So take only nodes into the list whose address their operator has told you, and compare the identity with what the operator says.
+decides about the results of the identity that it gives, and about no others. That identity is the first one that it gave, for as long as the prober's state file is there (see below); from then on another one
+counts as a failure of the first. The log names each new one: `<node> is measured as <identity>`. The program does not check that an entry holds the identity that it names. So take only nodes into the list whose
+address their operator has told you, and compare the identity with what the operator says.
 
-Every answer has a time and a size, so that a slow or endless one costs a node its own measures and not the round: 1 MB, for a file of a site 9 MB, for `/status`, `/sites` and `/name-list` 32 MB and ten seconds.
+**What counts as a failure:** that a node said no or something wrong, or that it said nothing in the time that a request has. What was cut is **not measured**, and says nothing for or against a node: an answer that is longer
+than one may be or takes longer, and everything for which the entry has no time left in this round. The log names it. A node that is never measured loses its scores after a week, like one that is not tested any more.
+
+- Of an answer only the fields that are needed are kept. It may have 1 MB, a file of a site 9 MB, `/probe-list` 3 MB, and `/status`, `/sites`, `/name-list` and the mail under a tag 32 MB and ten seconds.
+- An entry that is only measured has one time for all its requests in a round, with the lookup of its name: half the interval divided by the number of such entries, but at least 6 and at most 20 seconds. An own node has 60. The
+  interval begins when the round has ended, so slow entries make the rounds rarer by that time.
 
 - **Put a node that you run yourself first.** With two or more of them, put them all in front and say how many (`--own 2`): the program uses the first one that is up to date, asks the others too who
   owns a name and which pages there are, and compares once in a round what they have in the chain. They need the same rules file.
@@ -61,14 +67,17 @@ up to date; otherwise the one that is left decides alone); keep the probe mail f
 lost; name a next number far ahead, to which the round is then bound; name another network or other rules, or nothing at all, so that nothing is measured or written. Whoever can change what comes over plain HTTP
 between the prober and its own node can do the same. What it cannot do: have one round counted twice, or make a result of `mesaj`, which each node gives by itself.
 
-The program keeps the highest next number in `<key file>.next`. After a restart an own node that names a lower one is so believed after 60 looks only, as in the run before. The number
-is kept with the name of the network and counts for that one only. If a network begins anew under the same name, the wait comes once; the file can also be deleted.
+The program keeps a small state in `<key file>.state`: the prober's address, and for each network by its name the highest next number that it believed and the identity of each entry. After a restart an own node that
+names a lower number is so believed after 60 looks only, as in the run before, and each round says that it waits. The start names what was kept. If the file cannot be read or belongs to another key, the prober does not start and says why.
+
+- **To let an entry change its identity,** and also if a network begins anew under the same name: stop the prober, delete the file, start the prober. While it runs, deleting the file changes nothing.
+- **With a new key** at the same path move the old file away too.
 
 What the log says:
 
 | Line | Meaning |
 |---|---|
-| `the rounds go to <node> now; <node>: <why>` | another own node is used from here on, or the same one again after a wait, and what is wrong with those before it. A node counts as up to date if it answers and its newest block is not older than 30 block times by its own clock |
+| `the rounds go to <node> now; <node>: <why>` | another own node is used from here on, or the same one again after a wait, and what is wrong with those before it (`it does not answer`; `its answer is longer, or takes longer, than an answer may`; …). A node counts as up to date if it answers and its newest block is not older than 30 block times by its own clock |
 | `WARNING: no node of its own is up to date` | in each round until one is. The own nodes are syncing or not running, or the network stands still. The rounds wait; they have results of `mesaj` only |
 | `WARNING: no node of --nodes answers` | nothing was measured, and nothing is made up for later |
 | `WARNING: its own nodes do not name the same owner`, `… the same pages` | nothing of that kind is measured in this round. Now and then right after a change; look at the nodes if it stays |
@@ -76,15 +85,21 @@ What the log says:
 | `WARNING: <node> said a round ago that the next number in the chain is N, and <node> says M now` | one of the two is on another branch, or says something wrong |
 | `WARNING: the rules of <node> are others than those that are used` | an own node has another rules file: `proberRecordHeight` or `network` differs |
 | `WARNING: <node> says that block N takes records` (or `single results`)`, and its rules say something else` | it is not believed, and gets no rounds |
-| `WARNING: <node>: the next block of the node is N …: after 60 looks the node is believed` | it was below what was seen before, and no other own node was up to date |
+| `kept from before, network "<name>": …` | at the start: what the state file holds, see above |
+| `<node> is measured as <identity>` | once for each entry. `like <node>: they count as one node`: another entry gave the same one |
+| `WARNING: the rounds wait: <node> names N as the next number in the chain, and M was believed before …` | in each round. The own node is on another branch or syncing, or the file is of a network that began anew |
+| `WARNING: <node>: names N …: after 60 looks the node is believed` | it was below what was seen before, and no other own node was up to date |
 | `WARNING: <node>: … below the height for records` | nothing is written until that height is there again. If it never came (one wrong answer named it), start the prober anew |
-| `WARNING: <node>: a round was refused: <why>`, `a result was refused: <why>` | `unauthorized`: the key is not in the rules. `kind`: the wrong form, so an old rules file or an old program |
+| `WARNING: <node>: a round was refused: unauthorized` (or `format`) | the round is given up. `unauthorized`: the key is not in the rules. `format`: another program or other rules |
+| `WARNING: <node>: a round was refused: <why>; it is tried again`, `a result was refused: …`, `a round was sent N times and not answered` | once in a round. `kind`: the wrong form, so an old rules file or an old program. `network`: another network's name |
 | `WARNING: <node>: the list is full`, `… have no room at its number any more` | the results that are named there are not written |
 | `WARNING: 100 rounds wait for the chain; the oldest is given up` | the network stands still, or the own node does not pass the records on |
-| `WARNING: <node> gives another identity than before`, `… no identity (adres)` | all of it counts as failed, or it is not measured if it never gave one. Its operator made a new identity: start the prober anew |
-| `WARNING: cannot write <file>`, `… holds no number` | the file with the next number, see above |
+| `WARNING: <node> gives the identity …`, `… no identity (adres)` | all of it counts as failed for the identity that is kept, or it is not measured if it never gave one. If its operator made a new identity, see above |
+| `WARNING: cannot write <file>` | the state file, see above. The prober goes on; after a restart it knows less |
+| `not measured, because an answer was too long or its time for this round was used up: <node> <kind>, …` | see "What counts as a failure". `(all)`: already its `/status` |
+| `WARNING: none of its own nodes has the mail any more` | an own node had it before the others were asked, and none has it after that. Nobody fails `mail` in this round |
 | `FAILED: <node> <kind>, …` | the results of this round that are failures |
-| `WARNING: this round is not written` | only on a network without `proberRecordHeight`: there nothing waits. Also when no own node has answered since the start |
+| `WARNING: … this round is not written`, `… the rest of this round is not written` | on a network without `proberRecordHeight`, where nothing waits: no own node is up to date, it does not say the next number, or it refused a result or did not answer. Also when no own node has answered since the start |
 
 With one own node nobody contradicts it. Every 20 rounds, and when 5 of them wait, the log says `the next number in the chain is N, and M rounds wait`. Compare N now and then with `mined` in
 `/probe-list/<address>` of a node elsewhere.

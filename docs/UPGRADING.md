@@ -138,9 +138,9 @@ The order matters. Do not start a step before the one above it is confirmed.
 
 ## Probers: which node is their own
 
-A prober now takes the word of its own nodes only, and hands its rounds to them only ([`PROBERS.md`](PROBERS.md), "Its own nodes"). Without a new option that is the **first entry of `--nodes`**. Until now
-the next entry took over when the first one did not answer; now the rounds wait. If the second entry is yours too, add `--own 2`. If the first one is not a node that you run or trust, change the order.
-The first line of the log says which entries are its own. Probers keep a new small file beside the key, `<key file>.next`.
+A prober now takes the word of its own nodes only, and hands its rounds to them only ([`PROBERS.md`](PROBERS.md), "Its own nodes"). Without a new option that is the **first entry of `--nodes`**.
+If none of its own nodes is up to date, the rounds wait. If the second entry is yours too, add `--own 2`; with the server scripts that is `PROBE_OWN=2` in `node.conf`, after `setup.sh install` with this version.
+If the first one is not a node that you run or trust, change the order. The first line of the log says which entries are its own. Probers keep a new small file beside the key, `<key file>.state`.
 
 ## Activating compact prober records
 

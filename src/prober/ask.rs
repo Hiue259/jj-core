@@ -1,0 +1,238 @@
+//! What the prober asks a node. An answer is read as it comes, and only the fields that are named here are kept: one that is long costs no memory, whatever it holds. Every request
+//! has its time and its size, and every entry of `--nodes` one time for all its requests in a round, in which its name is looked up too.
+use serde_core::de::{DeserializeSeed, Deserializer, Error, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde_json::{json, Map, Value};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::time::{Duration, Instant};
+
+/// Why there is no answer that can be used
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum No {
+    /// it says no, or something that is no answer to this
+    Bad,
+    /// nothing came in the time that the request has
+    Silent,
+    /// longer in bytes or in time than an answer may be, or the entry has used up its time for this round
+    Cut,
+}
+impl No {
+    /// The one rule for all kinds: a failure is what a node said, or that it said nothing. What was cut has not been measured
+    pub fn result(self) -> Option<bool> { if self == No::Cut { None } else { Some(false) } }
+}
+
+/// What is kept of an answer
+pub enum Keep {
+    /// a text of so many bytes at most, a number, true, false or null. Anything else becomes an empty list
+    One(usize),
+    /// an object with these fields
+    Of(&'static [(&'static str, Keep)]),
+    /// a list of so many of these at most; null if there are more, or if it is no list
+    List(usize, &'static Keep),
+}
+fn nothing() -> Value { Value::Array(Vec::new()) }
+fn pass_list<'de, A: SeqAccess<'de>>(mut l: A) -> Result<(), A::Error> { while l.next_element::<IgnoredAny>()?.is_some() {} Ok(()) }
+fn pass_object<'de, A: MapAccess<'de>>(mut m: A) -> Result<(), A::Error> { while m.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {} Ok(()) }
+impl Keep {
+    fn other(&self) -> Value { if let Keep::List(..) = self { Value::Null } else { nothing() } }
+    fn one(&self, v: Value) -> Value { if let Keep::List(..) = self { Value::Null } else { v } }
+}
+impl<'de> DeserializeSeed<'de> for &Keep {
+    type Value = Value;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> { d.deserialize_any(self) }
+}
+impl<'de> Visitor<'de> for &Keep {
+    type Value = Value;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("JSON") }
+    fn visit_bool<E: Error>(self, x: bool) -> Result<Value, E> { Ok(self.one(json!(x))) }
+    fn visit_i64<E: Error>(self, x: i64) -> Result<Value, E> { Ok(self.one(json!(x))) }
+    fn visit_u64<E: Error>(self, x: u64) -> Result<Value, E> { Ok(self.one(json!(x))) }
+    fn visit_f64<E: Error>(self, x: f64) -> Result<Value, E> { Ok(self.one(json!(x))) }
+    fn visit_unit<E: Error>(self) -> Result<Value, E> { Ok(Value::Null) }
+    fn visit_str<E: Error>(self, x: &str) -> Result<Value, E> { Ok(match self { Keep::One(most) if x.len() <= *most => json!(x), _ => self.other() }) }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut l: A) -> Result<Value, A::Error> {
+        let Keep::List(most, of) = self else { pass_list(l)?; return Ok(nothing()) };
+        let mut out = Vec::new();
+        while out.len() < *most { match l.next_element_seed(*of)? { Some(x) => out.push(x), None => return Ok(Value::Array(out)) } }
+        if l.next_element::<IgnoredAny>()?.is_none() { return Ok(Value::Array(out)); }
+        pass_list(l)?;
+        Ok(Value::Null)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut m: A) -> Result<Value, A::Error> {
+        let Keep::Of(fields) = self else { pass_object(m)?; return Ok(self.other()) };
+        let mut out = Map::new();
+        while let Some(i) = m.next_key_seed(Name(fields))? {
+            match i { Some(i) => { let x = m.next_value_seed(&fields[i].1)?; out.insert(fields[i].0.into(), x); } None => { m.next_value::<IgnoredAny>()?; } }
+        }
+        Ok(Value::Object(out))
+    }
+}
+/// Which of the fields this key names
+struct Name(&'static [(&'static str, Keep)]);
+impl<'de> DeserializeSeed<'de> for Name { type Value = Option<usize>; fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Option<usize>, D::Error> { d.deserialize_str(self) } }
+impl<'de> Visitor<'de> for Name {
+    type Value = Option<usize>;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("a key") }
+    fn visit_str<E: Error>(self, x: &str) -> Result<Option<usize>, E> { Ok(self.0.iter().position(|f| f.0 == x)) }
+}
+/// Gives each element of a list to `take`, one after the other, until it says that this is enough. What is no list has none
+struct Each<'a> { keep: &'static Keep, take: &'a mut dyn FnMut(Value) -> bool, enough: &'a mut bool }
+impl<'de> DeserializeSeed<'de> for Each<'_> { type Value = (); fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> { d.deserialize_any(self) } }
+impl<'de> Visitor<'de> for Each<'_> {
+    type Value = ();
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("a list") }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut l: A) -> Result<(), A::Error> {
+        while let Some(x) = l.next_element_seed(self.keep)? { if (self.take)(x) { *self.enough = true; return Err(Error::custom("enough")); } }
+        Ok(())
+    }
+}
+
+/// An answer on its way
+struct Coming { b: TcpStream, begin: Instant, first: Duration, end: Instant, seen: usize, most: usize, cut: bool, late: bool }
+impl Read for Coming {
+    fn read(&mut self, part: &mut [u8]) -> std::io::Result<usize> {
+        // it has to begin in time, and then comes no slower than a node sends
+        let until = self.end.min(self.begin + crate::p2p::time_to_send(self.seen, self.first));
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() { self.late = true; return Err(ErrorKind::TimedOut.into()); }
+        self.b.set_read_timeout(Some(left))?;
+        let n = self.b.read(part).inspect_err(|e| self.late |= matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock))?;
+        self.seen += n;
+        if self.seen > self.most { self.cut = true; return Err(ErrorKind::Other.into()); }
+        Ok(n)
+    }
+}
+/// The ends of a request: the answer has to begin within `first`, and be there within `all`, and has so many bytes at most
+#[derive(Clone, Copy)]
+pub struct Ends { pub first: Duration, pub all: Duration, pub most: usize }
+/// What an entry has left of its time in this round, and where its name leads
+struct Entry { left: Duration, at: Option<SocketAddr> }
+/// The requests of a round
+#[derive(Default)]
+pub struct Asks { entries: RefCell<HashMap<String, Entry>> }
+impl Asks {
+    /// A new round for this entry
+    pub fn begin(&self, url: &str, time: Duration) { self.entries.borrow_mut().insert(url.into(), Entry { left: time, at: None }); }
+    /// a GET, or a POST with a body; the answer's status and what follows go to `read`
+    fn ask<T>(&self, url: &str, path_: &str, body: Option<&Value>, ends: Ends, read: impl FnOnce(u16, &mut BufReader<&mut Coming>) -> Option<T>) -> Result<T, No> {
+        let begin = Instant::now();
+        let (left, at) = match self.entries.borrow().get(url) { Some(e) => (e.left, e.at), None => (ends.all, None) };
+        if left.is_zero() { return Err(No::Cut); }
+        let first = ends.first.min(left);
+        // no answer in a time that was shortened is none in the time that a request has
+        let nothing = if first < ends.first { No::Cut } else { No::Silent };
+        let done = (|| {
+            let server = url.strip_prefix("http://").ok_or(No::Bad)?.trim_end_matches('/');
+            let at = match at { Some(a) => a, None => look_up(server, first).map_err(|late| if late { nothing } else { No::Silent })? };
+            if let Some(e) = self.entries.borrow_mut().get_mut(url) { e.at = Some(at); }
+            let time = first.saturating_sub(begin.elapsed()).max(Duration::from_millis(1));
+            let late = |e: std::io::Error| if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) { nothing } else { No::Silent };
+            let mut b = TcpStream::connect_timeout(&at, time).map_err(late)?;
+            b.set_write_timeout(Some(time)).map_err(late)?;
+            let g = body.map(|g| g.to_string()).unwrap_or_default();
+            b.write_all(format!("{} {} HTTP/1.0\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", if body.is_some() { "POST" } else { "GET" }, path_, server, g.len(), g).as_bytes()).map_err(late)?;
+            let mut c = Coming { b, begin: Instant::now(), first, end: begin + ends.all.min(left), seen: 0, most: ends.most, cut: false, late: false };
+            let answer = { let mut r = BufReader::with_capacity(16384, &mut c); head(&mut r).and_then(|code_| read(code_, &mut r)) };
+            answer.ok_or(if c.cut || c.late && c.seen > 0 { No::Cut } else if c.late { nothing } else if c.seen == 0 { No::Silent } else { No::Bad })
+        })();
+        if let Some(e) = self.entries.borrow_mut().get_mut(url) { e.left = e.left.saturating_sub(begin.elapsed()); }
+        done
+    }
+    /// What `keep` names of the JSON at this path
+    pub fn get(&self, url: &str, path_: &str, ends: Ends, keep: &'static Keep) -> Result<Value, No> { self.ask(url, path_, None, ends, |code_, r| if (200..300).contains(&code_) { whole(r, keep) } else { None }) }
+    /// POST; status and answer
+    pub fn post(&self, url: &str, path_: &str, body: &Value, ends: Ends, keep: &'static Keep) -> Result<(u16, Value), No> { self.ask(url, path_, Some(body), ends, |code_, r| Some((code_, whole(r, keep)?))) }
+    /// Is there an element in the list at this path that `take` wanted? The reading ends with it
+    pub fn each(&self, url: &str, path_: &str, ends: Ends, keep: &'static Keep, mut take: impl FnMut(Value) -> bool) -> Result<bool, No> {
+        self.ask(url, path_, None, ends, |code_, r| {
+            if !(200..300).contains(&code_) { return None; }
+            let (mut enough, mut d) = (false, serde_json::Deserializer::from_reader(r));
+            let read = Each { keep, take: &mut take, enough: &mut enough }.deserialize(&mut d).and_then(|()| d.end());
+            if enough { Some(true) } else { read.ok().map(|()| false) }
+        })
+    }
+    /// The bytes at this path
+    pub fn bytes(&self, url: &str, path_: &str, ends: Ends) -> Result<Vec<u8>, No> { self.ask(url, path_, None, ends, |code_, r| { let mut all = Vec::new(); (code_ == 200 && r.read_to_end(&mut all).is_ok()).then_some(all) }) }
+}
+fn whole(r: impl Read, keep: &Keep) -> Option<Value> {
+    let mut d = serde_json::Deserializer::from_reader(r);
+    let v = keep.deserialize(&mut d).ok()?;
+    d.end().ok()?;
+    Some(v)
+}
+/// the status, when all lines before the answer are read
+fn head(r: &mut impl BufRead) -> Option<u16> {
+    let (mut r, mut line, mut code_) = (r.take(16384), Vec::new(), None);
+    loop {
+        line.clear();
+        r.read_until(b'\n', &mut line).ok()?;
+        if !line.ends_with(b"\n") { return None; }
+        if code_.is_none() { code_ = Some(String::from_utf8_lossy(&line).split_whitespace().nth(1)?.parse().ok()?); }
+        else if line == b"\r\n" { return code_; }
+    }
+}
+/// Where a name leads. The system asks for it as long as it likes, so somebody else waits for that. Err(true): not within this time
+fn look_up(server: &str, time: Duration) -> Result<SocketAddr, bool> {
+    if let Ok(a) = server.parse() { return Ok(a); }
+    let (say, hear) = std::sync::mpsc::channel();
+    let server = server.to_string();
+    std::thread::spawn(move || { let _ = say.send(server.to_socket_addrs().ok().and_then(|mut l| l.next())); });
+    match hear.recv_timeout(time) { Ok(a) => a.ok_or(false), Err(_) => Err(true) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn small(text: &str, keep: &'static Keep) -> Option<Value> { whole(text.as_bytes(), keep) }
+    #[test]
+    fn only_what_is_named_is_kept() {
+        const K: Keep = Keep::Of(&[("a", Keep::One(3)), ("o", Keep::Of(&[("n", Keep::One(0))])), ("l", Keep::List(2, &Keep::One(1)))]);
+        let is = |text: &str, v: Value| assert_eq!(small(text, &K), Some(v), "{text}");
+        is(r#"{"x":[[{"a":1}]],"a":"abc","o":{"n":7,"a":1},"l":["x","y"]}"#, json!({ "a": "abc", "o": { "n": 7 }, "l": ["x", "y"] }));
+        is(r#"{"a":"abcd","o":5,"l":["x","y","z",[]]}"#, json!({ "a": [], "o": 5, "l": null }));
+        is(r#"{"a":{"n":1},"o":[1,2],"l":{"0":"x"}}"#, json!({ "a": [], "o": [], "l": null }));
+        is(r#"{"a":null,"o":null,"l":"x"}"#, json!({ "a": null, "o": null, "l": null }));
+        is(r#"{"a":1.5,"a":true,"\u0061":-1,"l":["xy"]}"#, json!({ "a": -1, "l": [[]] }));
+        is("[1,2]", json!([]));
+        for bad in ["", "{", "{\"a\":1}x", "{\"x\":[1,]}", "nothing"] { assert_eq!(small(bad, &K), None, "{bad}"); }
+    }
+    /// A server that says `first` and then `piece` again and again, with 100 ms before each
+    fn node(first: &'static str, piece: &'static str, times: usize) -> String {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut s = l.accept().unwrap().0;
+            let _ = s.read(&mut [0; 4096]);
+            let _ = s.write_all(first.as_bytes());
+            for _ in 0..times { std::thread::sleep(Duration::from_millis(100)); if s.write_all(piece.as_bytes()).is_err() { return; } }
+        });
+        url
+    }
+    #[test]
+    fn how_an_answer_ends() {
+        let s = Duration::from_secs;
+        let ends = |first: u64, all: u64| Ends { first: s(first), all: s(all), most: 1 << 20 };
+        let timed = |f: &dyn Fn(&Asks) -> Result<bool, No>| { let begin = Instant::now(); (f(&Asks::default()), begin.elapsed()) };
+        let line: &'static str = Box::leak(" ".repeat(3200).into_boxed_str());
+        let get = |url: String, e: Ends| timed(&|a| a.get(&url, "/x", e, &Keep::One(9)).map(|_| true));
+        // fast enough all the time, and never done
+        let (r, took) = get(node("HTTP/1.1 200 OK\r\n\r\n", line, 150), ends(1, 2));
+        assert!(r == Err(No::Cut) && took < s(8), "{r:?} {took:?}");
+        // nothing at all, an end before the answer, and nobody there
+        let (r, took) = get(node("", "", 100), ends(1, 20));
+        assert!(r == Err(No::Silent) && took < s(8), "{r:?} {took:?}");
+        assert_eq!(get(node("", "", 0), ends(5, 5)).0, Err(No::Silent));
+        assert_eq!(get("http://127.0.0.1:1".into(), ends(5, 5)).0, Err(No::Silent));
+        // a no, half an answer, and one that is none
+        for x in ["HTTP/1.1 404 Not Found\r\n\r\n1", "HTTP/1.1 200 OK\r\n\r\n[1,", "HTTP/1.1 200 OK\r\n", "hello"] { assert_eq!(get(node(x, "", 0), ends(5, 5)).0, Err(No::Bad), "{x}"); }
+        // what was looked for has come: the rest is not waited for
+        let url = node("HTTP/1.1 200 OK\r\n\r\n[1,2,3,", "", 100);
+        let (r, took) = timed(&|a| a.each(&url, "/x", ends(9, 9), &Keep::One(9), |x| x == 2));
+        assert!(r == Ok(true) && took < s(5), "{r:?} {took:?}");
+        // a name is looked up within the time too
+        assert_eq!(look_up("a-name.invalid:1", Duration::ZERO), Err(true));
+        assert!(look_up("localhost:1", s(30)).is_ok_and(|a| a.port() == 1));
+    }
+}

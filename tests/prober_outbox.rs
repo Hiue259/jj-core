@@ -220,7 +220,7 @@ fn at_the_height_the_prober_starts_over_and_does_not_go_back() {
         said.extend(notes);
     }
     // one line when the node is believed, and then one for each round
-    assert!(said.len() == 3 && said[0].contains("the node is 19 and the next number 14, and what was seen before is 21 and 15") && said[1..].iter().all(|n| n.contains("the node is 19, below the height")), "{:?}", said);
+    assert!(said.len() == 3 && said[0].contains("names 19 as the next block, and 21 was seen before; it names 14 as the next number in the chain, and 15 was believed before: after 60 looks") && said[1..].iter().all(|n| n.contains("the node is 19, below the height")), "{:?}", said);
     assert_eq!(step(&mut out, seen(20, true, 15, 0)), record(15));
     assert_eq!(step(&mut out, seen(21, true, 16, 0)), record(16));
     assert_eq!(step(&mut out, seen(22, true, 17, 0)), (vec![], vec![]));
@@ -257,8 +257,7 @@ fn one_wrong_height_stops_the_prober_for_a_while_only() {
     let with = |name: &str, n: i64| { let mut v = seen(30, true, 5, 0).json(); v[name] = json!(n); View::from_json(&v).is_some() };
     for name in ["height", "mined", "waiting", "nodesMax"] { assert_eq!([0, (1 << 53) - 1, 1 << 53, i64::MAX, -1].map(|n| with(name, n)), [true, true, false, false, false], "{name}"); }
 }
-/// Whoever has seen a signed result can keep it. Under a second number it would count twice, so no answer of a node gets one: not a next number that falls, not a refusal,
-/// not a queue that is said to be empty again
+/// A result is signed under one number only, whatever a node answers
 #[test]
 fn a_result_is_signed_under_one_number_only() {
     let p = acct(1);
@@ -352,7 +351,7 @@ fn what_has_no_room_any_more_is_given_up_with_a_line() {
     assert!(notes.len() == 1 && notes[0].starts_with(&format!("{} results of a round", 4000 - written)), "{notes:?}");
     assert_eq!((look(&mut out, &[], 7).1, look(&mut out, &[], 8).0.len(), out.is_empty()), (vec![], 0, true));
 }
-/// A record that names something else than an identity would be taken by no block, and all after it would wait
+/// Only addresses of the exact form come into a record
 #[test]
 fn what_is_no_identity_comes_into_no_record() {
     let p = acct(1);
