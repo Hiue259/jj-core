@@ -1761,7 +1761,7 @@ WAITS, PASSES, WRITES = {'tr': (('Ön kayıt gönderildi', 'Bir bloğa girmesi b
                                 ('First step sent', 'The first step has waited long enough', 'The name was told to the network', 'It shows with the next block'))}[language]
 
 
-def stands(p, what, name, lines):
+def step_stands(p, what, name, lines):
     """the page of a purchase, as it can be read on the screen. Its lines are drawn anew all the time and are in the memory only for that moment, so that is not looked at. The node mines nothing meanwhile: it stands still"""
     whole, seen = '\n'.join(({'tr': '{} alınıyor', 'en': 'Buying {}'}[language].format(name + '.jj'), *lines)), []
     step(p, what, lambda: readable(whole, seen) or time.sleep(0.5), 60)
@@ -1783,17 +1783,17 @@ def buy_step_by_step(p, o, node, name):
     node.mines(False)
     try:
         buy(p, o, name)
-        stands(p, 'the first step is sent, and waits for a block', name, WAITS)
+        step_stands(p, 'the first step is sent, and waits for a block', name, WAITS)
         passed = one_block(node)
         if passed < 3:  # with the third the name is told
-            stands(p, f'{passed} of 3 blocks have passed', name, [x.format(passed) for x in PASSES])
+            step_stands(p, f'{passed} of 3 blocks have passed', name, [x.format(passed) for x in PASSES])
             one_block(node, 3 - passed)
         else:
             print(f'    {passed} blocks came at once: the waiting was over before it could be read', flush=True)
         if owner(node, name):
             print('    the name was in a block before that step could be read', flush=True)
         else:
-            stands(p, 'the name is told, and waits for the next block', name, WRITES)
+            step_stands(p, 'the name is told, and waits for the next block', name, WRITES)
             c.said(not owner(node, name) and purchases(0) == 0, 'until then it is not ours, and the purchase goes on', f'{owner(node, name)}, {purchases(0)}')
     finally:
         node.mines(True)
@@ -1867,7 +1867,7 @@ def breaks_down(p, node):
     node.mines(False)
     try:
         buy(p, o, 'trial-three')
-        stands(p, 'its first step is sent', 'trial-three', WAITS)
+        step_stands(p, 'its first step is sent', 'trial-three', WAITS)
 
         def ours():
             return {x['ProcessId'] for x in processes() if x['ParentProcessId'] == p.pid and x['ExecutablePath'] and os.path.normcase(os.path.realpath(x['ExecutablePath'])) == os.path.normcase(exe)}
