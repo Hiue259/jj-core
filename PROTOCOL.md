@@ -139,7 +139,7 @@ own node, and a node fails `mail` only if an own node has it when it is asked fo
 
 An entry of `--nodes` has one identity, also after a restart: the first `adres` that it gives, if it has the form of an identity. In a round in which it gives another one or none, everything of it counts
 as failed. Two entries with one identity are one node, and the good result counts, with single results as with records. Every answer has a time and a size, and every entry one time
-for a round: what was cut is not measured, and is no failure.
+for a round: what was cut is not measured, and is no failure. A kind of an entry that could not be measured in three rounds in a row, while the own node in use could, counts as failed from then on, until an answer is whole again.
 
 A result is signed under one sequence number and under no other one, whatever a node answers. `mined` below a value seen before is believed after 60 looks only (five minutes), and `compact` has to fit `height`
 and the rules. A record for a wrong list is refused by the chain. What a wrong word of an own node can still do is in [`docs/PROBERS.md`](docs/PROBERS.md), "Its own nodes".
@@ -950,6 +950,8 @@ gets 400 `{ "hata": "address" }`. The answer is below 400 bytes whatever the num
 | `kesin` | balance in the state of that block; 0 for an address without an entry there; null if there is no such state: nothing is final yet, or the final block is so far back that its state is no longer kept |
 
 `kesin` can be above `bakiye` (JJ spent since). Once finality v2 has started, `kilitYuksekligi` in `/status` stays at the last v1 final.
+
+In `/status` the node's identity, `adres`, stands before all lists: a prober reads the answer of a node that it only measures up to there and no further.
 
 `/status` and `/confirmed` still list the balances of all addresses (`bakiye`), about 100 bytes each. **A later release takes this list out
 of both on the public port.** Programs that read the balance of known addresses should use `/balance/<address>` now; older nodes answer 404

@@ -102,6 +102,8 @@ fn up_to_date(status: Option<&Value>) -> Result<(), Late> {
     let age = now.saturating_sub(tip);
     if age as f64 > OLD * d["kural"]["blockTime"].as_f64().filter(|x| *x > 0.0).unwrap_or(crate::chain::BLOCK_TIME) { Err(Late::Old(age / 60_000)) } else { Ok(()) }
 }
+/// so many rounds in a row a kind of an entry can go unmeasured before that counts as a failure
+const MISSED: u32 = 3;
 /// so many rounds that wait are worth a line of their own
 const MANY: usize = 5;
 /// The time between two blocks varies by chance; so many block times without one happen hardly ever while the network mines
@@ -139,6 +141,8 @@ struct Prober {
     asks: Asks,
     /// for how long one that is only measured can be asked in a round
     time: Duration,
+    /// in so many rounds in a row this kind of this entry could not be measured, while the own node's was
+    missed: HashMap<(String, &'static str), u32>,
     pages: HashMap<String, Vec<u8>>, page_order: VecDeque<String>,   // file hash -> content (verified), at most 12
     mail_secret: StaticSecret, mail_public: String, mail_queue: VecDeque<Pending>,
     seq: Option<i64>, kind: i64, last_page: i64,
@@ -166,7 +170,7 @@ struct Prober {
 impl Prober {
     fn new(k: Account, nodes: Vec<String>, own: usize, mail_wait: i64) -> Prober {
         let (mail_secret, mail_public) = derive_mailbox(&random32(), 0);            // new on every start, only for probe mails
-        Prober { k, nodes, mail_wait, asks: Asks::default(), time: ms(20_000), pages: HashMap::new(), page_order: VecDeque::new(), mail_secret, mail_public, mail_queue: VecDeque::new(), seq: None, kind: 0, last_page: -1_000_000_000, outbox: Outbox::default(), network: None,
+        Prober { k, nodes, mail_wait, asks: Asks::default(), time: ms(20_000), missed: HashMap::new(), pages: HashMap::new(), page_order: VecDeque::new(), mail_secret, mail_public, mail_queue: VecDeque::new(), seq: None, kind: 0, last_page: -1_000_000_000, outbox: Outbox::default(), network: None,
             own: own.max(1), fit: HashSet::new(), uses: None, rules: None, rules_of: HashMap::new(), said_late: None, compared: None, numbers: Vec::new(), kept: BTreeMap::new(), file: None, written: String::new(), taken: None, lines: Vec::new(), #[cfg(test)] heard: Vec::new() }
     }
     /// Reads what an earlier run has left there, and keeps it there from now on. With a file that cannot be read nothing begins: what it knew would be lost without a word
@@ -243,7 +247,8 @@ impl Prober {
         for (i, url) in self.nodes.iter().enumerate() { self.asks.begin(url, if i < self.own { time_for_own() } else { self.time }); }
         // of an entry whose word about itself was cut nothing is measured
         let (mut states, mut cut): (HashMap<String, Value>, HashSet<String>) = Default::default();
-        for url in &self.nodes { match self.asks.get(url, "/status", long(2500), &STATUS) { Ok(d) => { states.insert(url.clone(), d); } Err(No::Cut) => { cut.insert(url.clone()); } Err(_) => {} } }
+        // of one that is only measured the identity is needed and nothing else: it comes before the lists, so their length does not matter
+        for (i, url) in self.nodes.iter().enumerate() { match if i < self.own { self.asks.get(url, "/status", long(2500), &STATUS) } else { self.asks.first(url, "/status", long(2500), "adres").map(|a| json!({ "adres": a })) } { Ok(d) => { states.insert(url.clone(), d); } Err(No::Cut) => { cut.insert(url.clone()); } Err(_) => {} } }
         if states.is_empty() { self.lines.push("WARNING: no node of --nodes answers: this round is not made".into()); return self.say(); }
         // What the others are measured by (the pages, the owner of a name) comes from own nodes that are up to date, and from nobody else
         let looks: Vec<(String, Result<(), Late>)> = self.own().iter().map(|u| (u.clone(), if cut.contains(u) { Err(Late::Cut) } else { up_to_date(states.get(u)) })).collect();
@@ -275,15 +280,11 @@ impl Prober {
         }
         self.keep_state();
         let mut result: Vec<Outcome> = Vec::new();
-        let mut cuts: Vec<String> = cut.iter().map(|u| format!("{} (all)", u)).collect();
         // on a network with the fee rule, envelopes and mail need a work stamp
-        let stamped = |url: &str| states.get(url).map(|d| d["kural"]["feeHeight"].as_f64().unwrap_or(0.0) != 0.0).unwrap_or(false);
-        // None: cut, and so not measured
-        let mut add = |result: &mut Vec<Outcome>, url: &str, work: &'static str, success: Option<bool>| {
-            if cut.contains(url) { return; }
-            let Some(success) = success else { return cuts.push(format!("{} {}", url, work)) };
-            if let Some(address) = known.get(url) { result.push(Outcome { url: url.to_string(), address: address.clone(), work, success }); }
-        };
+        let stamped = rules["feeHeight"].as_f64().unwrap_or(0.0) != 0.0;
+        // what each node showed, one kind after the other. None: cut, and so not measured
+        let mut looked: Vec<(String, &'static str, Option<bool>)> = Vec::new();
+        let add = |l: &mut Vec<(String, &'static str, Option<bool>)>, url: &str, work: &'static str, success: Option<bool>| l.push((url.to_string(), work, success.filter(|_| !cut.contains(url))));
 
         // ---- message
         for url in &self.nodes {
@@ -292,7 +293,7 @@ impl Prober {
                 let (tag, r) = (random_hex(12), [random32(), random32()].concat());
                 let content = base64_encode(&r[..48]);
                 let mut g = json!({ "etiket": tag, "zarf": { "icerik": content } });
-                if stamped(url) { g["damga"] = json!(prepare_stamp(&message_stamp_text(&tag, &g["zarf"]), MESSAGE_BITS)); }
+                if stamped { g["damga"] = json!(prepare_stamp(&message_stamp_text(&tag, &g["zarf"]), MESSAGE_BITS)); }
                 success = match self.asks.post(url, "/envelope", &g, short(2500), &DONE) {
                     Ok(x) if x.1["tamam"] == true => {
                         std::thread::sleep(Duration::from_millis(200));
@@ -302,7 +303,7 @@ impl Prober {
                     Err(e) => e.result(),
                 };
             }
-            add(&mut result, url, "mesaj", success);
+            add(&mut looked, url, "mesaj", success);
         }
         // ---- site: refresh the probe page now and then; pick a page from the network; ask every node for its salted hash
         if self.kind - self.last_page >= 30 {
@@ -321,9 +322,10 @@ impl Prober {
             if !ready[1..].iter().all(has) {
                 self.lines.push("WARNING: its own nodes do not name the same pages: no page is asked for in this round".into());
             } else {
+                // the own nodes name the page, and they give it: no other one spends its time on that
                 if !self.pages.contains_key(&hash_) {
-                    for url in &self.nodes {
-                        let inner = if states.contains_key(url) { self.asks.bytes(url, &format!("/file/{}", escape(&hash_)), Ends { most: FILE, ..short(8000) }).ok() } else { None };
+                    for url in &ready {
+                        let inner = self.asks.bytes(url, &format!("/file/{}", escape(&hash_)), Ends { first: ms(8000), all: ms(30_000), most: FILE }).ok();
                         if let Some(inner) = inner.filter(|inner| file_hash(inner) == hash_) {
                             self.pages.insert(hash_.clone(), inner); self.page_order.push_back(hash_.clone());
                             if self.page_order.len() > 12 { if let Some(old) = self.page_order.pop_front() { self.pages.remove(&old); } }
@@ -336,9 +338,9 @@ impl Prober {
                         let salt = random_hex(16);
                         let expected = site_proof(inner, &salt);
                         let good = |c: Value| Some(expected.is_some() && c["kanit"].as_str() == expected.as_deref());
-                        add(&mut result, url, "site", if states.contains_key(url) { self.asks.get(url, &format!("/site-proof/{}?salt={}", hash_, salt), short(6000), &PROOF).map_or_else(No::result, good) } else { Some(false) });
+                        add(&mut looked, url, "site", if states.contains_key(url) { self.asks.get(url, &format!("/site-proof/{}?salt={}", hash_, salt), short(6000), &PROOF).map_or_else(No::result, good) } else { Some(false) });
                     }
-                }
+                } else { self.lines.push(format!("WARNING: none of its own nodes gives the file {} that they name: no page is asked for in this round", hash_)); }
             }
         }
         // ---- mail: leave one at an own node, which passes it on; ask all nodes for the one left mail_wait rounds ago. Whether they should have it, an own node says too
@@ -346,7 +348,7 @@ impl Prober {
             let (text, tag) = (random_hex(12), random_hex(12));
             if let Some(envelope) = write_mail(&self.k, &self.mail_public, "deneme", &text, now_()) {
                 let mut g = json!({ "etiket": tag, "zarf": envelope });
-                if stamped(target) { g["damga"] = json!(prepare_stamp(&mail_stamp_text(&tag, &envelope), MAIL_BITS)); }
+                if stamped { g["damga"] = json!(prepare_stamp(&mail_stamp_text(&tag, &envelope), MAIL_BITS)); }
                 if self.asks.post(target, "/mail", &g, short(4000), &DONE).map_or(false, |x| x.1["tamam"] == true) { self.mail_queue.push_back(Pending { kind: self.kind, tag, text }); }
             }
         }
@@ -363,7 +365,7 @@ impl Prober {
             // what came in between could have changed the answers: a failure needs an own node that still has it after the others were asked
             let still = has.contains(&Some(false)) && had.iter().any(|u| ask(u) == Some(true));
             if !had.is_empty() {
-                for (url, h) in self.nodes.iter().zip(&has) { if *h != Some(false) || still { add(&mut result, url, "mail", *h); } }
+                for (url, h) in self.nodes.iter().zip(&has) { if *h != Some(false) || still { add(&mut looked, url, "mail", *h); } }
                 if has.contains(&Some(false)) && !still { self.lines.push("WARNING: none of its own nodes has the mail any more that was left there: nobody fails for it in this round".into()); }
             } else if !ready.is_empty() { self.lines.push("WARNING: none of its own nodes has the mail that was left there: no mail is asked for in this round".into()); }
         }
@@ -376,9 +378,28 @@ impl Prober {
             if correct.is_none() { self.lines.push(format!("WARNING: its own nodes do not name the same owner for {}.jj, or none: no name is asked for in this round", name)); }
             if let Some(correct) = correct {
                 for url in &self.nodes {
-                    add(&mut result, url, "isim", if states.contains_key(url) { self.asks.get(url, &path_, short(3000), &OWNER).map_or_else(No::result, |c| Some(c["sahip"].as_str() == Some(correct.as_str()))) } else { Some(false) });
+                    add(&mut looked, url, "isim", if states.contains_key(url) { self.asks.get(url, &path_, short(3000), &OWNER).map_or_else(No::result, |c| Some(c["sahip"].as_str() == Some(correct.as_str()))) } else { Some(false) });
                 }
             }
+        }
+        // ---- what could not be measured is no failure, but not for ever: from the fourth round in a row on it is one, if the own node in use could be measured each time
+        let whole: HashSet<&str> = looked.iter().filter(|x| x.2 == Some(true) && ready.first() == Some(&x.0)).map(|x| x.1).collect();
+        let mut cuts: Vec<String> = Vec::new();
+        for (url, work, success) in &looked {
+            // it has not said yet who it is
+            if !known.contains_key(url) { if cut.contains(url) { cuts.push(format!("{} {}", url, work)); } continue; }
+            let key = (url.clone(), *work);
+            let success = match success {
+                Some(x) => { if self.missed.remove(&key).map_or(false, |n| n > MISSED) { self.lines.push(format!("{} {} can be measured again", url, work)); } Some(*x) }
+                None if !whole.contains(work) => None,
+                None => {
+                    let n = self.missed.entry(key).or_insert(0);
+                    *n = n.saturating_add(1);
+                    if *n == MISSED + 1 { self.lines.push(format!("WARNING: {} {} could not be measured in {} rounds in a row: from now on that counts as failed, until an answer is whole again", url, work, MISSED)); }
+                    (*n > MISSED).then_some(false)
+                }
+            };
+            match success { Some(success) => result.push(Outcome { url: url.clone(), address: known[url].clone(), work, success }), None => cuts.push(format!("{} {}", url, work)) }
         }
         if !cuts.is_empty() { self.lines.push(format!("not measured, because an answer was too long or its time for this round was used up: {}", cuts.join(", "))); }
         // ---- write the results to the chain
@@ -522,6 +543,8 @@ mod tests {
         wide: usize, slow: u64,
         /// large mails under every tag, before or after the one that was left there; how often it is asked for mail before it has none any more; it names its page and does not give it
         crowd: usize, crowd_first: bool, mail_asks: usize, no_file: bool,
+        /// after its identity `/status` goes on without an end; how often it was asked for a file
+        long_tail: bool, files: usize,
         /// the mail and the envelopes that it has. Nodes that pass mail on to each other have one map
         mail: Arc<Mutex<HashMap<String, Value>>> }
     static NUMBER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
@@ -536,7 +559,7 @@ mod tests {
         fn new(height: i64, age: i64) -> Stub {
             let address = identity();
             let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let said = Arc::new(Mutex::new(Said { network: "box", off: false, mute: false, height, age: Some(age), mined: 0, compact: true, from: 1, owner: "right", page: "a page", txs: vec![], statuses: 0, names: None, changes: false, fails: false, view: None, refuses: None, floods: None, drips: false, wide: 0, slow: 0, crowd: 0, crowd_first: false, mail_asks: usize::MAX, no_file: false, mail: Default::default() }));
+            let said = Arc::new(Mutex::new(Said { network: "box", off: false, mute: false, height, age: Some(age), mined: 0, compact: true, from: 1, owner: "right", page: "a page", txs: vec![], statuses: 0, names: None, changes: false, fails: false, view: None, refuses: None, floods: None, drips: false, wide: 0, slow: 0, crowd: 0, crowd_first: false, mail_asks: usize::MAX, no_file: false, long_tail: false, files: 0, mail: Default::default() }));
             let (s, a, url) = (said.clone(), address.clone(), format!("http://{}", l.local_addr().unwrap()));
             std::thread::spawn(move || for mut c in l.incoming().flatten() {
                 let Ok(half) = c.try_clone() else { continue };
@@ -567,6 +590,13 @@ mod tests {
                     let _ = c.write_all(format!("[0]],{}", &rest[1..]).as_bytes());
                     continue;
                 }
+                if s.long_tail && path_ == "/status" {
+                    drop(s);
+                    let _ = c.write_all(format!("HTTP/1.1 200 OK\r\n\r\n{{\"ad\":\"x\",\"adres\":\"{a}\",\"bakiye\":{{").as_bytes());
+                    for i in 0..3000 { if c.write_all(format!("\"{i}\":1,").as_bytes()).is_err() { break; } std::thread::sleep(Duration::from_millis(100)); }
+                    continue;
+                }
+                if path_.starts_with("/file/") { s.files += 1; }
                 if path_.starts_with("/mail/") { if s.mail_asks == 0 { s.mail = Default::default(); } else { s.mail_asks -= 1; } }
                 let g = serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null);
                 let page = s.page.as_bytes();
@@ -802,14 +832,13 @@ mod tests {
             ("a byte now and then", &|s, _| s.drips = true),
             ("bytes without end", &|s, _| s.floods = Some("/")),
             ("bytes without end about itself", &|s, _| s.floods = Some("/status")),
-            ("bytes without end instead of a page", &|s, _| s.floods = Some("/file/")),
+            ("a long list behind its identity", &|s, _| s.long_tail = true),
             ("a large answer about itself", &|s, _| s.wide = 24),
         ] {
             // the own node, an honest one, and the one that this is about; in the middle, so that somebody is asked after it
             let own = Stub::new(1, 0);
             let (honest, odd) = (Stub::new(1, 0).friend(&own), Stub::new(1, 0).friend(&own));
             odd.is(|s| set(s, &honest.address));
-            own.is(|s| s.no_file = what.contains("a page"));
             let mut d = prober(&[&own, &odd, &honest], 1);
             d.mail_wait = 1;
             let (mut z, mut txs, begin) = (chain_for(&d.k), Vec::new(), Instant::now());
@@ -819,8 +848,7 @@ mod tests {
                 if round == 1 { own.is(|s| s.height = 2); }
                 let (back, l, held) = watched(what, d);
                 d = back;
-                // the page is held as a whole, everything else as it comes
-                assert!(held < if what.contains("a page") { 32 << 20 } else { 2 << 20 }, "{what}, round {round}: {held} bytes");
+                assert!(held < 2 << 20, "{what}, round {round}: {held} bytes");
                 let mut got = own.got();
                 assert!(got.len() == 1 && odd.got().is_empty() && honest.got().is_empty(), "{what}, round {round}: {got:?}");
                 assert_eq!(z.admit_tx(&got[0], 5000, 25), None, "{what}, round {round}");
@@ -839,7 +867,7 @@ mod tests {
             let want = match what {
                 "another one each time" => vec![[vec![true, false, false], vec![true, false, false], vec![false; 2], vec![true, false, false]]],
                 "mail that it keeps" => vec![[vec![true; 3], vec![true; 3], vec![false; 2], vec![true; 3]]],
-                "a large answer about itself" | "bytes without end instead of a page" => vec![good(3)],
+                "a large answer about itself" | "a long list behind its identity" => vec![good(3)],
                 _ => vec![],
             };
             assert_eq!(odd_one, want, "{what}");
@@ -1011,6 +1039,57 @@ mod tests {
         for _ in 0..5000 { let mut o = OneOf::new(); for i in 0..5 { o.comes(|| i); } times[o.is.unwrap()] += 1; }
         assert!(times.iter().all(|n| (800..1200).contains(n)), "{times:?}");
         assert!(OneOf::<u8>::new().is.is_none());
+    }
+    /// A kind that cannot be measured says nothing for three rounds, and from then on that it failed; but only while the own node shows that it can be done
+    #[test]
+    fn what_is_never_measured_is_a_failure_in_the_end() {
+        let (own, odd) = (Stub::new(100, 0), Stub::new(100, 0));
+        odd.is(|s| s.floods = Some("/envelope"));
+        let mut d = prober(&[&own, &odd], 1);
+        let mut n = 0;
+        let mut round = |set: &dyn Fn()| {
+            set();
+            own.is(|s| s.mined = n);
+            n += 1;
+            let l = next_round(&mut d);
+            let t = own.got();
+            let r = if t[0]["yeni"].as_str().unwrap().contains(&odd.address) { ["mesaj", "site", "isim"].map(|w| says(&t[0], &odd, w)) } else { [None; 3] };
+            (r, l.into_iter().filter(|l| l.contains(&odd.url) && !l.starts_with("not measured")).collect::<Vec<_>>())
+        };
+        let (yes, no, none) = (Some(true), Some(false), [""; 0]);
+        for _ in 0..2 { let (r, l) = round(&|| ()); assert_eq!(r, [None, yes, yes]); assert_eq!(l, none); }
+        // the own node's answer is cut too: such a round does not count
+        for _ in 0..4 { let (r, l) = round(&|| own.is(|s| s.floods = Some("/envelope"))); assert_eq!(r, [None, yes, yes]); assert_eq!(l, none); }
+        let (r, l) = round(&|| own.is(|s| s.floods = None));
+        assert_eq!((r, l.len()), ([None, yes, yes], 0));
+        let (r, l) = round(&|| ());
+        assert!(r == [no, yes, yes] && l.len() == 1 && l[0].contains(&format!("{} mesaj could not be measured in 3 rounds in a row", odd.url)), "{r:?} {l:?}");
+        assert_eq!(round(&|| ()), ([no, yes, yes], vec![]), "said once");
+        assert_eq!(round(&|| own.is(|s| s.floods = Some("/envelope"))).0, [None, yes, yes]);
+        own.is(|s| s.floods = None);
+        // one whole answer, and it begins anew
+        assert_eq!(round(&|| odd.is(|s| s.floods = None)), ([yes; 3], vec![format!("{} mesaj can be measured again", odd.url)]));
+        // its word about itself: all kinds
+        for i in 0..4 { let (r, l) = round(&|| odd.is(|s| s.floods = Some("/status"))); assert_eq!((r, l.len()), if i < 3 { ([None; 3], 0) } else { ([no; 3], 4) }); }
+        // three rounds that are not in a row
+        odd.is(|s| s.floods = None);
+        round(&|| ());
+        for _ in 0..2 { for f in [Some("/envelope"), Some("/envelope"), None] { let (r, l) = round(&|| odd.is(|s| s.floods = f)); assert!(r[0] != no && l.is_empty(), "{r:?} {l:?}"); } }
+    }
+    /// The page comes from an own node, and nobody else is asked for it
+    #[test]
+    fn only_own_nodes_give_the_page() {
+        let (a, b, other) = (Stub::new(100, 0), Stub::new(100, 0), Stub::new(100, 0));
+        for n in [&a, &b] { n.is(|s| s.no_file = true); }
+        let mut d = prober(&[&a, &b, &other], 2);
+        let l = next_round(&mut d);
+        assert!(l.len() == 1 && l[0].contains("none of its own nodes gives the file"), "{l:?}");
+        let files = || [&a, &b, &other].map(|n| n.said.lock().unwrap().files);
+        assert_eq!((says(&a.got()[0], &other, "site"), files()), (None, [1, 1, 0]));
+        b.is(|s| s.no_file = false);
+        a.is(|s| s.mined = 1);
+        assert_eq!(next_round(&mut d), [""; 0]);
+        assert_eq!((says(&a.got()[0], &other, "site"), files()), (Some(true), [2, 2, 0]));
     }
     /// The rules are those of the node that is used, not of one that stands still because its rules file is old
     #[test]

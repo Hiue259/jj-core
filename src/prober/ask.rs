@@ -77,6 +77,20 @@ impl<'de> Visitor<'de> for Name {
     fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("a key") }
     fn visit_str<E: Error>(self, x: &str) -> Result<Option<usize>, E> { Ok(self.0.iter().position(|f| f.0 == x)) }
 }
+/// The first field of this name in an object. Nothing after it is read
+struct First<'a> { name: &'static str, found: &'a mut Option<Value> }
+impl<'de> DeserializeSeed<'de> for First<'_> { type Value = (); fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> { d.deserialize_map(self) } }
+impl<'de> Visitor<'de> for First<'_> {
+    type Value = ();
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("an object") }
+    fn visit_map<A: MapAccess<'de>>(self, mut m: A) -> Result<(), A::Error> {
+        while let Some(x) = m.next_key_seed(&Keep::One(self.name.len()))? {
+            if x == self.name { *self.found = Some(m.next_value_seed(&Keep::One(200))?); return Err(Error::custom("enough")); }
+            m.next_value::<IgnoredAny>()?;
+        }
+        Ok(())
+    }
+}
 /// Gives each element of a list to `take`, one after the other, until it says that this is enough. What is no list has none
 struct Each<'a> { keep: &'static Keep, take: &'a mut dyn FnMut(Value) -> bool, enough: &'a mut bool }
 impl<'de> DeserializeSeed<'de> for Each<'_> { type Value = (); fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> { d.deserialize_any(self) } }
@@ -151,6 +165,15 @@ impl Asks {
             let (mut enough, mut d) = (false, serde_json::Deserializer::from_reader(r));
             let read = Each { keep, take: &mut take, enough: &mut enough }.deserialize(&mut d).and_then(|()| d.end());
             if enough { Some(true) } else { read.ok().map(|()| false) }
+        })
+    }
+    /// One field of the object at this path, a text or a number: the reading ends with it, whatever comes after. null: there is none
+    pub fn first(&self, url: &str, path_: &str, ends: Ends, name: &'static str) -> Result<Value, No> {
+        self.ask(url, path_, None, ends, |code_, r| {
+            if !(200..300).contains(&code_) { return None; }
+            let mut found = None;
+            let read = First { name, found: &mut found }.deserialize(&mut serde_json::Deserializer::from_reader(r));
+            found.or(read.ok().map(|()| Value::Null))
         })
     }
     /// The bytes at this path
@@ -231,6 +254,11 @@ mod tests {
         let url = node("HTTP/1.1 200 OK\r\n\r\n[1,2,3,", "", 100);
         let (r, took) = timed(&|a| a.each(&url, "/x", ends(9, 9), &Keep::One(9), |x| x == 2));
         assert!(r == Ok(true) && took < s(5), "{r:?} {took:?}");
+        let url = node("HTTP/1.1 200 OK\r\n\r\n{\"ad\":[1],\"adres\":\"x\",\"bakiye\":{", "", 100);
+        let begin = Instant::now();
+        assert!(Asks::default().first(&url, "/x", ends(9, 9), "adres") == Ok(json!("x")) && begin.elapsed() < s(5));
+        let first = |x: &'static str| Asks::default().first(&node(x, "", 0), "/x", ends(5, 5), "adres");
+        assert_eq!([first("HTTP/1.1 200 OK\r\n\r\n{\"ad\":1}"), first("HTTP/1.1 200 OK\r\n\r\n{\"adres\":[1]}"), first("HTTP/1.1 200 OK\r\n\r\n[1]"), first("HTTP/1.1 503 x\r\n\r\n{\"adres\":1}")], [Ok(Value::Null), Ok(json!([])), Err(No::Bad), Err(No::Bad)]);
         // a name is looked up within the time too
         assert_eq!(look_up("a-name.invalid:1", Duration::ZERO), Err(true));
         assert!(look_up("localhost:1", s(30)).is_ok_and(|a| a.port() == 1));

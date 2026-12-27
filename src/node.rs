@@ -4545,6 +4545,16 @@ mod tests {
         mined(&mut d, 1, &me);
         let _ = std::fs::remove_dir_all(&dir);
     }
+    /// A prober reads the `/status` of a node that it only measures up to `adres` and no further (`prober`). Behind a list it could be cut
+    #[test]
+    fn the_identity_stands_before_the_lists_in_status() {
+        let mut d = test_node(mpsc::channel().0);
+        let st: Value = serde_json::from_slice(&d.request("GET", "/status", b"").body).unwrap();
+        let l: Vec<_> = st.as_object().unwrap().iter().collect();
+        let at = l.iter().position(|x| x.0 == "adres").expect("adres is in it");
+        assert_eq!(*l[at].1, json!(d.identity.address));
+        assert!(l.iter().any(|x| x.0 == "bakiye" && x.1.is_object()) && l[..at].iter().all(|x| !x.1.is_object() && !x.1.is_array()), "a list stands before adres");
+    }
     #[test]
     fn a_reward_address_is_read_or_refused() {
         let own = Identity::new_().address;

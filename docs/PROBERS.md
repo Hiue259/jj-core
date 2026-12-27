@@ -50,9 +50,11 @@ counts as a failure of the first. The log names each new one: `<node> is measure
 address their operator has told you, and compare the identity with what the operator says.
 
 **What counts as a failure:** that a node said no or something wrong, or that it said nothing in the time that a request has. What was cut is **not measured**, and says nothing for or against a node: an answer that is longer
-than one may be or takes longer, and everything for which the entry has no time left in this round. The log names it. A node that is never measured loses its scores after a week, like one that is not tested any more.
+than one may be or takes longer, and everything for which the entry has no time left in this round. The log names it. After three rounds in a row in which a kind of an entry could not be measured, although the own node in use could, that kind counts as failed
+in each further such round, until an answer is whole again. Rounds in which the own node could not be measured either do not count.
 
-- Of an answer only the fields that are needed are kept. It may have 1 MB, a file of a site 9 MB, `/probe-list` 3 MB, and `/status`, `/sites`, `/name-list` and the mail under a tag 32 MB and ten seconds.
+- Of an answer only the fields that are needed are kept. It may have 1 MB, a file of a site 9 MB, `/probe-list` 3 MB, and `/status` of an own node, `/sites`, `/name-list` and the mail under a tag 32 MB and ten seconds.
+- The `/status` of an entry that is only measured is read up to its identity and no further.
 - An entry that is only measured has one time for all its requests in a round, with the lookup of its name: half the interval divided by the number of such entries, but at least 6 and at most 20 seconds. An own node has 60. The
   interval begins when the round has ended, so slow entries make the rounds rarer by that time.
 
@@ -63,7 +65,7 @@ than one may be or takes longer, and everything for which the entry has no time 
   the median of the columns protects nobody.
 
 What a wrong word of an own node can do: name a wrong owner or a page that nobody else has, so that the others fail `isim` and `site` with this prober (with two own nodes both must say it as long as both are
-up to date; otherwise the one that is left decides alone); keep the probe mail for itself, so that the others fail `mail`; say that rounds are in the chain that are not, or take them and keep them, so that they are
+up to date; otherwise the one that is left decides alone); name pages that it does not give, so that `site` is not measured, since a page is taken from own nodes only; keep the probe mail for itself, so that the others fail `mail`; say that rounds are in the chain that are not, or take them and keep them, so that they are
 lost; name a next number far ahead, to which the round is then bound; name another network or other rules, or nothing at all, so that nothing is measured or written. Whoever can change what comes over plain HTTP
 between the prober and its own node can do the same. What it cannot do: have one round counted twice, or make a result of `mesaj`, which each node gives by itself.
 
@@ -96,7 +98,9 @@ What the log says:
 | `WARNING: 100 rounds wait for the chain; the oldest is given up` | the network stands still, or the own node does not pass the records on |
 | `WARNING: <node> gives the identity …`, `… no identity (adres)` | all of it counts as failed for the identity that is kept, or it is not measured if it never gave one. If its operator made a new identity, see above |
 | `WARNING: cannot write <file>` | the state file, see above. The prober goes on; after a restart it knows less |
-| `not measured, because an answer was too long or its time for this round was used up: <node> <kind>, …` | see "What counts as a failure". `(all)`: already its `/status` |
+| `not measured, because an answer was too long or its time for this round was used up: <node> <kind>, …` | see "What counts as a failure". All kinds of an entry: already its `/status` |
+| `WARNING: <node> <kind> could not be measured in 3 rounds in a row`, `<node> <kind> can be measured again` | from the first line to the second one this kind counts as failed |
+| `WARNING: none of its own nodes gives the file <hash>` | no `site` in this round. An own node names a page that it does not have, or its line is too slow for it (30 seconds) |
 | `WARNING: none of its own nodes has the mail any more` | an own node had it before the others were asked, and none has it after that. Nobody fails `mail` in this round |
 | `FAILED: <node> <kind>, …` | the results of this round that are failures |
 | `WARNING: … this round is not written`, `… the rest of this round is not written` | on a network without `proberRecordHeight`, where nothing waits: no own node is up to date, it does not say the next number, or it refused a result or did not answer. Also when no own node has answered since the start |
