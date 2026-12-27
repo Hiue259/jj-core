@@ -45,6 +45,7 @@ consensus rules, the node, the wallet and the end-to-end tests.
 | `src/supervisor.rs` | Keeps a node and its helper jobs running. |
 | `src/wire.rs` | Every fixed protocol name, with its English meaning. |
 | `src/bin/` | `jjnet` (node and wallet in one program) and small tools. |
+| `picture/` | The desktop program for 64-bit Windows (x86-64), in C++, built into `jjnet.exe` and opened with `jjnet picture` or a double-click: [`picture/README.md`](picture/README.md). |
 | `docs/SPECIFICATION.md` | The consensus rules in words, with test vectors in `tests/vectors/spec`. |
 | `tests/` | Rust tests and the end-to-end suites (`tests/e2e`, Node.js). |
 | `third_party/RandomX` | RandomX by tevador, BSD-3-Clause, built from source. |
@@ -54,7 +55,8 @@ consensus rules, the node, the wallet and the end-to-end tests.
 You need:
 
 - Rust through `rustup`, which installs the version pinned in `rust-toolchain.toml`.
-- A C/C++ compiler for RandomX: MSVC on Windows, gcc or clang on Linux.
+- On Linux: a C/C++ compiler (gcc or clang) for RandomX, `pkg-config`, and the development files of OpenSSL. On Ubuntu 24.04, as root: `apt-get install build-essential pkg-config libssl-dev git`
+- On Windows: the MSVC build tools, for RandomX and the desktop program, and the Windows SDK, whose `rc.exe` adds the icon and the manifest.
 
 ```
 cargo build --release
