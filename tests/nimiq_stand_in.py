@@ -1,7 +1,8 @@
 """A stand-in for a node of Nimiq's test network, on this computer alone: after tests/nimiq_model/mod.rs, for trials in which programs and not functions ask it.
 
-It reads the whole transactions that the wallets send, keeps balances and locks by the rules of Nimiq's locks, and lists what its real nodes list. It is no proof of what Nimiq does:
-it does not check signatures, its blocks come much faster, and its coins are invented here. What it is asked and does not know, or cannot read, is in `odd`.
+It reads the whole transactions that the wallets send, keeps balances and locks by the rules of Nimiq's locks, counts the fee, takes a transaction only in the 7200 blocks from its start height
+on, and lists what its real nodes list. It is no proof of what Nimiq does: it checks no signature and not whose key signed, its blocks come a hundred times faster (so those 7200 are 72 seconds
+here), and its coins are invented here. What it is asked and does not know, what it cannot read, and what comes outside of its time is in `odd`.
 """
 import hashlib
 import http.server
@@ -11,7 +12,7 @@ import time
 
 LETTERS = '0123456789ABCDEFGHJKLMNPQRSTUVXY'
 BASIC, HTLC, CREATES, SHA256 = 0, 2, 1, 3
-BATCH = 60
+BATCH, WINDOW = 60, 7200  # blocks: of a batch, and in which a transaction can enter (120 batches, src/nimiq.rs)
 
 
 def blake(b):
@@ -107,21 +108,30 @@ class Chain:
 
     def block(self, now):
         self.height += 1
-        for t in self.waiting:
-            t['blockNumber'], t['executionResult'] = self.height, self.goes_in(t, now)
+        waiting, self.waiting = self.waiting, []
+        for t in waiting:
+            if not t['validityStartHeight'] <= self.height < t['validityStartHeight'] + WINDOW:  # such a one is in no block, so nothing lists it
+                self.odd.append(f'{t["hash"]}: valid from {t["validityStartHeight"]} on, and the height is {self.height}')
+                continue
+            try:
+                good = self.goes_in(t, now)
+            except (ValueError, IndexError) as e:
+                self.odd.append(f'{t["hash"]}: {e!r}')
+                good = False
+            t['blockNumber'], t['executionResult'] = self.height, good
             self.all.append(t)
-        self.waiting = []
 
     def goes_in(self, t, now):
-        of, to, value = t['from'], t['to'], t['value']
+        of, to, value, all_ = t['from'], t['to'], t['value'], t['value'] + t['fee']
         if t['flags'] == CREATES:
-            if self.balance.get(of, 0) < value:
+            lock = terms(bytes.fromhex(t['recipientData']))
+            if self.balance.get(of, 0) < all_:
                 return False
-            self.balance[of] -= value
-            self.locks[to] = terms(bytes.fromhex(t['recipientData'])), value
+            self.balance[of] -= all_
+            self.locks[to] = lock, value
             return True
         lock, held = self.locks.get(of, (None, 0))
-        if not lock or held != value:
+        if not lock or held != all_:
             return False
         proof = bytes.fromhex(t['proof'])
         if not (lock['timeout'] >= now and to == lock['recipient'] and opens(proof, lock['hash']) if proof[0] == 0 else lock['timeout'] < now and to == lock['sender']):
@@ -199,6 +209,25 @@ def check():
                 assert c.goes_in(t, now) is good and c.balance.get(t['to'], 0) == (1000 if good else 0) and (at in c.locks) is not good
         finally:
             c.stop()
+
+    def one(t, height=None, has=1000, held=False):
+        """in a chain of its own, whose next block has this height (None: the first one that can take it): what is left of the balance, what the lock holds, what the other one has, and how much was odd"""
+        c = Chain({payer: has})
+        try:
+            with c.guard:
+                assert not held or c.goes_in(lock, 0)
+                c.height, c.waiting = (t['validityStartHeight'] if height is None else height) - 1, [dict(t)]
+                c.block(0)
+                assert not c.waiting
+                return c.balance[payer], c.locks.get(at, (0, 0))[1], c.balance.get(payee, 0), len(c.odd)
+        finally:
+            c.stop()
+    start = lock['validityStartHeight']
+    assert [one(lock, h) for h in (start - 1, start, start + WINDOW - 1, start + WINDOW)] == [(1000, 0, 0, 1), (0, 1000, 0, 0), (0, 1000, 0, 0), (1000, 0, 0, 1)], 'the time of a transaction'
+    dear = {'fee': 1}
+    assert [one({**lock, **dear}), one({**lock, **dear}, has=1001)] == [(1000, 0, 0, 0), (0, 1000, 0, 0)], 'the fee of a lock'
+    assert [one({**claim, **dear}, held=True), one({**claim, **dear, 'value': 999}, held=True)] == [(0, 1000, 0, 0), (0, 0, 999, 0)], 'the fee of a claim'
+    assert [one({**claim, 'proof': ''}, held=True), one({**lock, 'recipientData': 'ab'})] == [(0, 1000, 0, 1), (1000, 0, 0, 1)], 'what cannot be read is said, and changes nothing'
     for bad in (b'', bytes.fromhex(known[0][1])[:-1], bytes.fromhex(known[0][1]) + b'\0', bytes.fromhex(known[0][1]).replace(b'\x03\xe8', b'\x03\xe9')):
         try:
             read(bad)
