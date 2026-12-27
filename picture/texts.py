@@ -343,18 +343,18 @@ for x in reasons + ['Compare it with your address if you know it: other words, o
 # ---- the steps of a purchase are read from the lines of the wallet program: every piece of these patterns stands in one of its sentences
 sentences = re.sub(r'(?m)^ *//.*$| // .*$', '', wallet + (here.parent / 'src' / 'wallet_cli' / 'names.rs').read_text(encoding='utf-8'))
 own = (here / 'purchase.h').read_text(encoding='utf-8')
-patterns = [x for f in ('isimSatirGeldi', 'yarimSonuc', 'isimAlVe', 'belirsizMi', 'isimKesikSozu', 'isimEskisi') for x in re.findall(r'"((?:step|resuming|asking|waiting|commitment|the (?:deposit|second|chain|commitment)|\.jj |NOT KNOWN|node rejected|cannot reach)[^"]*)"', re.search(r'(?ms)^static [^\n]*\b' + f + r'\(.*?^\}', own)[0])]
-if len(patterns) != 22:
-    bad.append(f'purchase.h: {len(patterns)} patterns for the lines of a purchase, not 22')
+patterns = [x for f in ('isimSatirGeldi', 'yarimSonuc', 'isimAlVe', 'isimGitti', 'belirsizMi', 'isimKesikSozu', 'isimEskisi') for x in re.findall(r'"((?:step|resuming|asking|waiting|commitment|the (?:deposit|second|chain|commitment|node)|\.jj |NOT KNOWN|node rejected|cannot reach)[^"]*)"', re.search(r'(?ms)^static [^\n]*\b' + f + r'\(.*?^\}', own)[0])]
+if len(patterns) != 26:
+    bad.append(f'purchase.h: {len(patterns)} patterns for the lines of a purchase, not 26')
 # and what is said about them. Not looked at: the order of the pieces, and whether it is this sentence of the wallet program and not another one that they stand in
 translated = (here / 'wallet.h').read_text(encoding='utf-8')
-for table, begins, ends, many in (('HATA_CUMLE', '*.jj belongs to *: it expires', '*.jj was registered first by *', 28), ('SONUC_CUMLE', 'step 1/2: *', 'step 2/2: *', 14)):
+for table, begins, ends, many in (('HATA_CUMLE', '*.jj belongs to *: it expires', '*.jj was registered first by *', 29), ('SONUC_CUMLE', 'step 1/2: *', 'step 2/2: *', 16)):
     keys = [k.replace('\\"', '"') for k in re.findall(r'\{"((?:[^"\\]|\\.)*)",', re.search(r'(?s)static const Ceviri ' + table + r'\[\] = \{(.*?)\n\};', translated)[1])]
     first, last = (next(i for i, k in enumerate(keys) if k.startswith(x)) for x in (begins, ends))
     if last - first + 1 != many:
         bad.append(f'wallet.h: {last - first + 1} sentences about a purchase in {table}, not {many}')
     patterns += keys[first:last + 1]
-patterns += [' (the commitment is kept in ', 'NOT KNOWN: ', 'cannot reach node: ']
+patterns += [' (the commitment is kept in ', 'NOT KNOWN: ', 'cannot reach node: ', 'the node is still opening: ']
 def is_said(piece): # as a whole, or put together from pieces that are
     p = piece.strip().rstrip('.')
     if len(p) <= 2 or p in sentences:

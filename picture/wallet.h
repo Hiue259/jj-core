@@ -408,6 +408,7 @@ static const Ceviri HATA_CUMLE[] = {
     {"NOT KNOWN: *", "Düğüm bunu aldıktan sonra cevap vermedi. Gidip gitmediği bilinmiyor; yeniden denemeden önce Hareketler'e bak."},
     {"cannot reach node: *", "Düğüme ulaşılamadı. JJ ağı bu bilgisayarda çalışıyor mu?"},
     {"cannot reach the node: *", "Düğüme ulaşılamadı. JJ ağı bu bilgisayarda çalışıyor mu?"},
+    {"the node is still opening: *", "Düğüm açılıyor, zincir okunuyor. Birkaç dakika sonra yeniden dene."}, // for a purchase, what becomes of its deposit is said behind it (isimKesikSozu)
     {"commands: *", "Bu programın yanındaki jjnet.exe eski; bu iş için yenisi gerekiyor."},
     {"the fee changed: the node now asks for * JJ, you agreed to * JJ*",
      "Ağ ücreti değişti: düğüm şimdi {1} JJ istiyor, sen {2} JJ'yi onayladın. Hiçbir şey gönderilmedi."},
@@ -426,6 +427,8 @@ static const Ceviri HATA_CUMLE[] = {
     {"node rejected it: insufficient balance (* JJ needed) (the commitment is kept in *",
      "Bakiyen yetmiyor; bu isim için {1} JJ gerekiyor. Ön kaydın duruyor; bakiyen yetince aynı ismi yeniden al."},
     {"node rejected it: * (the commitment is kept in *", "Düğüm kabul etmedi: {k1}. Ön kaydın duruyor; aynı ismi yeniden almayı dene."},
+    {"the second step of your purchase of *.jj is sent, and it is not known who has the name now: *",
+     "{1}.jj için ikinci adım gönderildi, ama ismin şimdi kimde olduğu bilinmiyor: düğüm bunu söylemedi. Biraz sonra soldaki listeye yeniden bak."},
     // a purchase that was begun before. The first three are asked about before a new deposit is locked (yarimSonuc)
     {"the deposit of * JJ of the earlier purchase of *.jj is burned: its commitment in block * is too old. No new deposit was locked. *",
      "{2}.jj için kilitlediğin {1} JJ depozito yandı: ön kaydı {3}. blokta kaldı, süresi doldu. Yeni depozito kilitlenmedi. İsmi yine de almak istersen parolanı yazıp İsmi al'a bas; önce sorulur."},
@@ -559,6 +562,8 @@ static const Ceviri SONUC_CUMLE[] = {
     {"waiting for the commitment *", ""},
     {"resuming the earlier commitment *", ""},
     {"asking the chain for the earlier commitment for *", ""},
+    {"the node does not answer; it is asked again for * seconds", ""}, // a purchase shows both in its step (isimSatirGeldi)
+    {"the node is opening; it is asked again for * minutes", ""},
     {"the deposit of * JJ of the earlier purchase of *.jj is burned: *", "{2}.jj için önceki {1} JJ depozito yandı."},
     {"the second step of the earlier purchase of *.jj was sent, and what became of it is too far back to be seen; if it never got into a block, its deposit of * JJ is burned",
      "{1}.jj için önceki alımın ne olduğu görülemedi; bir bloğa girmediyse {2} JJ depozito yandı."},

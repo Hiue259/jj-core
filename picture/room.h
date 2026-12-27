@@ -1159,6 +1159,7 @@ static std::vector<IsimAdim> isimAdimlari(const IsimYol& yol) {
     l.push_back({D(L"İsim ağa açıklanıyor"), D(L"İsim ağa açıklandı"), L""});
   }
   l.push_back({yol.uzar ? D(L"Ağ ismin süresini uzatıyor") : D(L"Ağ ismi sana yazıyor"), L"", yol.adim >= 4 ? D(L"Bir sonraki blokta görünür") : L""});
+  if (yol.bekler) l[std::min(isimSirasi(yol), (int)l.size() - 1)].alt = yol.bekler == 1 ? D(L"Düğüm cevap vermedi; yeniden soruluyor") : D(L"Düğüm açılıyor; hazır olması bekleniyor");
   return l;
 }
 // The purchase of a name, in the place of its form. While it goes on: its steps, each as far as the wallet program or the node has said it. When it has ended: the name, and below the button what became of it

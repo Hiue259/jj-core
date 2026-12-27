@@ -3691,6 +3691,45 @@ static int kendiniDene(const std::wstring& yol) {
       isimSatirGeldi("the second step of your purchase of abcde.jj is sent: your deposit comes back in the next block if the other registration came after your commitment");
       bak("the chain is asked about an earlier purchase: no deposit of this one is locked, and a second step that was sent counts as sent", sorar && yeniden && isimYol.adim == 4 && !isimYol.kilitli);
       isimYolBasla(false);
+      bool bekler = true;
+      isimSatirGeldi("step 1/2: commitment for abcde.jj sent (fee 0,001 JJ, deposit 1,00 JJ locked); the name stays hidden until it is 3 blocks deep");
+      isimSatirGeldi("commitment mined in block 8; waiting for 2 more block(s)...");
+      const std::wstring olagan = isimAdimlari(isimYol)[1].alt;
+      for (int n = 0; n < 2; n++) { // each can come more than once
+        isimSatirGeldi("the node does not answer; it is asked again for 30 seconds");
+        bekler &= isimYol.adim == 2 && isimYol.blok == 1 && isimYol.kilitli && isimAdimlari(isimYol)[1].alt == D(L"Düğüm cevap vermedi; yeniden soruluyor");
+        isimSatirGeldi("the node is opening; it is asked again for 5 minutes");
+        bekler &= isimYol.adim == 2 && isimYol.blok == 1 && isimAdimlari(isimYol)[1].alt == D(L"Düğüm açılıyor; hazır olması bekleniyor");
+        isimSatirGeldi("the node is opening; and something else stands behind it");
+        bekler &= isimYol.bekler == 2;
+        isimSatirGeldi("commitment mined in block 8; waiting for 2 more block(s)...");
+        bekler &= isimAdimlari(isimYol)[1].alt == olagan;
+      }
+      isimSatirGeldi("commitment is 3 blocks deep (block 8)");
+      isimSatirGeldi("the node does not answer; it is asked again for 30 seconds");
+      bekler &= isimAdimlari(isimYol)[2].alt == D(L"Düğüm cevap vermedi; yeniden soruluyor") && isimAdimlari(isimYol)[1].alt == isimAdimlari([] { IsimYol y = isimYol; y.bekler = 0; return y; }())[1].alt;
+      bak("the wallet program waits for the node: said in the step that is at work, until its next line", bekler);
+      isimYolBasla(false);
+      {
+        const std::string gitti = "ERROR: the second step of your purchase of abcde.jj is sent, and it is not known who has the name now: the node does not say it. Look later with names-unfinished",
+                          acilir = "ERROR: the node is still opening: http://127.0.0.1:1. Try again later (the commitment is kept in C:\\x\\name-commits.json; run name-register abcde --finish again)";
+        const std::string g = turkceCikti("name-register", gitti, 1), a = turkceCikti("name-register", acilir, 1), eski = turkceCikti("name-register", "the second step of your purchase of abcde.jj is sent: your deposit comes back in the next block if the other registration came after your commitment", 0);
+        IsimYol y;
+        y.adim = 2, y.kilitli = true;
+        const std::string kilitliSoz = isimKesikSozu(a, acilir, y);
+        y.adim = 3, y.kilitli = false;
+        const std::string acikSoz = isimKesikSozu(a, acilir, y);
+        const std::string yeni = ingilizce ? "register the same name again" : "Aynı ismi yeniden al", depozito = ingilizce ? "deposit" : "depozito";
+        auto kac = [](std::string s, const std::string& p) {
+          int n = 0;
+          for (size_t i = 0; (i = s.find(p, i)) != std::string::npos; i += p.size()) n++;
+          return n;
+        };
+        bak("the second step is sent and nobody says who has the name: a sentence of its own, and no word of a deposit that comes back",
+            belirsizMi(gitti, 1) && isimGitti(gitti) && !isimGitti(acilir) && g.find("abcde.jj") != std::string::npos && g.find(depozito) == std::string::npos && g != eski && g != turkceCikti("name-register", "ERROR: not known at all", 1) &&
+                isimSonSozu(IS_GITTI, "abcde") != isimSonSozu(IS_BILINMIYOR, "abcde") && isimSonSozu(IS_GITTI, "abcde") != isimSonSozu(IS_YOK, "abcde"));
+        bak("the node is still opening: that is said, and what becomes of the deposit, once", !belirsizMi(acilir, 1) && a.find(D("Düğüm açılıyor, zincir okunuyor. Birkaç dakika sonra yeniden dene.")) != std::string::npos && !kac(a, depozito) && !kac(a, yeni) && kac(kilitliSoz, yeni) == 1 && kac(acikSoz, D(" Yeni depozito kilitlenmedi. Ağ dönünce aynı ismi yeniden dene.")) == 1);
+      }
       bak("the price of a name comes from its length", isimBedeli(1) == 50000000000 && isimBedeli(4) == 500000000 && isimBedeli(5) == 100000000 && isimBedeli(32) == 100000000);
     }
     odaListeKur("names", "a.jj  (account 0)  30 days\r\nb.jj  (account 2)  30 days\r\n", simdikiKasa());
@@ -4525,6 +4564,11 @@ static int kendiniDene(const std::wstring& yol) {
         y.adim = adim, y.blok = blok, y.blokEn = en, y.uzar = y.tek = uzar;
         return y;
       };
+      auto bekleyen = [&](int ne) {
+        IsimYol y = yolu_(2, 1, 3, false);
+        y.bekler = ne;
+        return y;
+      };
       IsimYol kalanli = yolu_(2, 0, 0, false), kilitli = yolu_(3, 3, 3, false);
       kalanli.kalan = 2, kilitli.kilitli = true;
       const std::string uzak = "ERROR: cannot reach node: http://127.0.0.1:1";
@@ -4541,6 +4585,9 @@ static int kendiniDene(const std::wstring& yol) {
           {"somebody else", 2, yolu_(4, 3, 3, false), genis(isimSonSozu(IS_BASKASI, uzun))},
           {"nobody", 2, yolu_(4, 3, 3, false), genis(isimSonSozu(IS_YOK, uzun, true))},
           {"no answer", 2, yolu_(3, 3, 3, false), genis(isimSonSozu(IS_BILINMIYOR, uzun, true))},
+          {"not known whose", 2, yolu_(3, 3, 3, false), genis(isimSonSozu(IS_GITTI, uzun, true))},
+          {"asked again", 1, bekleyen(1), L""},
+          {"opening", 1, bekleyen(2), L""},
           {"goes on", 1, kalanli, L""},
           {"locked", 2, kilitli, genis(isimKesikSozu(turkceCikti("name-register", uzak, 1), uzak, kilitli))},
           {"locked, no word", 2, kilitli, genis(isimKesikSozu(turkceCikti("name-register", "", 1), "", kilitli))},
