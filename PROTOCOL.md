@@ -219,7 +219,7 @@ For the mailbox secret `07` × 32: K = `357007c83d0bac23e453e282444e720415592a84
    the same record one is shown, the one that holds.
 5. An envelope whose `gecici` has its top bit set (the first bit of the last byte) is not opened: X25519 ignores that bit, so there would be two spellings.
 6. An envelope or a record with a key that stands in it twice or is written with an escape, and an envelope larger than a node takes, is not opened.
-7. A plaintext with a third field `izin` is shown as "signature invalid": a later wallet may sign with another key and say so there.
+7. A plaintext with a third field `izin` is signed by another key, which the account permits. See "A permitted key".
 
 A mail and a message are signed in the same form. Nothing that is signed says which of the two it is, so anybody who has the envelope can lay it under the tag of the other, also
 without being able to open it, and there it holds, a message only on its day.
@@ -256,7 +256,7 @@ sender claims it, so also one that is still to come). The last line has also `"s
 that was read), `kutu`, `enCok` (the longest text in bytes, if it has no quotation marks, backslashes, line breaks or control characters), `gosterilmeyen` (the `gecici` of envelopes that are not
 shown, at most 5000), `gidenEksik` (true: not all copies were asked for or answered) and `dahaVar` (true: there is, or may be, more than was given). It is all there is only if both are false. If it fails the only line is `{"hata":"<code>"}`. No line at all, or no last one, means that nothing is known. All lines together have at most 15 MB.
 A message: `id`, `gecici`, `yon` (`gelen` it came in, `giden` this account wrote it), `kisi` (the other side's address, empty if there is none), `kisiJj`, `kisiAd` (its name,
-empty if there is none, or if the node did not say it in time, 60 seconds for all names of an answer: keep a name that is known), `metin` (a `konu` that is not empty is its first line), `zaman` (as it was signed, 0 if it is no whole number), `imzaTamam` (whether it holds), `imzaTuru` (`hesap`: signed with the account key).
+empty if there is none, or if the node did not say it in time, 60 seconds for all names of an answer: keep a name that is known), `metin` (a `konu` that is not empty is its first line), `zaman` (as it was signed, 0 if it is no whole number), `imzaTamam` (whether it holds), `imzaTuru` (`hesap`: signed with the account key, `izin`: with a permitted key).
 If `imzaTamam` is false nothing in it is proved, not even `kisi`: do not put it into a conversation with that address, and do not answer it.
 
 `kutu` says which mailbox of the account the node has: `yeni` the one of this epoch, `eski` an earlier one (messages still arrive), `yok` none (nobody can write to it), `bilinmiyor` the
@@ -284,6 +284,60 @@ there is none. With `kopya` false and an `id` the node did not say whether it ho
 
 A caller treats a code that it does not know like the last two.
 
+### A permitted key
+
+An account can let another key sign its messages for a while. For that it signs these bytes once, a line break after the first line and none at the end, without spaces in the second:
+
+    JJ mesaj izni
+    {"ag":"<name of the network, empty for the chain without one>","anahtar":"<the key, 64 hex digits>","baslar":<ms>,"biter":<ms>,"sahip":"<address of the account, 88 hex digits>"}
+
+A message that this key signs carries beside `ic` and `imza` the field `izin` = `{"anahtar":…,"baslar":…,"biter":…,"imza":…}`, exactly these four. The text itself is not carried: the reader makes it
+from the message and from the name of its own network. The message holds if `imza` of the permission holds for `kimden` over that text, `biter` is later than `baslar` and by at most
+3,600,000, `zaman` lies between them, and `imza` of the message holds for `anahtar`; and the rules above hold too. So a permission is good for no other network, no other account and no other time, and
+nothing else that an account signs begins like it. A mail with `izin` is shown as "signature invalid".
+
+A wallet that knows this has `izin1` among the `caps` of its mailbox. To a mailbox without it no such message is sent. The mailbox belongs to the account, not to one computer: once one wallet of an account has announced `izin1`,
+an older one of the same account shows messages from a session as "signature invalid", and does not show the copies of what a session sent. So update all wallets of an account together.
+
+### A session
+
+`msg-room` lets a program with a window read and send for an hour without asking for the password again. It is called with the record of `JJ_INPUT=json` in one line that ends with a line break
+(`"kalan":["msg-room"]`), and the pipe stays open; nothing more is written before the first answer. That comes within 75 seconds, or none comes:
+
+    {"tamam":true,"biter":<ms>,"bosluk":<ms>,"enCok":…,"kutu":…,"adres":…,"eskiAnahtar":…}      or      {"tamam":false,"hata":"<code>"}
+
+`biter`: the session ends then. `bosluk`: or after so long without use. `eskiAnahtar`: true if messages of the last days may lie under a key that the session does not have (see `oku`).
+`kutu` as above, also `bilinmiyor`: the session can be used all the same, and `eskiAnahtar` false means then that it is not known. The codes: `parola`, `kasa`, `dugum`, `ag` as above; `kayit`, also for a record in one line that cannot be read, if `"msg-room"` stands in it (with
+any other the wallet waits for the end of the input); `saat`: the clock of this computer is more than an hour away from the one of the node or of its peers, and no permission is signed by it (if `/time` gives no answer there is nothing to compare with, and the session begins); and `surec`: the second process could not be started.
+
+The first process opens the keystore, makes a random key, lets the account permit it for this hour, lets go of the seed and the account key, starts a second process and ends within seconds. The second one goes on with the same input and output. It has the new key,
+the permission and the mailbox secrets of this epoch and the one before, handed over through a pipe of its own; not the password, the words, the seed or the account key. So it can write and read
+messages, and can neither pay nor give another permission. The session is over when the output ends, not when the first process does. Whoever starts the first process hands on the three standard handles and no other: on Windows the second one would inherit it.
+
+Then one JSON object in each line, both ways. Every question has a whole number `nr`, every answer names it as `to`. They are answered one after the other. A line may have 256 KB; one of more than 300,000 bytes is not
+looked at.
+
+| Question | Answer |
+|---|---|
+| `{"nr":1,"is":"oku"}` | the lines of `msg-read --as lines`, each with `to`; `hata` `dugum` if the node did not answer. It begins with the newest day each time and has 50 seconds, 40 of them for what came in, and 5 more for all names; `msg-read` has more. Only the keys of the present and the previous epoch are asked with: what was sealed to an older one, or to the constant one, is in `msg-read` only. The last line has `eskiAnahtar` too, since a session can find it out later. While it is true, `dahaVar` is true: read once with `msg-read`. It is true while the mailbox names an epoch older than these two, or a later one, as published or, in `onceki`, as replaced so late that messages can still be there; a wallet cannot tell when in an epoch a key was replaced, so it can be true for nothing. The constant key cannot be named in `onceki`: that it was published is said by the one session whose opening replaces it, and not at all if another command replaced it |
+| `{"nr":2,"is":"gonder","kime":"<address, 88 hex digits>","metin":"…"}` | first `{"to":2,"tamam":true,"alici":…,"zaman":…}` when the node holds the message, then `{"to":2,"kopya":…,"id":…}`; or one `{"to":2,"hata":"<code>"}` |
+| `{"nr":3,"is":"burada"}` | `{"to":3,"tamam":true}`: the user is there |
+| `{"nr":4,"is":"bitir"}` | none, the session ends, when its turn comes: what was asked before it is answered first, and a `gonder` among it goes out. To end at once, close the input |
+
+`kutu` in a reading is the one of the opening. As long as that is not `yeni`, the session looks again before each reading.
+
+The codes of `gonder` are those of `msg-send` (`uzun` with `enCok`), and two more, with which nothing went out: `eski-cuzdan` (the recipient's mailbox has no `izin1`: send this one with the password) and `bitti` (the session is about to end).
+A line that is no JSON object with a whole number `nr` gets `kayit`, and one that is not looked at `uzun` with `enCok`; `to` is null then. One with an `is` that is none of these four gets `kayit` with its `nr`. None of them ends the session. The next line of an answer comes within 90 seconds, or something is wrong. For a question that waits behind another one they begin when that one has had its last line.
+
+Before the process ends by itself it prints `{"bitti":"<why>"}`: `bos` (15 minutes without `gonder` or `burada`; a reading does not count, and a line counts when it comes), `sure` (the hour is over), `istek` (`bitir`), `saat` (the
+clock was set back by more than a minute; by less, `gonder` can say `saat` for that long), `ag` (the node is on another network now; it is asked before every `oku` and `gonder`).
+
+What an end means for a `gonder`:
+
+- A message that was already given to the node gets its first answer before `bitti`, for which the session waits up to 90 seconds after its time; if none comes by then, the answer is `bilinmiyor`. **So a `gonder` without a first answer when `bitti` comes did not go out**, also one that waited behind it.
+- After `tamam` without a line with `kopya` the message is sent, and whether there is a copy is not known.
+- The session also ends when its input closes, within three seconds and without a word. One whose output nobody reads ends 30 seconds after its time, or after those 90 seconds if a message was on its way. So the process, and with it the key, can be there for two minutes beyond `biter`. Where the output ends without `bitti`, a `gonder` without an answer is not known: it may have gone out.
+
 ## Epoch mailboxes and capabilities
 
 Network: between wallets, through nodes.
@@ -295,6 +349,7 @@ without it still verifies, and an older node stores and relays a manifest with i
 |---|---|
 | `epoch1` | `kutu` is the current epoch key; file mail under the daily tag `jj-mail-day\|<kutu>\|<day>` (day = UNIX ms / 86,400,000) |
 | `pad1` | the recipient opens padding format 1: pad, whatever the sender's local default |
+| `izin1` | the recipient knows messages that a permitted key signs ("A permitted key") |
 
 Without `caps` the sender seals to `kutu` with the constant tag `jj-mail|<kutu>` and pads only if its own default says so.
 Messages keep their daily tag `jj-mesaj|<kutu>|<day>`.
@@ -564,7 +619,7 @@ These names are used in transaction and block bodies, data files, the keystore, 
 | `id` | node-to-node transport binding: the node identity address |
 | `mesajlar` | messages |
 | `sig` | node-to-node transport binding: the identity's signature over the Noise static key |
-| `caps` | capabilities a mailbox manifest announces: "epoch1" epoch keys and daily mail tags, "pad1" padding format 1 (optional) |
+| `caps` | capabilities a mailbox manifest announces: "epoch1" epoch keys and daily mail tags, "pad1" padding format 1, "izin1" messages with a permission (optional) |
 | `mailEtiketi` | mail tag |
 | `maili` | the mail |
 | `mailler` | mails |
@@ -979,6 +1034,10 @@ conditions in "Locked swaps" are met.
 - **Room**: 2000 offers to sell and 1000 others. When it is full, the one with the least work leaves if the new one has more; otherwise `full`. Who has a place already can always change or cancel.
 - `GET /offers`: `time` and `offers`, the best price first, without cancellations and without offers of JJ that have been spent. `GET /offers-all` (with cancellations) and `GET /offers-trace` (equal if two nodes hold the same) are for nodes: one that was off asks its peers.
 
+**A node without offers.** With `--offers 0` (default 1; read at the start, also from `join.json`) a node carries neither offers nor takes. To all of `/offer`, `/take`, `/offers`, `/offers-all`, `/offers-trace`, `/takes/<address>`, `/takes-all` and `/takes-trace` it answers `no-offers`; it keeps nothing and hands nothing on. Its `/status` has `offers`: false, and its `/tip` too (a node
+that carries them has no such field in `/tip`). Whoever reads that in the tip of a peer sends it no offer or take and asks it for none until its tip says otherwise; for all else it is a peer like any other. Blocks are not concerned: it takes swaps in them, and serves `/swap/<id>` and `/swaps/<address>`, like every node. `GET /offers` of a node that does carry them has
+`peers`, how many peers it has, `carrying`, how many of them carry offers by their last word, and `notHeard`, how many have said nothing yet. So a wallet can say when nobody elsewhere sees what is posted here. On a main network the project's nodes carry no offers, so the board lives only on nodes that others run; where nobody runs one, two people can still swap by agreeing by hand; on test networks (coins without value) the project's nodes do carry offers.
+
 A node can leave offers out, or keep showing one that was cancelled; it cannot invent or change one. A wallet checks signature, stamp and end itself. A price on the board is not a market price: anybody can post any offer, also to themselves.
 
 ## Taking an offer
@@ -1027,7 +1086,7 @@ the error output, which is for a log and not to be shown: it can quote a server.
 
 Without a password, the record is all that goes in:
 
-- `offers --data 1`: `{"type":"offers","offers":[...]}`, each with `id`, `maker`, `slot`, `sellsJJ`, `jj`, `least`, `other`, `until`.
+- `offers --data 1`: `{"type":"offers","offers":[...],"why":null}`, each offer with `id`, `maker`, `slot`, `sellsJJ`, `jj`, `least`, `other`, `until`. `why` says what the nodes have to do with it if little stands there, or only what was posted at this node: `no-offers` (this node carries none), `none-carries` (every node this one talks to has said that it carries none), `not-heard` (it knows of none that does, and has no peers or has not heard all of them yet); `null` if a peer carries offers, or the node is of a version that does not say.
 - `swaps --data 1`: `{"type":"open","swaps":[...]}`. `state` is `locked` if the swap needs the program and the password soon, otherwise `asked`.
 
 An amount is `coin`, `units` (whole number of the smallest unit), `places` and `text`.
@@ -1040,7 +1099,7 @@ An amount is `coin`, `units` (whole number of the smallest unit), `places` and `
 | `ended` | the same for what has ended since the start |
 | `questions` | the terms that wait for a yes |
 | `offers` | the own offers on the board |
-| `trouble` | `null`, or why this round is not complete: `node` (the own JJ node does not answer), `round` (something else); the next one tries again |
+| `trouble` | `null`, or why this round is not complete: `node` (the own JJ node does not answer), `no-offers` (it carries no offers; open swaps go on), `round` (something else; it comes before `no-offers`); the next one tries again |
 
 `onAgain` is `null` if nothing of one's own is locked. Otherwise it says until when the program has to be on again if it is closed now: at the time `by`, or `withinMs` after closing. `elseLost`: `true` if coins can be lost after that, `false` if only the swap does not happen and one's own coins return. It is in `swaps --data 1` too, and comes from the wallet's own file, so no
 silent node can hide it.
@@ -1060,7 +1119,7 @@ Lines to it, each with a number `nr` of one's choice; it answers each with `{"ty
 **Terms** have `step` (`take-offer`, `ask-seller`, `lock-jj`, `lock-coins`), `give`, `get`, `with`, `until`, what else belongs to the step (such as `coinsThere`: whether the buyer's coins are there now, or `null` if that cannot be seen; and how long each side is locked; for `lock-jj` also `fee`, the network fee that locking costs: exactly this one is paid, and if the network asks for another one the answer is `changed`; for `lock-coins` `claimFeeUpTo`, the most that taking the JJ normally costs later, and `claimFeeAtMost`, half of the JJ: if the network's fee has risen since, the claim pays more than the first, never more than the second, and says so; for both `otherFeeEach`, the most that one transaction on the other chain costs, or `null` if it costs nothing there), and `terms`, the sha256 of the JSON before this field was added. The program shows them and has the
 amount under `give` typed again. At the yes the wallet makes the terms anew: only if their hash is the one in the line, and the amount is the same, does it go on, with the same checks as in a terminal. `lock-jj` and `lock-coins` lock something, the others do not.
 
-Refused: `changed` (these terms do not stand any more), `amount`, `input` (no such line), `not-ready` (the other chain does not answer, or this address has not what it takes there), `failed` (the step was refused; `swaps` says what is open).
+Refused: `changed` (these terms do not stand any more), `amount`, `input` (no such line), `not-ready` (the other chain does not answer, or this address has not what it takes there), `no-offers` (the own JJ node carries none), `failed` (the step was refused; `swaps` says what is open).
 
 No password, key, secret, words or file name is in anything that goes out.
 
