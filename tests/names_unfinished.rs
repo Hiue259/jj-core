@@ -797,10 +797,17 @@ fn a_node_that_cannot_be_reached_at_the_moment_of_sending() {
     { let mut w = s.w.lock().unwrap(); w.next_block(); for _ in 0..3 { w.mine(vec![]); } w.then = Some(("/seq/", 1, |w| w.shut = true)); }
     let o = s.run(&["name-register", "alice", "--finish"]);
     assert!(!o.ok && o.all.contains("cannot reach node") && o.all.contains("(the commitment is kept in "), "{}", o.all);
+    assert!(o.all.contains("the node does not answer; it is asked again for 30 seconds"), "{}", o.all);
     assert!(s.kept()[&key].get("gonderildi").is_none(), "it never left");
     s.open();
-    let o = s.run(&["name-register", "alice", "--finish"]);
-    assert!(o.ok && s.kept()[&key]["gonderildi"].is_i64(), "{}", o.all);
+    // silent for some seconds only: the same run goes on
+    s.w.lock().unwrap().then = Some(("/seq/", 1, |w| w.shut = true));
+    let p = s.start(&["name-register", "alice", "--finish"]);
+    s.until("it is silent", || !s.w.lock().unwrap().shut && s.w.lock().unwrap().then.is_none());
+    std::thread::sleep(Duration::from_secs(4));                                    // Windows tries a refused connection again for two seconds by itself
+    s.open();
+    let o = s.end(p);
+    assert!(o.ok && o.all.contains("the node does not answer") && s.kept()[&key]["gonderildi"].is_i64() && s.w.lock().unwrap().waiting.len() == 1, "{}", o.all);
 }
 /// It had not left, then it was handed over and the answer was lost: from then on it may be on the chain
 #[test]
