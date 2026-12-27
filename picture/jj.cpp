@@ -213,6 +213,8 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
     else if (k == L"--odak") odaOdakZorla = _wtoi(a[i + 1]);
     else if (k == L"--cikis-dene") denemeCikis = _wtoi(a[i + 1]);
     else if (k == L"--cevap") denemeCevap = _wtoi(a[i + 1]);
+    else if (k == L"--sonra-yaz") denemeSonra = a[i + 1];
+    else if (k == L"--sonra-bas") denemeSonraBas = _wtoi(a[i + 1]);
     else if (k == L"--yaz") denemeYaz = a[i + 1];
     else if (k == L"--kasa-yolu") denemeKasa = a[i + 1];
     else if (k == L"--ozellik-komut") ozKomut = a[i + 1];

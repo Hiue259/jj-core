@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------- messages that stay open for a while: the password is given once, and a process of the wallet program goes on without it
 // The picture starts the opener, a short run of jjnet: it gets the password, makes a key that can sign messages only and hands it to a second process, which has no way to the account key.
-// From then on JSON line by line (PROTOCOL.md, "Messages that stay open"): every line of ours has a number (nr), every answer says which one it is for (to); the program does one at a time.
+// From then on JSON line by line (PROTOCOL.md has a section about it from the pull request on that brings it into the wallet program): every line of ours has a number (nr), every answer says which one it is for (to); the program does one at a time.
 // Both processes belong to a job object of ours. It is closed together with the pipe, in one function (moKapat), and with the end of the picture: nothing stays that could still sign.
 // What is not known is said so: a message counts as not sent only when the program says so with a code that stands in the list of mesajGitmedi, or when it was never given to the program.
 enum MoNeden { MO_ISTEK = 1, MO_AYRILDI, MO_YER, MO_BOS, MO_SURE, MO_SAAT, MO_AG, MO_COKTU, MO_SUSTU, MO_ACILMADI }; // why a session ended
@@ -232,7 +232,7 @@ static bool moSatir(const std::string& s, ULONGLONG simdi, long long saat) {
     i.h.dahaVar |= d["dahaVar"] == "true";
     if (const int n = jsonAdet(d["enCok"])) moEnCok = n;
     moEskiAnahtar |= d["eskiAnahtar"] == "true";
-    if (const std::string k = jsonCoz(d["kutu"]); k == "yeni" || k == "eski" || k == "yok") moKutu = k;
+    if (const std::string k = jsonCoz(d["kutu"]); k == "yeni" || k == "eski" || k == "yok" || k == "bilinmiyor") moKutu = k;
     son = d["son"] == "true"; // without it a program that was stopped half way would look like a short list
     if (son) {
       h = std::move(i.h);

@@ -1,10 +1,10 @@
-// ---------------------------------------------------------------- messages as the wallet program gives them (PROTOCOL.md, "Messages for a program"): one JSON object per line, whatever a text contains
+// ---------------------------------------------------------------- messages as the wallet program gives them (PROTOCOL.md, "For a program that calls the wallet"): one JSON object per line, whatever a text contains
 // A reading is whole or it is none: without its last line a wallet that was stopped half way would look like a short list. People are told apart by their full address alone, never by a name.
 struct Mesaj {
   std::string id, zarf, kisi, jj; // zarf: the one-time key of its envelope, the mark of what was read · kisi: the other side, 88 letters · jj: the same as it is written
   std::wstring ad, metin;
   long long zaman = 0;            // as it was signed
-  bool giden = false, imza = true, kopyasiz = false;
+  bool giden = false, imza = true, kopyasiz = false, kopyaBelirsiz = false; // of our own: no copy is kept, or it is not known whether there is one
 };
 struct MesajOkuma {
   std::vector<Mesaj> l;

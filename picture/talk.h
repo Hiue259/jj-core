@@ -66,6 +66,7 @@ static void oturumBitti(const MoHaber& h) { // the one way in which it leaves th
     return;
   }
   const bool vardi = mesajVar;
+  if (konusmaAdresi()) SetWindowTextW(ozAlan[0], L""); // the conversation has put it there, and nobody has written it
   if (vardi) {
     mesajSil();
     odaListeSil();
