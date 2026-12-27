@@ -767,6 +767,7 @@ static void takasKur(TakasGorunum yeni) {
     c = s;
   }
   takasYer.clear();
+  P.yer.clear();
   HWND odak = nullptr;
   auto alan = [&](int n, DWORD st, float x, float y) {
     takasA[n] = panelGirdi(P, WS_TABSTOP | st, TK_A1 + n, x, x == 456 ? 844.f : 420.f, y);
@@ -1317,6 +1318,7 @@ static LRESULT CALLBACK takasIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     return 0;
   case WM_MOUSEWHEEL: takasKaydir(GET_WHEEL_DELTA_WPARAM(w) < 0 ? 1 : -1); return 0;
   case WM_TIMER: takasYenile(); return 0;
+  case WM_DISPLAYCHANGE: panelYeniEkran(takasPan); return 0;
   case WM_CLOSE:
     if (takasIlanVeriliyor()) return 0; // from the taskbar too
     if (takasYaz) {

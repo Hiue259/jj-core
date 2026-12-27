@@ -333,6 +333,27 @@ static void konusmaTeker(int delta) {
   konusmaKay = std::clamp(yeni, 0, konusmaEnCok());
   if (konusmaKay != once) odaYenile();
 }
+static int konusmaGorulen() { // the text at the lower end of what is seen; -1: the newest end
+  int i = -1;
+  if (konusmaKay)
+    for (const Balon& b : konusma)
+      if (balonYeri(b).top < konusmaAlt) i = b.i;
+  return i;
+}
+static void konusmaYerles(int gorulen) { // the open conversation has another width: measured anew, and the text that was seen is seen again
+  auto bul = [&] { return std::find_if(konusma.begin(), konusma.end(), [&](const Balon& b) { return b.i == gorulen; }); };
+  konusma.clear();
+  konusmaBoy = konusmaKay = 0;
+  konusmaKalan = mesajKisi[odaAcikSatir].l.size();
+  konusmaOlc(konusmaEkran());
+  while (gorulen >= 0 && konusmaKalan && bul() == konusma.end()) konusmaOlc(konusmaBoy + 1);
+  odaStatikCiz(); // the place where it is seen
+  const auto b = bul();
+  if (gorulen < 0 || b == konusma.end()) return;
+  const int kay = konusmaBoy - b->ust - b->boy;
+  konusmaOlc(kay + konusmaEkran());
+  konusmaKay = std::clamp(kay, 0, konusmaEnCok());
+}
 static void konusmaOkundu() {
   if (mesajYeri.hesap || !konusmaAcik()) return;
   std::vector<std::pair<std::string, long long>> z;

@@ -38,7 +38,9 @@ struct OdaCizim { // one colour, ready to be shown
   std::vector<uint32_t> ekran;           // its ground (only from room to room)
   float qx = 0, qy = 0, rx = 0, ry = 0;  // Q and R as below
   int rw = 0, rh = 0;
+  float olcek = 1; // that the layers were drawn at
 };
+static float odaKatOlcek = 1; // of odaKatlar: another one than oS1 once the screen has changed
 static std::vector<OdaKat> odaKatlar;
 static std::vector<uint32_t> odaDiger, odaSecili, odaDuran;
 static std::vector<uint8_t> odaMaske;
@@ -279,6 +281,7 @@ static OdaCizim odaHazirla(int renk, std::vector<uint32_t> resim, int rw, int rh
   c.qy = (float)(y0 - GY);
   c.rw = rw;
   c.rh = rh;
+  c.olcek = sc;
   return c;
 }
 static void odaCizimAl(OdaCizim& c) { // under odaKilit: this one is shown from now on
@@ -287,6 +290,7 @@ static void odaCizimAl(OdaCizim& c) { // under odaKilit: this one is shown from 
   odaSecili.swap(c.secili);
   odaQx = c.qx;
   odaQy = c.qy;
+  odaKatOlcek = c.olcek;
   odaKatVar = true;
 }
 // f(first row, end) in a few threads at once; the last part in this one
@@ -363,7 +367,7 @@ static void sahneKare(float t) {
       odaYapistir(odaDiger.data(), odaRW, odaRH, jx - oRx * buyume, jy - oRy * buyume, buyume, 1 - yumusak(t / 0.5f)); // the other colours fade out
       odaYapistir(odaSecili.data(), odaRW, odaRH, jx - oRx * buyume, jy - oRy * buyume, buyume, 1 - keskin);
       if (keskin > 0 && !odaKatlar.empty()) {
-        float k = sc / oS1;
+        float k = sc / odaKatOlcek;
         size_t m = 0;
         while (m + 1 < odaKatlar.size() && k < 0.62f) {
           k *= 2;
