@@ -34,6 +34,7 @@ struct OturumIs { // the job of a button that waits for its answer
   std::string cevap, kime;
   long long zaman = 0; // the message has gone, and this time was signed
   DWORD kod = 0;
+  bool borc = false; // what was owed when it began: it brings the same
   HANDLE bitti = nullptr;
 };
 static OturumIs* oturumBekleyen = nullptr; // on the stack of the one who waits; the thread of the windows does one job at a time
@@ -51,12 +52,13 @@ static bool denemeSaatsiz = false; // check build: no clock runs that would end 
 static bool oturumOkuyor() {
   return std::any_of(moIsler.begin(), moIsler.end(), [](const MoIs& i) { return i.tur == MO_OKU; });
 }
+static bool oturumOkunacak() { return oturumBorc; }
 static int oturumBosDakika() { return (int)(moBosluk / 60000); }
 static bool oturumBurasi() { // what comes from the session belongs into the room that is open. A silent node changes nothing in that
   return ozRenk == 1 && ozPencere && moHazir && moVar() && moYeri.hesap == hesapNo() && !baskaYer(moYeri);
 }
 static void oturumBorcBak(ULONGLONG simdi) {
-  if (!oturumBorc || simdi < oturumSonra || ozRenk != 1 || !ozPencere || !odaHazir || odaSonuyor || !moAcik(simdikiKasa())) return;
+  if (!oturumBorc || simdi < oturumSonra || ozRenk != 1 || !ozPencere || !odaHazir || odaSonuyor || oturumOkuyor() || !moAcik(simdikiKasa())) return; // one at a time: what is owed waits for the one that runs
   if (moOku(false, simdi)) oturumBorc = false;
   odaBosBak(); // it reads now
 }
@@ -165,7 +167,8 @@ static void oturumDagit() { // what has happened goes to whoever waits for it, a
     case MO_OKUNDU: {
       std::string c = oturumOkunan(h);
       if (b) {
-        oturumBorcSil(); // it has brought the same
+        oturumDeneme = 0;
+        b->borc = false;
         kayit("mesajlar yeniden okundu");
         ver(std::move(c), 0);
       } else {
@@ -188,8 +191,9 @@ static void oturumDagit() { // what has happened goes to whoever waits for it, a
           oturumBorc = true;
           oturumSonra = GetTickCount64() + OTURUM_ARA;
         } else oturumYeniye = false; // a later one leads nobody away
-        if (!mesajVar) mesajBosNeden = L"HATA: " + mesajNeden(h.kod);
-        else if (oturumDeneme >= OTURUM_DENEME) mesajOkunmadi = std::wstring(D(L"Yeni mesajlar okunamadı.")) + L" " + mesajNeden(h.kod);
+        const std::wstring son = oturumDeneme >= OTURUM_DENEME ? std::wstring(L" ") + D(L"Yeniden denemek için \"Mesajları oku\"ya bas.") : std::wstring(); // nothing is tried any more
+        if (!mesajVar) mesajBosNeden = L"HATA: " + mesajNeden(h.kod) + son;
+        else if (!son.empty()) mesajOkunmadi = std::wstring(D(L"Yeni mesajlar okunamadı.")) + L" " + mesajNeden(h.kod) + son;
         else break;
         mesajBosGoster();
         if (odaDC && !odaSonuyor) odaYenile();
@@ -235,6 +239,11 @@ static void oturumArkaBirak() { // nobody wants it any more: its program is ende
   if (!oturumArka) return;
   oturumArka->birakildi = true;
   oturumArka.reset();
+}
+static void oturumOdadanCik() { // the user leaves the room, or it goes: at this moment, not when it has faded out. What reads with the password for it is ended, in front or behind
+  if (ozRenk != 1) return;
+  okumaBirakildi = true;
+  oturumArkaBirak();
 }
 static bool oturumAc(const std::string& c, DWORD kod, const std::string& parola, const KasaYeri& yer) { // c: what the reading with the password has brought. false: it is none, and nothing is opened
   MesajOkuma o;
@@ -298,6 +307,7 @@ static void oturumTam(int no) { // WM_APP + 17
 }
 static void oturumAyrildi() { // Windows is locked, the session was left, or it sleeps
   oturumSira++;
+  okumaBirakildi = true;
   oturumArkaBirak();
   moKapat(MO_AYRILDI);
   oturumDagit();
@@ -327,8 +337,10 @@ static std::string oturumIsi(const std::vector<std::string>& kalan, DWORD& kod, 
   if (!moAcik(yer)) return olmadi("bitti");
   OturumIs b;
   if (!okuma) b.kime = tamAdresi(kalan[1]);
+  if (okuma) b.borc = std::exchange(oturumBorc, false);
   b.no = okuma ? moOku(true, GetTickCount64()) : moGonder(b.kime, kalan[2], GetTickCount64());
   if (!b.no) {
+    oturumBorc |= b.borc;
     oturumDagit();
     return olmadi(okuma ? "bitti" : b.kime.empty() ? "adres" : moVar() ? "uzun" : "bitti"); // it was not taken
   }
@@ -353,6 +365,11 @@ static std::string oturumIsi(const std::vector<std::string>& kalan, DWORD& kod, 
   }
 #endif
   CloseHandle(b.bitti);
+  if (moVar()) oturumBorc |= b.borc; // it brought nothing
+  if (okuma && !b.kod && !moVar()) { // it has ended between the last line and here: nothing of it comes back into the room
+    sil(b.cevap);
+    return olmadi("bitti");
+  }
   kod = b.kod;
   if (size_t i = 0; !okuma && kod && jsonCoz(jsonAlan(mesajSatiri(b.cevap, i), 0, "hata")) == "eski-cuzdan" && ozRenk == 1 && ozPencere) {
     oturumEskiKime = kucukYaz(alanOku(ozAlan[0]));
@@ -372,11 +389,17 @@ static void oturumDokundu(HWND alan) { // the same. Whoever has begun something 
   if (!alan || (!formKuruluyor && (alan == ozAlan[0] || alan == ozAlan[1]))) oturumYeniye = false;
   oturumBurada();
 }
-static void oturumYenile(bool yeniye) { // the room has opened, or something new is in the box: read again without being asked. yeniye: a notice leads there
+static void oturumYenile(bool yeniye) { // the messages or the room were opened: read again without being asked. yeniye: a notice leads there
   if (ozRenk != 1 || !ozPencere || !moVar()) return;
   if (yeniye) oturumYeniye = true;
   oturumBorcSil();
   oturumBorc = true;
+  oturumBorcBak(GetTickCount64());
+}
+static void oturumHaber() { // something new is in the box. It does not say that the ones before it can be read again: what has failed stays counted
+  if (ozRenk != 1 || !ozPencere || !moVar()) return;
+  oturumBorc = true;
+  oturumSonra = 0;
   oturumBorcBak(GetTickCount64());
 }
 static void oturumOdada() { // the room is there; one that has read already, before that, does not need it twice

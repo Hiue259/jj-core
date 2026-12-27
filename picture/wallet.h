@@ -249,7 +249,13 @@ static std::string isAdi(const Komut& komut, const std::string& girdi) { // the 
 }
 static std::string calistir(const Komut& komut, const std::string& girdi, DWORD& kod) {
   std::string c;
-  arkada([&] { c = calistirIs(komut, girdi, kod); });
+  const auto v = std::exchange(isVazgec, nullptr); // of this job alone: while it is waited for, the thread of the windows does other things
+  arkada([&] {
+    isVazgec = v;
+    c = calistirIs(komut, girdi, kod);
+    isVazgec = nullptr;
+  });
+  isVazgec = v;
   return c;
 }
 static std::string calistirIs(const Komut& komut, const std::string& girdi, DWORD& kod) { // girdi: the record of JSON, or empty for a command line

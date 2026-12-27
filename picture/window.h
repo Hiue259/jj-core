@@ -414,7 +414,7 @@ static void oturumDinle(HWND h);
 static void ayrilisBak(UINT m, WPARAM w);
 static void oturumDagit(); // talk.h
 static void oturumTam(int no);
-static void oturumYenile(bool yeniye);
+static void oturumHaber();
 static void moGeldi(int w, LPARAM no);
 struct AgSecenek {
   int kapi;
@@ -654,7 +654,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
       kartSil(((int)l & 3) << 1, true);
     }
     kutuHaber((int)w);
-    if (w & 1) oturumYenile(false);
+    if (w & 1) oturumHaber();
     return 0;
   case WM_APP + 13: isimBitti(); return 0; // the purchase of a name has ended
   case WM_APP + 14: haberGeldi(); return 0; // a notice from another thread

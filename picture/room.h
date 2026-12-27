@@ -1114,7 +1114,8 @@ static void oturumDokundu(HWND alan);
 static void oturumYenile(bool yeniye);
 static void oturumOdada();
 static bool oturumOkuyor();
-static void oturumArkaBirak();
+static void oturumOdadanCik();
+static bool oturumOkunacak();
 static int oturumBosDakika();
 static RECT odaKapatYeri{0, 0, 0, 0}; // "Şimdi kapat"
 static bool odaAcikForm = false;      // a sentence stands where the password would be
@@ -2629,6 +2630,7 @@ static void taslakKal() { // a room that is still being entered goes again: nobo
   if (ozPencere && (odaAciliyor || (odaHazir && !odaYaziBitti))) taslakAl();
 }
 static void odaSondur() { // the fields go
+  oturumOdadanCik();
   odaSonuyor = true; // before the password goes: the room is not drawn again because of that
   if (ozParola) SetWindowTextW(ozParola, L"");
   EnableWindow(ozPencere, FALSE);
@@ -2668,7 +2670,11 @@ static void odaKapat() { // leave: the fields vanish, the view draws back
 static const wchar_t* odaBosSoz() { // where the messages or mails will stand, as long as none were read
   if (!demo && !agVar) return agAciliyor ? D(L"Düğüm açılıyor") : D(L"Düğüme ulaşılamadı. JJ ağı bu bilgisayarda çalışıyor mu?");
   if (kasaYok()) return D(L"Henüz cüzdanın yok.");
-  if (ozRenk == 1 && oturumda()) return oturumOkuyor() ? D(L"Okunuyor…") : agSessiz() ? D(L"Düğüme ulaşılamadı. JJ ağı bu bilgisayarda çalışıyor mu?") : D(L"Mesajların birazdan okunacak.");
+  if (ozRenk == 1 && oturumda()) {
+    if (oturumOkuyor()) return D(L"Okunuyor…");
+    if (agSessiz()) return D(L"Düğüme ulaşılamadı. JJ ağı bu bilgisayarda çalışıyor mu?");
+    return oturumOkunacak() ? D(L"Mesajların birazdan okunacak.") : D(L"Mesajlarını görmek için \"Mesajları oku\"ya bas."); // only what is owed comes by itself
+  }
   return ozRenk == 1 ? D(L"Mesajlarını görmek için Konuşmalar'a geç ve kasa parolanı yaz.") : D(L"Maillerini görmek için Gelen kutusu'na geç ve kasa parolanı yaz.");
 }
 static std::wstring odaBosYazi; // the one that stands there
@@ -3176,7 +3182,7 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     std::vector<uint32_t>().swap(odaTemel);
     odaIsikEski.clear();
     mesajSil();
-    if (ozRenk == 1) oturumArkaBirak();
+    oturumOdadanCik();
     if (ozRenk == 1) formSil(); // unless they wait (taslakAl)
     odaListeSil();
     odaListeBas = 0;

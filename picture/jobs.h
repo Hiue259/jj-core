@@ -510,6 +510,19 @@ static std::string oturumIsi(const std::vector<std::string>& kalan, DWORD& kod, 
 static bool oturumVar(const KasaYeri& yer);
 static int oturumSira = 0; // goes up when the user leaves the computer, and with each reading that a session will follow
 static int oturumOnce(bool okuma);
+static std::atomic<bool> okumaBirakildi{false}; // the reading with the password that a button waits for: the user has left the room or the computer. There is one at a time
+struct OkumaVazgec { // as long as it runs it can be ended, and its password goes with it. Never a sending: that runs to its end
+  const bool var;
+  explicit OkumaVazgec(bool v) : var(v) {
+    if (!var) return;
+    okumaBirakildi = false;
+    isVazgec = &okumaBirakildi;
+  }
+  ~OkumaVazgec() {
+    if (var) isVazgec = nullptr;
+  }
+  OkumaVazgec(const OkumaVazgec&) = delete;
+};
 static bool oturumArdindan(bool okuma, int sira, const std::string& c, DWORD kod, const std::string& parola, const KasaYeri& yer);
 // oda: the room of the press, taken before anything was waited for; a question about the fee is for that one only
 static std::string
@@ -551,12 +564,22 @@ cuzdanKomutu(const std::vector<std::string>& kalan, const std::string& parola, D
     }
   } son{kutu, kod};
   const int sira = mesaj && !oturum ? oturumOnce(okuma) : 0;
-  std::string c = oturum ? oturumIsi(kalan, kod, yer) : cuzdanUcretli(cuzdanGirdi(kalan, parola, ek + bicim, yer), kod, para ? para : gonderi,
-                                [&](const std::wstring& u) { return ek.empty() && odaDuruyor(oda.no, oda.p) && ucretSor(ozPencere, ozRenk, u, ucretIsi(kalan)); });
+  std::string c;
+  if (oturum) c = oturumIsi(kalan, kod, yer);
+  else {
+    const OkumaVazgec vazgec(okuma);
+    c = cuzdanUcretli(cuzdanGirdi(kalan, parola, ek + bicim, yer), kod, para ? para : gonderi,
+                      [&](const std::wstring& u) { return ek.empty() && odaDuruyor(oda.no, oda.p) && ucretSor(ozPencere, ozRenk, u, ucretIsi(kalan)); });
+  }
   if (mesaj && !oturum && simdi == odaNo && !oturumArdindan(okuma, sira, c, kod, parola, yer)) { // the room was left meanwhile: nothing stays open, and nothing is read behind it
     sil(c);
     kod = 1;
     return "{\"hata\":\"bitti\"}"; // the user has left the computer meanwhile
+  }
+  if (okuma && !oturum && okumaBirakildi) {
+    sil(c);
+    kod = 1;
+    return "{\"hata\":\"bitti\"}"; // or the room
   }
   if (std::string y; kalan[0] == "msg-send" && mesajSonucu(c, kod, y, belirsiz, kasaAdresi(yer))) return y;
   if (kalan[0] == "msg-read") {
