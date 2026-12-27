@@ -869,15 +869,18 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             println!("Put the {} there before you pay. Send this text to the seller (valid until {}):\n\n{}", coin.coin, date_text(kept.ask.until), kept.ask.text(&keys.jj));
         }
         // ---- the offer board (`offers`)
-        "offers" if pick.contains_key("data") => println!("{}", json!({ "type": "offers", "offers": room::board(&node_, &net)?.iter().filter_map(|p| room::offer_data(&p.offer).ok()).collect::<Vec<_>>() })),
+        "offers" if pick.contains_key("data") => println!("{}", room::board_data(&node_, &net)?),
         "offers" => {
-            let v = get_json(&format!("{}/offers", node_)).ok_or_else(&unreachable_)?;
-            if v["hata"] == "swaps" { return Err("this JJ network has no swaps yet, so there are no offers.".into()); }
+            let v = takes::ask_board(&node_)?;
             let (network, want) = (net.name()?.unwrap_or(""), remaining.get(1).map(|x| x.as_str()));
             // a node is not believed: signature, work and end are checked here again
             let mut l: Vec<Offer> = v["offers"].as_array().ok_or("the node's answer cannot be read")?.iter().filter_map(|x| Posted::read(x).ok()).map(|p| p.offer).filter(|o| !o.cancels() && o.network == network && o.until > now_() && want.map_or(true, |c| c == o.coin)).collect();
             l.sort_by(crate::offers::best_first);
-            if l.is_empty() { println!("There are no offers{} at the moment.", want.map(|c| format!(" against {}", c)).unwrap_or_default()); return Ok(()); }
+            if l.is_empty() {
+                println!("There are no offers{} at the moment.", want.map(|c| format!(" against {}", c)).unwrap_or_default());
+                if let Some((_, text)) = takes::alone(&v) { println!("{text}"); }
+                return Ok(());
+            }
             for sells in [true, false] {
                 let part: Vec<&Offer> = l.iter().filter(|o| o.sells == sells).collect();
                 if part.is_empty() { continue; }
@@ -906,6 +909,15 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                 o.until = made + hours * 3_600_000;
                 read_keystore()?;
                 net.for_swaps()?;
+                // before the password, and before the offer that stood in this place stops counting
+                let v = takes::ask_board(&node_).map_err(|e| format!("{e}. Nothing was posted."))?;
+                if let Some((_, text)) = takes::alone(&v) { println!("{text} While that is so, only people who ask this node see your offer."); }
+            } else if matches!(takes::ask_board(&node_), Err(e) if e == takes::NO_OFFERS) {
+                // the cancellation cannot go out here. What this wallet can do by itself it does: the offer counts no more for it, whoever takes it elsewhere
+                o.maker = read_keystore()?["adresler"][no as usize].as_str().ok_or("no such account in the keystore")?.into();
+                o.network = net.signs()?.unwrap_or("").into();
+                takes::remember(&keystore_path, &o)?;
+                return Err(format!("this node carries no offers, so the cancellation did not go out. Other nodes may show the offer in place {slot} until its end; to take it off there, cancel it through a node that carries offers (--node). This wallet does not agree to it any more."));
             }
             let (_, h) = unlock(&mut input)?;
             o.maker = h.address.clone();
@@ -921,7 +933,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let who = remaining.get(1).ok_or(usage)?;
             let network = net.for_swaps()?;
             let maker = find_address(who, &node_)?;
-            let v = get_json(&format!("{}/offers", node_)).ok_or_else(&unreachable_)?;
+            let v = takes::ask_board(&node_)?;
             let l: Vec<Posted> = v["offers"].as_array().ok_or("the node's answer cannot be read")?.iter().filter_map(|x| Posted::read(x).ok()).filter(|p| p.offer.maker == maker && !p.offer.cancels() && p.offer.network == network && p.offer.until > now_()).collect();
             let slot = match pick.get("slot") { None if l.len() > 1 => return Err(format!("this address has several offers. Say which one: {}", l.iter().map(|p| format!("--slot {} ({} {} JJ for {})", p.offer.slot, if p.offer.sells { "sells" } else { "wants" }, jj(p.offer.jj), p.offer.coin)).collect::<Vec<_>>().join(", "))), None => l.first().map_or(0, |p| p.offer.slot), Some(x) => x.parse().map_err(|_| usage)? };
             let p = l.into_iter().find(|p| p.offer.slot == slot).ok_or("there is no such offer on the board (any more). See what stands there: offers")?;
