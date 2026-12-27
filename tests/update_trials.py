@@ -162,8 +162,10 @@ class Update:
         lines = files()['JJ/own/zincir.jsonl'].count(b'\n')
         said = re.findall(r'chain file: (.*)', (t.home / 'own' / 'dugum.txt').read_text(encoding='utf-8', errors='replace'))
         new, self.starts = said[self.starts:], len(said)
-        first = re.match(r'the first (\d+) lines were verified by this node before', new[0]) if len(new) == 1 else None
-        c.said(first and 100 <= lines // 100 * 100 <= int(first[1]) <= lines, 'its node takes over what the other one has verified, and computes nothing of it again', f'{lines} lines; it says {new}')
+        found = re.fullmatch(r'the first (\d+) lines were verified by this node before.*\n(\d+) lines read, the proof of work of (\d+) blocks computed.*', '\n'.join(new))
+        first, read, computed = map(int, found.groups()) if found else (0, 0, 0)
+        c.said(found and 100 <= lines // 100 * 100 <= first <= lines == read and computed == lines - first, 'its node takes over what the other one has verified, and computes only what came after',
+               f'{lines} lines; it says {new}')
 
     def shows(self, p, names):
         """in the rooms: what this wallet has. The address goes to the clipboard"""
