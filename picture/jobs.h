@@ -942,8 +942,6 @@ struct KimeBag {
 };
 static KimeBag kimeBag;
 static const std::wstring& odaDurumBu();
-static bool konusmaBaska(const std::vector<std::string>& giden); // conversation.h
-static void konusmaBagla();
 static void mesajEkle(const std::string& jj, const std::string& metin, const KasaYeri& yer);
 static void odaIsSozuAlta(int sekme);
 static bool kimeBagTutar(const std::string& yazilan, const KasaYeri& yer) { // the address of this name stands on the screen, for this place
@@ -1042,22 +1040,36 @@ struct OdaIs {
   std::wstring soz; // it was not done, or that is not known
   std::wstring belki; // the last sentence that said it is not known: it stays true for this text, also when the next attempt is refused
   std::array<bool, 3> baska{}; // done, and this field was used for another tab since then: that says nothing about the other fields
+  std::wstring form; // the room of messages: whose form it was given from
 };
 static std::vector<OdaIs> odaIsler[4];
+// The room of messages has a form for each person and one of its own, beside the list. One of them stands in the fields; what is written in the others waits here, each with the line below its button.
+// The recipient of a person's form is that person's address and nothing else, so no text can come to stand under another recipient
+struct FormYazi {
+  std::wstring kime, metin, ad, soz; // kime: only of the list's own form
+};
+static std::map<std::wstring, FormYazi> formlar; // by the full address; empty: the form of the list
+static std::wstring odaForm, odaFormAd;          // the one that stands in the fields, and the name of that person
+static bool formKuruluyor = false;               // the program changes the fields, and not the user
+static const wchar_t FORM_YOK[] = L"?";          // of those whose signature does not hold: nobody can be written to
+static std::wstring isForm(int renk) { return renk == 1 ? odaForm : std::wstring(); }
 static void isVer(int renk, const char* komut, int sekme, const std::array<std::wstring, 3>& alan) { // a job starts: what was said about these fields before is over, except that nobody knows of the same text whether it went
   std::vector<OdaIs>& l = odaIsler[renk];
+  const std::wstring form = isForm(renk);
   std::wstring belki;
   for (const OdaIs& s : l)
     if (s.komut == komut && s.alan == alan) belki = s.belki;
   for (OdaIs& s : l)
     for (int i = 0; i < 3; i++) s.baska[i] |= s.komut != komut && !s.surer && s.soz.empty() && !s.alan[i].empty() && !alan[i].empty();
   l.erase(std::remove_if(l.begin(), l.end(), [&](const OdaIs& s) {
+            if (s.form != form && !(s.komut == komut && s.alan == alan)) return false;
             bool ortak = s.komut == komut;
             for (int i = 0; i < 3; i++) ortak |= !s.surer && s.soz.empty() && !s.baska[i] && !s.alan[i].empty() && !alan[i].empty();
             return ortak;
           }), l.end());
   l.push_back({komut, sekme, alan});
   l.back().belki = belki;
+  l.back().form = form;
 }
 static std::wstring isBit(int renk, const std::string& komut, DWORD kod, const std::wstring& soz, bool belirsiz = false) { // gives back what is said about it
   std::wstring y = soz;
@@ -1073,9 +1085,10 @@ static std::wstring isBit(int renk, const std::string& komut, DWORD kod, const s
 }
 static void isAlan(int renk, int i, const std::wstring& yazi, int sekme) { // this field was changed in this tab, or (-1) a new one stands there with this text
   std::vector<OdaIs>& l = odaIsler[renk];
+  const std::wstring form = isForm(renk);
   for (OdaIs& s : l)
     if (sekme >= 0 && sekme != s.sekme && !s.surer && s.soz.empty() && !s.alan[i].empty() && s.alan[i] != yazi) s.baska[i] = true;
-  l.erase(std::remove_if(l.begin(), l.end(), [&](const OdaIs& s) { return !s.alan[i].empty() && (s.baska[i] ? s.sekme == sekme : s.alan[i] != yazi); }), l.end());
+  l.erase(std::remove_if(l.begin(), l.end(), [&](const OdaIs& s) { return s.form == form && !s.alan[i].empty() && (s.baska[i] ? s.sekme == sekme : s.alan[i] != yazi); }), l.end());
 }
 enum { IS_BITTI, IS_SURER, IS_YENI };
 // Of each field: empty or done with, given to a job that still runs, or not sent. A job has its fields as long as all of its tab stand there as it was given them: if one is another one it is a new
@@ -1103,7 +1116,7 @@ static bool isBekler(int renk, const std::array<std::wstring, 3>& alan, int sekm
 }
 static std::optional<OdaIs> isBirak(int renk, const std::string& komut) { // the same as was done is to be done once more: while that is asked about, its text is one that was not sent
   std::vector<OdaIs>& l = odaIsler[renk];
-  const auto s = std::find_if(l.begin(), l.end(), [&](const OdaIs& k) { return k.komut == komut && !k.surer && k.soz.empty(); });
+  const auto s = std::find_if(l.begin(), l.end(), [&](const OdaIs& k) { return k.komut == komut && k.form == isForm(renk) && !k.surer && k.soz.empty(); });
   if (s == l.end()) return std::nullopt;
   std::optional<OdaIs> y = *s;
   l.erase(s);
@@ -1112,7 +1125,7 @@ static std::optional<OdaIs> isBirak(int renk, const std::string& komut) { // the
 static void isGeriKoy(int renk, const std::optional<OdaIs>& eski, int no); // edges.h
 static std::wstring isSozu(int renk, int sekme) { // what became of the text that stands in this tab
   for (const OdaIs& s : odaIsler[renk])
-    if (s.sekme == sekme && !s.soz.empty()) return s.soz;
+    if (s.sekme == sekme && s.form == isForm(renk) && !s.soz.empty()) return s.soz;
   return L"";
 }
 static std::wstring alanHam(HWND a) { // the text of a field as it stands there
@@ -1126,7 +1139,7 @@ static void gidenSil(const std::vector<std::string>& giden) { // command, recipi
   for (size_t k = 1; k + 1 < giden.size() && k < 3; k++)
     if (ozAlan[k] && alanOku(ozAlan[k]) == giden[k + 1]) {
       for (OdaIs& s : odaIsler[ozRenk])
-        if (s.komut == giden[0]) s.alan[k].clear(); // the same text, written once more, is a new one
+        if (s.komut == giden[0] && s.form == isForm(ozRenk)) s.alan[k].clear(); // the same text, written once more, is a new one
       SetWindowTextW(ozAlan[k], L"");
     }
 }
@@ -1244,6 +1257,10 @@ static void ozCalistir(int i) {
   for (const char* a = o.alanlar[i]; *a; a++) {
     verilen[*a - '0'] = alanHam(ozAlan[*a - '0']);
     std::string v = alanOku(ozAlan[*a - '0']);
+    if (*a == '0' && !isForm(renk).empty()) { // beside a conversation: to that person, whatever stands in the field
+      verilen[0] = odaForm == FORM_YOK ? L"" : odaForm;
+      v = dar(verilen[0]);
+    }
     if (v.empty()) {
       odaDurum(std::wstring(odaAlanEtiketi(*a - '0')) + D(L": boş bırakılamaz."));
       SetFocus(ozAlan[*a - '0']);
@@ -1251,7 +1268,6 @@ static void ozCalistir(int i) {
     }
     kalan.push_back(v);
   }
-  const bool adres = kalan.size() > 1 && kucukYaz(kalan[1]).rfind("jj1", 0) == 0; // else a name: its address was shown and agreed to
   if ((komut == "msg-send" || komut == "mail-send") && !kimeBagla(kalan[1], yer)) {
     if (no == odaNo) odaIsSozuAlta(i);
     return;
@@ -1262,11 +1278,6 @@ static void ozCalistir(int i) {
     odaDurum(D(L"Önce kasa parolanı yaz."));
     odaIsSozuAlta(i);
     SetFocus(ozParola);
-    return;
-  }
-  if (komut == "msg-send" && adres && konusmaBaska(kalan)) { // the conversation beside the form is one with somebody else
-    odaDurum(D(L"Yine de göndermek için bir daha bas."));
-    odaIsSozuAlta(i);
     return;
   }
   const Iste iste;
@@ -1356,5 +1367,4 @@ static void ozCalistir(int i) {
   if (!kod && komut == "name-transfer") odaYineEkle({isimSade(kalan[1]), "", true, 5});
   odaBitti(no, komut, c, kod, yer, belirsiz);
   if (kod && no == odaNo) odaIsSozuAlta(i); // of the attempt before this one
-  if (no == odaNo) konusmaBagla();
 }

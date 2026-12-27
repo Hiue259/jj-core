@@ -1144,7 +1144,7 @@ def talk_end(o):
 
 def texts_of(p, o, right):
     """the texts of the open conversation on one side, from the top: a click on one copies it, and between two there is a gap where a click copies nothing"""
-    seen, last = [''], 88
+    seen, last = [''], 0
     for down in range(88, talk_end(o), 10):
         empty_clipboard()
         line_of_the_list(o, down, right)
@@ -1153,7 +1153,7 @@ def texts_of(p, o, right):
             seen.append(t)
         if t:
             last = down
-        elif down - last > 300:
+        elif last and down - last > 300:
             break  # below the last one
     return [t for t in seen if t]
 
@@ -1166,6 +1166,11 @@ def stands_once(p, o, what, t):
     seen = []
     if not c.said(times() or times(), what, str(seen)):
         raise Red
+
+
+def back_to_list(p, o):
+    line_of_the_list(o, talk_end(o) + 26)
+    step(p, 'back in the list the form is not that of the conversation', lambda: not text(user.GetDlgItem(o, FIELD)))
 
 
 def opened_talk(p, o, who, what):
@@ -1198,9 +1203,10 @@ def letters(p, node, n, mine, count, fields):
     step(p, 'the node has it', lambda: node.status().get(count, 0) > before, 90)
     answers(p, 'after sending')
     step(p, 'the picture has counted it', lambda: counted() > counts, 60)
-    if n == 1:
-        fill(p, o, FIELD, '', 'the recipient, emptied')
     read_box(p, o)
+    if n == 1:  # the conversation of the one who was written to has opened by itself
+        c.said(text(user.GetDlgItem(o, FIELD)) == mine and not text(user.GetDlgItem(o, FIELD + 1)), 'the conversation is open, with an empty form')
+        back_to_list(p, o)
     list_has_lines(p, o, 'something stands in the inbox')
     if n == 1:
         opened_talk(p, o, mine, fields[-1])
@@ -1224,7 +1230,20 @@ def comes_in(p, node, mine, sender):
     o = arrived(p, window(p, ROOM), 1)
     read_box(p, o)
     list_has_lines(p, o, 'something stands in the inbox')
+    leave(p, o)
+    c.said(count() == {'tr': '1 yeni', 'en': '1 new'}[language], 'read into the list, and not opened: it still counts as unread', count())
+    press(p, icon(p), line, 'the line for messages, once more')
+    o = arrived(p, window(p, ROOM), 1)
+    read_box(p, o)
+    list_has_lines(p, o, 'something stands in the inbox')
     opened_talk(p, o, address_of(sender), 'from outside')
+    fill(p, o, FIELD + 1, 'a draft', 'a draft for that person')
+    back_to_list(p, o)
+    line_of_the_list(o, 126)
+    step(p, 'the next person has a form of their own', lambda: text(user.GetDlgItem(o, FIELD)) == mine and not text(user.GetDlgItem(o, FIELD + 1)))
+    back_to_list(p, o)
+    line_of_the_list(o, 22)
+    step(p, 'and the draft still stands where it was written', lambda: text(user.GetDlgItem(o, FIELD)) == address_of(sender) and text(user.GetDlgItem(o, FIELD + 1)) == 'a draft')
     box = {'parola': PASSWORD, 'kalan': ['msg-read'], 'sec': {'keystore': str(sender), 'node': f'http://127.0.0.1:{node.port}', 'as': 'lines'}}
     jjnet(record=box)  # the network knows the mailbox of the other one
     fill(p, o, FIELD + 1, 'an answer', 'the answer')

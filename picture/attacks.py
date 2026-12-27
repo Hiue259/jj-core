@@ -2028,7 +2028,8 @@ for line in iter(sys.stdin.buffer.raw.readline, b''):
 def talk():
     """the room of messages, and a stand-in for the wallet program that answers as it likes. The lines are those of PROTOCOL.md"""
     make_wallet()
-    here, now = wallet('address', '0').stdout.decode().strip(), int(time.time() * 1000)
+    (here, other), now = [wallet('address', n).stdout.decode().strip() for n in '01'], int(time.time() * 1000)
+    assert other.startswith('jj1') and other != here
     py, cmd, heard, node = work / 'talk.py', work / 'talk.cmd', work / 'heard.txt', quiet_node()
 
     def item(i, way='gelen', who='ab', good=True, text='secret text', ago=5000, name='ayse.jj', **more):
@@ -2045,7 +2046,7 @@ def talk():
         py.write_text(f"""import json, sys, time
 record = json.loads(sys.stdin.buffer.read())
 if record['kalan'][0] in ('resolve', 'address'):
-    print({here!r})
+    print({other!r} if record['kalan'][1:] == ['mehmet.jj'] else {here!r})
     sys.exit()
 open({str(heard)!r}, 'a').write(json.dumps(record) + '\\n')
 time.sleep({wait})
@@ -2083,7 +2084,7 @@ sys.exit({code})
     check('talk: what is not there is said', all(x in said for x in ('there may be more messages', 'Some or all of what you sent could not be read.', 'nobody can write to you')), said)
     for more in ({'dahaVar': True, 'kutu': 'bilinmiyor'}, {'gidenEksik': True}):
         said, _, log = run(answer([], **more), 0)
-        check(f'talk: nothing was read, and {more}: not said as if there were none', 'kutu: No message could be read; there may be some.' in said and 'No messages in' not in said and 'mailbox' not in said, said)
+        check(f'talk: nothing was read, and {more}: not said as if there were none', ('No message came in during the last 7 days.' if 'gidenEksik' in more else 'No message could be read; there may be some.') in said and 'No messages in' not in said and 'mailbox' not in said, said)
     said, _, log = run(answer([item(1), item(5, who='', good=False, kisi='', kisiJj='', kisiAd='', zaman=0)]), 0)
     check('talk: one that names no sender hides nobody', said.startswith('2 mesaj, 2 kisi, 2 yeni, acik -; kutu: ; '), said)
     said, _, log = run(answer([item(1), item(2), item(3)]), 0)
@@ -2102,15 +2103,22 @@ sys.exit({code})
     said, asked, log = run(json.dumps(sent) + '\n', 0, tab=0)
     check('talk: sent: said, and the text leaves the form', len(asked) == 1 and asked[0]['kalan'] == ['msg-send', here, 'hello there'] and asked[0]['sec'].get('as') == 'json' and 'Message sent.' in said and 'oda alanlari: 62, 0, 0 harf' in log, f'{said} {log[-300:]}')
     # beside an open conversation
-    other = wallet('address', '1').stdout.decode().strip()
-    assert other.startswith('jj1') and other != here
     said, asked, log = run(answer(two[:3]), 0, '--satir-ac', 0, '--sonra-yaz', 'hello there', '--sonra-bas', 1, then=sent)
     check('talk: an answer to the open conversation goes out with one press, and stands there at once', [x['kalan'] for x in asked] == [['msg-read'], ['msg-send', here, 'hello there']] and said.startswith('4 mesaj, 2 kisi, 1 yeni, acik 3; ') and 'sonra: 0 harf; alici acik konusmanin: 1' in log, f'{said} {log[-300:]}')
+    out = lambda asked: [x['kalan'] for x in asked if x['kalan'][0] == 'msg-send']  # noqa: E731
     draft = '--alan1', other, '--alan2', 'hello there', '--satir-ac', 0
     said, asked, log = run(answer(two[:3]), 0, *draft, '--sonra-bas', 1, then=sent)
-    check('talk: a text for somebody else beside it: the first press sends nothing and says to whom it goes', [x['kalan'][0] for x in asked] == ['msg-read'] and f'does not go to the conversation on the left, but to: {other}' in said and said.endswith('press once more.') and 'sonra: 11 harf; alici acik konusmanin: 0' in log, f'{said} {log[-300:]}')
-    said, asked, log = run(answer(two[:3]), 0, *draft, '--sonra-bas', 2, then={**sent, 'alici': 'ef' * 44, 'id': 'ffff'})
-    check('talk: the second one sends it, and the empty form is then for the open conversation', [x['kalan'] for x in asked[1:]] == [['msg-send', other, 'hello there']] and 'Message sent.' in said and 'sonra: 0 harf; alici acik konusmanin: 1' in log, f'{said} {log[-300:]}')
+    check('talk: a text for somebody else in the form of the list: beside a conversation it does not stand, and a press sends nothing', not out(asked) and 'sonra: 0 harf; alici acik konusmanin: 1' in log, f'{said} {log[-300:]}')
+    said, asked, log = run(answer(two[:3]), 0, *draft, '--sonra-yaz', 'an answer', '--sonra-bas', 1, then=sent)
+    check('talk: what is typed there goes to the person of the conversation', out(asked) == [['msg-send', here, 'an answer']] and 'Message sent.' in said, f'{said} {log[-300:]}')
+    said, asked, log = run(answer(two[:3]), 0, '--satir-ac', 0, '--sonra-yaz', 'an answer', '--sonra-alici', other, '--sonra-bas', 1, then=sent)
+    check('talk: whatever another program has put into the field of the recipient', out(asked) == [['msg-send', here, 'an answer']], f'{said} {log[-300:]}')
+    said, asked, log = run(answer(two[:3]), 0, *draft, '--sonra-geri', 1, '--sonra-bas', 1, then={**sent, 'alici': 'ef' * 44, 'id': 'ffff'})
+    check('talk: back in the list its form has its recipient and its text; that conversation is open then, with an empty form', out(asked) == [['msg-send', other, 'hello there']] and said.startswith('4 mesaj, 3 kisi, ') and ', acik 1; ' in said and 'Message sent.' in said and 'sonra: 0 harf; alici acik konusmanin: 1' in log, f'{said} {log[-300:]}')
+    named = '--alan1', 'mehmet.jj', *draft[2:], '--sonra-geri', 1
+    for presses in (1, 2):
+        said, asked, log = run(answer(two[:3]), 0, *named, '--sonra-bas', presses, then={**sent, 'alici': 'ef' * 44, 'id': 'ffff'})
+        check(f'talk: to a name, {presses}: its address is shown first, and the text goes there', out(asked) == [['msg-send', other, 'hello there']] * (presses - 1) and (other in said) == (presses == 1) and ('Message sent.' in said) == (presses == 2), f'{said} {log[-300:]}')
     for k in ('eski', 'yok', 'bilinmiyor'):
         said, _, log = run(json.dumps({**sent, 'kutu': k}) + '\n', 0, tab=0)
         check(f'talk: sent, and of the own mailbox: {k}', 'Message sent.' in said and ('could not be renewed' in said, 'nobody can write to you' in said) == (k == 'eski', k == 'yok') and ('mailbox' in said) == (k != 'bilinmiyor'), said)

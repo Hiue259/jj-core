@@ -9,7 +9,8 @@ along the web to the next colour; the desktop is not shown in between.
 
 - It holds no key. Everything that needs the wallet is done by `jjnet`, started for one job at a time; the password goes to it through a pipe, never on a command line,
   and is wiped after use. Only `jjnet` opens the keystore.
-- The room of messages keeps the texts that were read, received and sent, in its memory until it is left, and then wipes them. Nothing of them is written to the disk; what is kept
+- The room of messages keeps the texts that were read, received and sent, in its memory until it is left, and then wipes them. A text that was not sent
+  belongs to the conversation it was written in; it waits there, also while another room is open, until the room is closed. Nothing of them is written to the disk; what is kept
   there is only which envelopes were read. Who wrote a message is told by the full address; one whose signature does not hold stands in no conversation (`messages.h`).
 - Before anything is sent the full terms are shown and the amount (or the name) has to be typed again (`confirm.h`, `swaps.h`). What is signed is what was shown.
 - What others can see: while a swap or an offer is open in the room, the node asks its peers for new words every few seconds. A peer can tell from this that somebody
