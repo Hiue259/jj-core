@@ -101,14 +101,14 @@ ROOM, WALLET_WINDOW, YES, CLOSING, DESK, DIALOG = 'JJOda', 'JJKasa', 'JJOnay', '
 TITLES = {'tr': ['Kehribar', 'Turkuaz', 'Yeşil', 'Menekşe'], 'en': ['Amber', 'Turquoise', 'Green', 'Violet']}[language]
 
 
-def watch():
+def watch(minutes=33):
     """a program that takes no message any more also stops this one, inside of Windows: that is red too, and not for the runner's time limit to find"""
     begun = time.time()
-    while time.time() - watch.last < 400 and time.time() - begun < 33 * 60:  # the job has 40 minutes: past them the screens and the logs of this run would be lost
+    while time.time() - watch.last < 400 and time.time() - begun < minutes * 60:  # less than its step or job has (windows.yml): cut off there, the screens and the logs of this run would be lost
         time.sleep(5)
     try:
-        if time.time() - begun >= 33 * 60:
-            c.said(False, 'it is done within 33 minutes', f'the time is over in "{trial.now}"')
+        if time.time() - begun >= minutes * 60:
+            c.said(False, f'it is done within {minutes} minutes', f'the time is over in "{trial.now}"')
         else:
             c.said(False, 'something goes on', f'nothing for 400 s in "{trial.now}": a window of the program takes no messages')
         shot()
