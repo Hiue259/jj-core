@@ -4954,7 +4954,8 @@ static int kendiniDene(const std::wstring& yol) {
         bak("open messages: the full address behind a jj1 one", tamAdresi(kendi) == "302a300506032b6570032100" + std::string(64, '0') && tamAdresi(ayse).substr(24, 20) == "08421084210842108421" && tamAdres(tamAdresi(ayse)) && tamAdresi(kendi.substr(0, 61) + "f").empty() && tamAdresi("ayse").empty());
         HANDLE boru = nullptr;
         const std::string biter = std::to_string(simdi + 3000000);
-        auto acik = [&] {
+        denemeSaatsiz = true;
+        auto acik = [&](bool okur = false) {
           oturumKapat();
           if (boru) CloseHandle(boru);
           CreatePipe(&boru, &moYaz, nullptr, 2 * MO_BORU);
@@ -4963,6 +4964,7 @@ static int kendiniDene(const std::wstring& yol) {
           moSon = GetTickCount64();
           const bool iyi = moSatir("{\"tamam\":true,\"biter\":" + biter + ",\"bosluk\":900000,\"enCok\":4000,\"kutu\":\"yeni\",\"adres\":\"" + std::string(88, 'c') + "\"}", GetTickCount64(), simdi);
           oturumDagit();
+          if (!okur) moIsler.clear(); // the reading that begins by itself
           return iyi;
         };
         auto der = [&](std::string s) { // the program answers the last line
@@ -5012,10 +5014,11 @@ static int kendiniDene(const std::wstring& yol) {
             }
         }
         denemeArkada = true;
+        const size_t vardi1 = konusma.size();
         oturumYenile(false);
         der(okuma({kayit("91", "gelen", V, veli, "", 50, "en yeni"), kayit("93", "gelen", V, veli, "", 1, "arkadayken")}));
         oturumOnde();
-        const bool gorulmedi = konusma.size() == 2 && !kutuOkunduMu("z93");
+        const bool gorulmedi = konusma.size() == vardi1 + 1 && !kutuOkunduMu("z93");
         denemeArkada = false;
         oturumOnde();
         bak("open messages: what comes while the user is in another program is read when he is back", gorulmedi && kutuOkunduMu("z93"));
@@ -5242,6 +5245,219 @@ static int kendiniDene(const std::wstring& yol) {
         bak("open messages: another account needs its password", odaParolaAcik && odaEksikYazi == D(L"Kasa parolas\u0131") && mesajBosNeden.empty());
         for (int i = 0; i < 2; i++) SetWindowTextW(ozAlan[i], L"");
         SetWindowTextW(ozHesap, L"0");
+        { // the room owes a reading, and says that it reads only while it does
+          const KasaYeri burada = simdikiKasa();
+          const std::wstring okunuyor = D(L"Okunuyor\u2026"), olmadi = D(L"Yeni mesajlar okunamadı.");
+          auto olmaz = [&] { return der("{\"hata\":\"dugum\"}"); };
+          auto sonra = [&] { oturumBorcBak(GetTickCount64() + OTURUM_ARA + 1); };
+          const bool ag1 = agVar;
+          agVar = true;
+          acik(true);
+          bak("owed: the messages were opened: it reads by itself, and says so", oturumOkuyor() && moIsler.size() == 1 && yazi() == okunuyor);
+          olmaz();
+          const bool neden = !oturumOkuyor() && yazi() == gorunen(L"HATA: " + mesajNeden("dugum"));
+          oturumBorcBak(GetTickCount64());
+          const bool bekler = !oturumOkuyor();
+          sonra();
+          bak("owed: a reading that has failed: why, and a while later it is tried again", neden && bekler && oturumOkuyor());
+          der(hepsi);
+          bak("owed: then they stand there, and nothing is owed", odaSatirlar.size() == 3 && !oturumBorc && mesajUyari().find(olmadi) == std::wstring::npos);
+          oturumYenile(true);
+          bool sessiz = true;
+          for (int i = 1; i <= OTURUM_DENEME; i++) {
+            sessiz = sessiz && oturumOkuyor() && !satirVar(mesajUyari(), olmadi + L" " + mesajNeden("dugum"));
+            olmaz();
+            sonra();
+          }
+          bak("owed: it fails while messages stand there: tried a few times, then it is said above them, and they stay", sessiz && !oturumOkuyor() && !oturumBorc && !oturumYeniye && satirVar(mesajUyari(), olmadi + L" " + mesajNeden("dugum")) && odaSatirlar.size() == 3);
+          oturumYenile(false);
+          der(hepsi);
+          bak("owed: and not any more after one that succeeds", mesajUyari().find(olmadi) == std::wstring::npos);
+          acik();
+          moHazir = false;
+          oturumYenile(true);
+          const bool durur = !oturumOkuyor() && oturumYeniye;
+          moHazir = true;
+          oturumSaat(GetTickCount64());
+          bak("owed: a notice while they are being opened: read as soon as they are, and it still leads there", durur && oturumOkuyor() && oturumYeniye);
+          odaSonuyor = true;
+          der(hepsi);
+          odaSonuyor = false;
+          const bool atildi = !mesajVar && oturumBorc;
+          oturumSaat(GetTickCount64());
+          bak("owed: a reading that was thrown away comes again", atildi && oturumOkuyor());
+          // the node is silent
+          std::string ag0;
+          bool var0, cevap0 = agCevapli;
+          {
+            std::lock_guard<std::mutex> k(agKilit);
+            ag0 = agAgi;
+            var0 = agAgiVar;
+          }
+          auto ag = [](const std::string& ad, bool var, bool cevap) {
+            std::lock_guard<std::mutex> k(agKilit);
+            agAgi = ad;
+            agAgiVar = var;
+            agCevapli = cevap;
+          };
+          ag("attack-test-1", true, true);
+          parolaYer = simdikiKasa();
+          acik();
+          oturumYenile(false);
+          ag("", false, false);
+          der(hepsi);
+          bak("owed: the node falls silent while it reads: what was read is shown", moVar() && mesajVar && odaSatirlar.size() == 3);
+          mesajSil();
+          mesajSatirlari();
+          oturumYenile(false);
+          mesajBosGoster();
+          bak("owed: nothing is read from a silent node, and nobody says so", moVar() && oturumBorc && !oturumOkuyor() && yazi() != okunuyor);
+          ag("attack-test-1", true, true);
+          oturumSaat(GetTickCount64());
+          bak("owed: it answers again: then it reads", moVar() && oturumOkuyor());
+          ag("", false, false);
+          SetWindowTextW(ozHesap, L"1");
+          const bool bitti = !moVar();
+          SetWindowTextW(ozHesap, L"0");
+          oturumDagit();
+          bak("one account: another one is chosen while the node is silent: they end, and nothing says that it reads", bitti && !moVar() && yazi() != okunuyor);
+          ag(ag0, var0, cevap0);
+          parolaYer = simdikiKasa();
+          agVar = ag1;
+          bak("one account: as before", simdikiKasa() == burada);
+        }
+        { // one wallet
+          const std::wstring kasa = denemeKasa;
+          wchar_t gecici[MAX_PATH] = L"";
+          GetTempPathW(MAX_PATH, gecici);
+          denemeKasa = std::wstring(gecici) + L"jj-other-wallet-" + std::to_wstring(GetCurrentProcessId()) + L".json";
+          auto cuzdan = [&](char c) {
+            if (FILE* d = _wfopen(denemeKasa.c_str(), L"wb")) {
+              fprintf(d, "{\"adresler\":[\"%s\"]}", std::string(88, c).c_str());
+              fclose(d);
+            }
+          };
+          cuzdan('c');
+          parolaYer = simdikiKasa();
+          acik();
+          denemeBeklerken = [&] { der("{\"hata\":\"uzun\"}"); };
+          c = oturumIsi({"msg-send", kendi, "taslak"}, kod, simdikiKasa());
+          const bool gider = moVar() && c.find("uzun") != std::string::npos;
+          cuzdan('d');
+          c = oturumIsi({"msg-send", kendi, "taslak"}, kod, simdikiKasa());
+          bak("one wallet: another one stands in the file: nothing goes out from the old one", gider && kod == 1 && c.find("\"bitti\"") != std::string::npos && !moVar() && mesajNeden("bitti").find(oturumNeden(MO_YER)) == 0);
+          acik();
+          bak("one wallet: opened again: no reason of an earlier end is left", mesajBittiNeden.empty());
+          kasaPenceresiAc();
+          kasaBittiGoster(L"tamam");
+          DestroyWindow(kasaPencere);
+          bak("one wallet: a wallet was made: they end", !moVar());
+          DeleteFileW(denemeKasa.c_str());
+          denemeKasa = kasa;
+          parolaYer = simdikiKasa();
+        }
+        { // what waits behind the room
+          auto arka = [&] {
+            oturumArkaBirak();
+            oturumArka = std::make_shared<OturumArka>();
+            oturumArka->girdi = "abc";
+            oturumParola = "abc";
+            oturumParolaYeri = simdikiKasa();
+            return oturumArka;
+          };
+          auto gitti = [](const std::shared_ptr<OturumArka>& a) { return !oturumArka && a->birakildi && oturumParola.empty() && a.use_count() == 1; };
+          oturumKapat();
+          std::shared_ptr<OturumArka> a = arka();
+          oturumOnce(true);
+          bak("behind the room: a reading with the password overtakes it: nothing of it stays", gitti(a));
+          a = arka();
+          oturumAyrildi();
+          bak("behind the room: the computer is left", gitti(a));
+          acik();
+          a = arka();
+          oturumKapat();
+          bak("behind the room: they are closed", gitti(a));
+          a = arka();
+          SetWindowTextW(ozHesap, L"1");
+          bak("behind the room: another account is chosen", gitti(a));
+          SetWindowTextW(ozHesap, L"0");
+          odaDurumYazi.clear();
+          DWORD son = 0;
+          std::atomic<bool> birak{false};
+          std::string cikti = "x";
+          const ULONGLONG bas = GetTickCount64();
+          std::thread t([&] {
+            isVazgec = &birak;
+            cikti = calistirIs(Komut({sistemKlasoru() + L"\\ping.exe", L"-n", L"30", L"127.0.0.1"}), "", son);
+          });
+          Sleep(1500);
+          birak = true;
+          t.join();
+          bak("behind the room: its program is ended, and nothing that it said comes back", son == 998 && cikti.empty() && GetTickCount64() - bas < 15000);
+          KasaYeri adsiz = simdikiKasa();
+          adsiz.belli = true;
+          adsiz.ag.clear();
+          adsiz.kapi = 1;
+          for (const bool okur : {true, false}) {
+            denemeBeklerken = [] { ayrilisBak(WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK); };
+            belirsiz = false;
+            c = cuzdanKomutu(okur ? std::vector<std::string>{"msg-read"} : std::vector<std::string>{"msg-send", kendi, "taslak"}, "abc", kod, "", adsiz, odaYeri(), &belirsiz);
+            bak("the computer is left while the chain is asked: nothing begins", kod == 1 && !belirsiz && !moVar() && genis(c, 500).find(okur ? L"bitti" : oturumNeden(MO_AYRILDI)) != std::wstring::npos);
+          }
+          denemeBeklerken = nullptr;
+          odaDurumYazi.clear();
+        }
+        { // while they are open the list only grows
+          const std::string bir = kayit("90", "gelen", A, ayse, "", 9000, "bir"), iki = kayit("91", "gelen", V, veli, "", 50, "iki");
+          acik();
+          mesajTamSil();
+          mesajTamYeri = simdikiKasa();
+          mesajTamVar = true;
+          oturumYenile(false);
+          der(okuma({bir, iki}, ",\"son\":true,\"dahaVar\":true,\"eskiAnahtar\":true"));
+          oturumYenile(false);
+          der(okuma({bir}, ",\"son\":true,\"dahaVar\":true,\"eskiAnahtar\":true"));
+          bak("grows: a reading that was cut short takes nothing away", mesajlar.l.size() == 2 && odaSatirlar.size() == 2);
+          odaKutuBasa();
+          der(okuma({bir}, ",\"son\":true,\"dahaVar\":true,\"eskiAnahtar\":true"));
+          bak("grows: nor does a notice that is clicked", mesajlar.l.size() == 2);
+          Mesaj m;
+          m.id = "?" + std::to_string(simdi - 70);
+          m.zaman = simdi - 70;
+          m.kisi = A;
+          m.jj = ayse;
+          m.metin = L"giden";
+          m.giden = true;
+          mesajlar.l.push_back(m);
+          oturumYenile(false);
+          der(okuma({bir, kayit("93", "giden", A, ayse, "", 70, "giden")}));
+          bak("grows: what was sent stands there once when its copy comes", mesajlar.l.size() == 3 && std::none_of(mesajlar.l.begin(), mesajlar.l.end(), [](const Mesaj& x) { return x.id[0] == '?'; }));
+          // who reads something older stays there
+          std::string cok = "{\"mesajlar\":[";
+          for (int i = 0; i < 60; i++) cok += (i ? "," : "") + kayit(std::to_string(1000 + i).c_str(), "gelen", A, ayse, "", 100000 - i * 1000, "satir " + std::to_string(i));
+          acik();
+          oturumYenile(false);
+          der(cok + "],\"son\":true}");
+          odaSatirAc(0);
+          odaYenile();
+          auto ustteki = [] {
+            const KonusmaYeri y = konusmaYeriAl();
+            return y.id + " " + std::to_string(y.ust);
+          };
+          konusmaTeker(120 * 8);
+          odaYenile();
+          const std::string once = ustteki();
+          oturumYenile(false);
+          der(cok + "," + kayit("2000", "gelen", A, ayse, "", 1, "en yeni") + "],\"son\":true}");
+          odaYenile();
+          bak("grows: whoever reads an older part of a conversation stays there when something new comes", once != " 0" && konusmaKay > 0 && ustteki() == once && mesajlar.l.size() == 61);
+          konusmaTeker(-120 * 100);
+          oturumYenile(false);
+          der(cok + "," + kayit("2001", "gelen", A, ayse, "", 0, "daha yeni") + "],\"son\":true}");
+          bak("grows: and at the newest end the newest is seen", konusmaKay == 0 && mesajlar.l.size() == 62);
+          odaSatirAc(-1);
+        }
+        denemeSaatsiz = false;
         std::set<std::wstring> sozler;
         for (int n = MO_AYRILDI; n < MO_ACILMADI; n++) sozler.insert(oturumNeden(n));
         bak("open messages: a sentence for each reason", sozler.size() == MO_ACILMADI - MO_AYRILDI && !sozler.count(L"") && !*oturumNeden(MO_ISTEK));
@@ -5880,11 +6096,12 @@ static int kendiniDene(const std::wstring& yol) {
       SetWindowTextW(ozAlan[0], L"mehmet");
       bak("another recipient: its address comes first, no password yet", eksik(L""));
       SetWindowTextW(ozAlan[0], L"ayse-yilmaz.jj");
-      bool sigar = true, kisaSigar = true, sonucSigar = true, ustSigar = true, etiketSigar = true;
+      bool sigar = true, kisaSigar = true, sonucSigar = true, ustSigar = true, etiketSigar = true, acikSigar = true;
+      std::string ayakOlmaz;
       std::string olmaz, sonucOlmaz, uyariOlmaz;
       for (int oda : {2, 1}) {
         if (oda == 1) ac(1);
-        for (const auto& e : {std::array<int, 3>{1920, 1080, 96}, {1920, 1080, 144}, {2560, 1440, 144}, {3840, 2160, 192}, {1366, 768, 96}, {1366, 768, 120}, {1366, 768, 144}}) {
+        for (const auto& e : {std::array<int, 3>{1920, 1080, 96}, {1920, 1080, 144}, {2560, 1440, 144}, {3840, 2160, 192}, {1366, 768, 96}, {1366, 768, 120}, {1366, 768, 144}, {1024, 768, 96}}) {
           penW = e[0];
           penH = e[1];
           denemeDpi = e[2];
@@ -5954,6 +6171,26 @@ static int kendiniDene(const std::wstring& yol) {
             seciliHesap = n;
             etiketSigar &= aralikliBoy(g, buyukHarf(odaHesapEtiketi(g, fe)), fe, ow(16) / 10.f) <= odaHesapYeri.right - odaHesapYeri.left + ow(20);
           }
+          etiketSigar &= odaParolaYeri.left + aralikliBoy(g, buyukHarf(odaParolaEtiketi(g, fe)), fe, ow(16) / 10.f) <= odaHesapYeri.left;
+          {
+            Gdiplus::Font fy(&aile, (float)oyazi(14), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel), fs(&aile, (float)oyazi(13), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+            moBosluk = 900000;
+            const AcikSoz acikSoz = odaAcikSozu(g, fy);
+            moBosluk = 0;
+            acikSigar &= acikSoz.sigar && acikSoz.yer.GetTop() >= odaAlanYeri[oda].bottom && acikSoz.yer.GetBottom() <= odaParolaYeri.bottom + ow(15);
+            Gdiplus::SolidBrush bir(Gdiplus::Color(255, 255, 255, 255));
+            const RECT c0 = odaCiktiYeri;
+            odaCiktiYeri = RECT{ow(154), ow(448), ow(154) + ow(600), penH - ow(112)};
+            for (const auto& s : {std::array<const wchar_t*, 2>{D(L"Daha eskisi için tekerlekle kaydır"), D(L"Daha eskisi için kaydır")}, {D(L"devamı var   \u00B7   tekerlekle kaydır"), D(L"devamı var")}}) {
+              odaAyakCiz(g, fy, fs, bir, bir, true, s[0], s[1], D(L"devamı var"));
+              Gdiplus::RectF a, b;
+              g.MeasureString(D(L"\u2039  Listeye dön"), -1, &fy, Gdiplus::PointF(0, 0), &a);
+              g.MeasureString(D(L"Cevap yaz  \u203A"), -1, &fy, Gdiplus::PointF(0, 0), &b);
+              const bool ayak = odaCiktiYeri.left + a.Width <= odaCevapYeri.left && odaAyakSoz.right > odaAyakSoz.left && odaCevapYeri.left + ow(4) + b.Width <= odaAyakSoz.left;
+              if (!ayak) ayakOlmaz += " " + std::to_string(e[0]) + "@" + std::to_string(e[2]) + " " + std::to_string((int)(odaCiktiYeri.left + a.Width)) + "|" + std::to_string(odaCevapYeri.left) + "+" + std::to_string((int)b.Width) + "|" + std::to_string(odaAyakSoz.left) + "-" + std::to_string(odaAyakSoz.right) + "/" + std::to_string(odaCiktiYeri.right);
+            }
+            odaCiktiYeri = c0;
+          }
           seciliHesap = h1;
         }
         penW = w0;
@@ -6022,7 +6259,9 @@ static int kendiniDene(const std::wstring& yol) {
       odaSecilen = -1;
       odaBaska = 0;
       bak("what stands above the tabs is there to its end", ustSigar);
-      bak("the label of the account is no wider than its field", etiketSigar);
+      bak("the labels of the password and the account stand beside each other", etiketSigar);
+      bak(("below an open message the way back, the answer and the wheel stand beside each other" + ayakOlmaz).c_str(), ayakOlmaz.empty());
+      bak("that the messages are open stands in place of the password to its end", acikSigar);
       ac(2);
     }
     // every tab: something is missing, the button is grey; the way out and the wallet's own room are no form

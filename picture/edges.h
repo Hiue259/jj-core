@@ -69,7 +69,7 @@ static bool taslakKoy() { // a room is made: what waited there stands in it agai
   const bool kutu = std::exchange(odaKutuIste, -1) == ozRenk;
   for (int i = 0; i < 3; i++)
     isAlan(ozRenk, i, t.alan[i], -1); // where the field is empty by now, what is written there is a new text, also when it is the same one
-  if (kutu && ozRenk == 1) oturumYeniye = moHazir; // the room reads by itself when it is there
+  if (kutu && ozRenk == 1) oturumYeniye = moVar(); // the room reads by itself when it is there
   if (kutu && odaSekme != 1) odaSekmeSec(1); // also when they were counted as read meanwhile
   if (!t.var) return formDon(kutu), false;
   if (const int once = hesapNo(); gorunen && t.hesap != once) { // the text was written for this account. It is that of this room only

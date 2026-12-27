@@ -77,9 +77,7 @@ static void parolaBekci(ULONGLONG simdi, bool ayrildi) {
     }
     kasaBekci.ayrildi = false;
   }
-  moSaat(simdi);
-  oturumDagit();
-  oturumOnde();
+  oturumSaat(simdi);
   odaEksikBak(); // the end of a job in the background is no event of a field
 }
 static void ayrilisBak(UINT m, WPARAM w) { // what Windows says to the main window

@@ -508,6 +508,7 @@ static std::string kasaAdresi(const KasaYeri& yer) { // the own address, if it i
 }
 static std::string oturumIsi(const std::vector<std::string>& kalan, DWORD& kod, const KasaYeri& yer);
 static bool oturumVar(const KasaYeri& yer);
+static int oturumSira = 0; // goes up when the user leaves the computer, and with each reading that a session will follow
 static int oturumOnce(bool okuma);
 static bool oturumArdindan(bool okuma, int sira, const std::string& c, DWORD kod, const std::string& parola, const KasaYeri& yer);
 // oda: the room of the press, taken before anything was waited for; a question about the fee is for that one only
@@ -522,7 +523,16 @@ cuzdanKomutu(const std::vector<std::string>& kalan, const std::string& parola, D
   const ParaYolda yolda(para); // from here on closing asks
   const int simdi = odaNo;     // not oda.no: the question about a payment stays when its room is left, and its yes counts
   const bool okuma = kalan[0] == "msg-read", mesaj = okuma || kalan[0] == "msg-send", oturum = mesaj && parola.empty(); // oturum: through the process that stays open (talk.h)
-  if ((!parola.empty() || oturum) && !zincirAyni(yer)) {
+  const int gelis = oturumSira; // before anything is waited for
+  const bool ayni = (parola.empty() && !oturum) || zincirAyni(yer);
+  if (mesaj && !oturum && gelis != oturumSira) { // the user has left the computer while that was asked
+    kod = 1;
+    if (okuma) return "{\"hata\":\"bitti\"}";
+    std::string y;
+    mesajSonucu("{\"tamam\":false,\"hata\":\"bitti\"}\n", kod, y, belirsiz);
+    return y;
+  }
+  if (!ayni) {
     kod = 1;
     return ZINCIR_BASKA();
   }
@@ -543,7 +553,7 @@ cuzdanKomutu(const std::vector<std::string>& kalan, const std::string& parola, D
   const int sira = mesaj && !oturum ? oturumOnce(okuma) : 0;
   std::string c = oturum ? oturumIsi(kalan, kod, yer) : cuzdanUcretli(cuzdanGirdi(kalan, parola, ek + bicim, yer), kod, para ? para : gonderi,
                                 [&](const std::wstring& u) { return ek.empty() && odaDuruyor(oda.no, oda.p) && ucretSor(ozPencere, ozRenk, u, ucretIsi(kalan)); });
-  if (mesaj && !oturum && !oturumArdindan(okuma, sira, c, kod, parola, yer)) {
+  if (mesaj && !oturum && simdi == odaNo && !oturumArdindan(okuma, sira, c, kod, parola, yer)) { // the room was left meanwhile: nothing stays open, and nothing is read behind it
     sil(c);
     kod = 1;
     return "{\"hata\":\"bitti\"}"; // the user has left the computer meanwhile

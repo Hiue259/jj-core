@@ -1138,11 +1138,21 @@ def stays_open(p, o):
     step(p, 'the messages stay open: no password is asked for any more', lambda: not user.IsWindowVisible(user.GetDlgItem(o, PASS)), 90)
 
 
+def still_open(p, o, what):
+    c.said(not user.IsWindowVisible(user.GetDlgItem(o, PASS)), f'the messages are still open: {what}')
+
+
 def read_box(p, o):
     tab(p, o, 1, 'inbox')
+    d = user.GetDlgItem(o, PASS)
+    if not user.IsWindowVisible(d):  # the messages are open. The room takes no click until they are read
+        done = lambda: written().count({'tr': 'mesajlar yeniden okundu', 'en': 'messages stay open: read again'}[language])  # noqa: E731
+        before = done()
+        press(p, o, MAIN, 'read')
+        step(p, 'the open messages are read again', lambda: done() > before, 90)
+        return answers(p, 'the inbox')
     password(p, o)
     press(p, o, MAIN, 'read')
-    d = user.GetDlgItem(o, PASS)
     step(p, 'the inbox is read, and the password is gone from its field', lambda: text_of(d, 0xE, 0, None) == 0, 90)
     answers(p, 'the inbox')
 
@@ -1188,7 +1198,10 @@ def stands_once(p, o, what, t):
 
 
 def back_to_list(p, o):
-    line_of_the_list(o, talk_end(o) + 26)
+    for _ in range(5):  # a click while the wallet's program works for the room is lost
+        line_of_the_list(o, talk_end(o) + 26)
+        if c.until(p, lambda: not text(user.GetDlgItem(o, FIELD)), 4):
+            break
     step(p, 'back in the list the form is not that of the conversation', lambda: not text(user.GetDlgItem(o, FIELD)))
 
 
@@ -1219,6 +1232,8 @@ def letters(p, node, n, mine, count, fields):
     tab(p, o, 0, 'write')
     for i, t in enumerate([mine, *fields]):
         fill(p, o, FIELD + i, t, f'field {i + 1}')
+    if n == 1:
+        still_open(p, o, 'the message goes without the password')
     password(p, o)
     press(p, o, MAIN, 'send')
     step(p, 'the node has it', lambda: node.status().get(count, 0) > before, 90)
@@ -1249,11 +1264,8 @@ def comes_in(p, node, mine, sender):
     step(p, 'one message is unread', lambda: count() == {'tr': '1 yeni', 'en': '1 new'}[language], 60)
     press(p, icon(p), line, 'the line for messages')
     o = arrived(p, window(p, ROOM), 1)
-    if user.IsWindowVisible(user.GetDlgItem(o, PASS)):
-        read_box(p, o)
-        list_has_lines(p, o, 'something stands in the inbox')
-    else:  # the messages are open: the room reads by itself. A notice would lead to whoever wrote, the icon to the list
-        list_has_lines(p, o, 'the messages are open: it stands in the list')
+    still_open(p, o, 'the room reads by itself')  # a notice would lead to whoever wrote, the icon to the list
+    list_has_lines(p, o, 'it stands in the list')
     opened_talk(p, o, address_of(sender), 'from outside')
     fill(p, o, FIELD + 1, 'a draft', 'a draft for that person')
     back_to_list(p, o)
@@ -1264,13 +1276,17 @@ def comes_in(p, node, mine, sender):
     step(p, 'and the draft still stands where it was written', lambda: text(user.GetDlgItem(o, FIELD)) == address_of(sender) and text(user.GetDlgItem(o, FIELD + 1)) == 'a draft')
     box = {'parola': PASSWORD, 'kalan': ['msg-read'], 'sec': {'keystore': str(sender), 'node': f'http://127.0.0.1:{node.port}', 'as': 'lines'}}
     jjnet(record=box)  # the network knows the mailbox of the other one
-    password(p, o)
+    still_open(p, o, 'the draft goes without the password')
     press(p, o, MAIN, 'send')  # the draft itself, as it has waited
     step(p, 'it has gone, and the form is still the answer to that person', lambda: not text(user.GetDlgItem(o, FIELD + 1)) and text(user.GetDlgItem(o, FIELD)) == address_of(sender), 90)
     c.said('a draft' in jjnet(record=box), 'the other one can read it')
     stands_once(p, o, 'what was sent stands in the conversation at once', 'a draft')
     read_box(p, o)
     stands_once(p, o, 'read again: its copy is there, and it stands there once', 'a draft')
+    back_to_list(p, o)
+    line_of_the_list(o, -24, 580)
+    step(p, 'they are closed with a click: the password is asked for', lambda: user.IsWindowVisible(user.GetDlgItem(o, PASS)))
+    c.said(not lines_there(o), 'and nothing that was read stands there')
     leave(p, o)
     step(p, 'nothing is unread any more', lambda: not count(), 60)
     if 'JJTepsi' in c.windows(p.pid):  # count() opened it; while it is open the program gives no notice, and the next trial waits for one
@@ -1622,6 +1638,16 @@ def while_it_is_open(p, node, mine, sender):
     leave(p, o)
 
 
+def long_after_the_last(p):
+    """eight seconds after one of ours was shown Windows Server 2025 says that its time is over, also when it was taken back long before that, and takes away with it one that has just come (seen
+    twice, 31 ms after that one). While the messages stay open the room is read and left faster than that.
+    A user can lose a notice in this way too: the wait goes out again when the program is mended"""
+    def ago():
+        shown = re.findall(r'(?m)^(\S+ \S+) (?:bildirim: Windows dedi|notice: Windows said) 0', written())
+        return not shown or time.time() - time.mktime(time.strptime(shown[-1], '%Y-%m-%d %H:%M:%S')) > 12
+    step(p, 'the last notice is over for Windows too', ago, 20)
+
+
 def beside_a_notice(p, node, mine, sender, name, age=0):
     """who opens the menu or the window of the icon while a notice of the program stands there: the program takes the notice back, nothing covers a row, the keyboard is there"""
     if NOT_TRIED:  # this Windows shows none
@@ -1630,6 +1656,7 @@ def beside_a_notice(p, node, mine, sender, name, age=0):
 
     def comes():
         step(p, 'no notice is on the screen', lambda: not there(), 40)
+        long_after_the_last(p)
         from_outside(sender, node, mine, name)
         step(p, 'a notice has come', there, 90)
         now = time.time()
