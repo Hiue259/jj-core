@@ -86,6 +86,7 @@ def picture(port, *options, seconds=60, goes=False):
     log = work / 'log.txt'
     log.unlink(missing_ok=True)
     p = subprocess.Popen([str(exe), 'picture', '--ag', str(port), '--ag-klasor', str(work), '--gunluk', str(log), *map(str, options)], creationflags=IDLE)
+    picture.process = p
     try:
         code = p.wait(seconds)
     except subprocess.TimeoutExpired:
@@ -2082,9 +2083,9 @@ def talk():
 
     addresses = json.loads((work / 'k.json').read_text())['adresler']
 
-    def run(what, code, *options, tab=1, wait=0, language='en', press=1, opening=begin, later='', behind='', then=None):
+    def run(what, code, *options, tab=1, wait=0, language='en', press=1, opening=begin, later='', behind='', then=None, slow=0):
         """what the wallet program says, and what it ends with. opening: the first answer of the process that stays open, later: what that says to each line after the reading that the room begins by itself, parts of it
-        one after the other if there is '---' between them (STOP: it ends); behind: the reading after a message was sent; then: what the short run says to a sending instead"""
+        one after the other if there is '---' between them (STOP: it ends); behind: the reading after a message was sent; then: what the short run says to a sending instead; slow: so long the reading behind takes"""
         (work / 'later.txt').write_text(later)
         (work / 'behind.txt').write_text(behind)
         (work / 'says.txt').write_bytes(what if isinstance(what, bytes) else what.encode())
@@ -2119,7 +2120,7 @@ if record['kalan'][0] == 'msg-room':
         sys.stdout.buffer.write(answer.replace(b'"to": 1,', b'"to": %d,' % asked['nr']))
         sys.stdout.flush()
     sys.exit()
-time.sleep({wait})
+time.sleep({slow} if second else {wait})
 then = open({str(work / 'then.txt')!r}, 'rb').read() if record['kalan'][0] == 'msg-send' else b''
 then = then.replace(b'ab' * 44, {{{other!r}: b'cd', {third!r}: b'ef'}}.get(record['kalan'][1], b'ab') * 44) if then else then  # who that is
 if second and open({str(work / 'behind.txt')!r}, 'rb').read() == b'REAL':  # the wallet program itself, and a node that does not come to an end
@@ -2246,8 +2247,9 @@ sys.exit(0 if second else {code})
     def look():
         said = lambda: (work / 'log.txt').read_text(encoding='utf-8', errors='replace') if (work / 'log.txt').exists() else ''  # noqa: E731
         end = time.time() + 100
-        while time.time() < end and not ('step wait' in said() and pids.exists()):
+        while time.time() < end and not ('step press' in said() and pids.exists() and len(pids.read_text().split()) == 2):
             time.sleep(0.05)
+        time.sleep(3)  # it reads now; the room is left later
         seen.append([alive(int(x)) for x in pids.read_text().split()] if pids.exists() else None)
         while time.time() < end and 'step room: room 2' not in said():
             time.sleep(0.05)
@@ -2265,6 +2267,29 @@ sys.exit(0 if second else {code})
     check('talk: and is gone with everything it had started, while the picture goes on', seen[1] == [False, False] and seen[2] < log.count('step '), f'{seen} {log.count("step ")}')
     check('talk: nothing is opened when the user comes back, and the password is asked for', [x['kalan'][0] for x in asked].count('msg-room') == 1 and 'messages stay open: begun' not in log and log.rstrip().count('step room: room 1') == 1 and said.startswith('0 mesaj'), f'{said} {asked}'.replace('attack-pass-1', '*'))
     check('talk: the wallet and its folder are as they were', (work / 'k.json').read_bytes() == before and not {x for x in set(os.listdir(work)) - names if x not in ('pids.txt', 'itself.txt', 'log.txt', 'heard.txt')}, str(set(os.listdir(work)) - names))
+    # the same, but the reading ends by itself just after the room was left, and a session could be opened: it is not
+    said, asked, log = run(answer(two), 0, '--sira', f'to:{third};text:hello there;press:1;room:2;wait:9000;room:1;wait:3000', press=0, then=sent, behind=answer(two), slow=5)
+    words = [x['kalan'][0] for x in asked if 'kalan' in x]
+    check('talk: a reading behind a message that would end after the room was left opens nothing, and the password is asked for', words == ['msg-send', 'msg-read'] and 'messages stay open: begun' not in log and 'step room: room 1' in log and said.startswith('0 mesaj') and 'type your keystore password' in said, f'{said} {words} {log[-400:]}')
+    # the picture is ended by force: with it goes what reads for it
+    pids.unlink(missing_ok=True)
+    over.clear()
+
+    def ends():
+        end = time.time() + 100
+        while time.time() < end and not (pids.exists() and len(pids.read_text().split()) == 2):
+            time.sleep(0.05)
+        time.sleep(1)
+        seen[:] = [[alive(int(x)) for x in pids.read_text().split()]]
+        ctypes.windll.kernel32.TerminateProcess(ctypes.c_void_p(int(picture.process._handle)), 0)
+        time.sleep(2)
+        seen.append([alive(int(x)) for x in pids.read_text().split()])
+    looks = threading.Thread(target=ends)
+    looks.start()
+    run(answer(two), 0, '--sira', 'row:0;text:hello there;press:1;wait:15000', then=sent, behind='REAL', opening=shut)
+    looks.join()
+    over.set()
+    check('talk: the picture is ended by force while it reads behind a message: the wallet program goes with everything it had started', seen == [[True, True], [False, False]], f'{seen}')
     for k in ('eski', 'yok', 'bilinmiyor'):
         said, _, log = run(json.dumps({**sent, 'kutu': k}) + '\n', 0, tab=0)
         check(f'talk: sent, and of the own mailbox: {k}', 'Message sent.' in said and ('could not be renewed' in said, 'nobody can write to you' in said) == (k == 'eski', k == 'yok') and ('mailbox' in said) == (k != 'bilinmiyor'), said)

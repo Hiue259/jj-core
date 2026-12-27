@@ -1136,6 +1136,7 @@ def password(p, o):
 
 def stays_open(p, o):
     step(p, 'the messages stay open: no password is asked for any more', lambda: not user.IsWindowVisible(user.GetDlgItem(o, PASS)), 90)
+    p.stays_open = True  # another picture has nothing open
 
 
 def still_open(p, o, what):
@@ -1255,6 +1256,11 @@ def address_of(sender):
     return jjnet(record={'parola': '', 'kalan': ['address', '0'], 'sec': {'keystore': str(sender)}}).strip()
 
 
+def room_processes():
+    """what stays open of the wallet program, on this whole computer"""
+    return [x['ProcessId'] for x in processes() if 'msg-room-process' in (x['CommandLine'] or '')]
+
+
 def comes_in(p, node, mine, sender):
     """a message of somebody else while no room is open: the window of the icon counts it, leads to it, and counts it no more when it was read"""
     line = ICON + 21
@@ -1264,7 +1270,11 @@ def comes_in(p, node, mine, sender):
     step(p, 'one message is unread', lambda: count() == {'tr': '1 yeni', 'en': '1 new'}[language], 60)
     press(p, icon(p), line, 'the line for messages')
     o = arrived(p, window(p, ROOM), 1)
-    still_open(p, o, 'the room reads by itself')  # a notice would lead to whoever wrote, the icon to the list
+    if getattr(p, 'stays_open', False):
+        still_open(p, o, 'the room reads by itself')  # a notice would lead to whoever wrote, the icon to the list
+    else:  # the trial that opened them was red, and this picture was started after it
+        read_box(p, o)
+        stays_open(p, o)
     list_has_lines(p, o, 'it stands in the list')
     opened_talk(p, o, address_of(sender), 'from outside')
     fill(p, o, FIELD + 1, 'a draft', 'a draft for that person')
@@ -1284,8 +1294,11 @@ def comes_in(p, node, mine, sender):
     read_box(p, o)
     stands_once(p, o, 'read again: its copy is there, and it stands there once', 'a draft')
     back_to_list(p, o)
+    still_open(p, o, 'before they are closed')
+    c.said(room_processes(), 'a process of the wallet program holds them open')
     line_of_the_list(o, -24, 580)
     step(p, 'they are closed with a click: the password is asked for', lambda: user.IsWindowVisible(user.GetDlgItem(o, PASS)))
+    step(p, 'and that process is gone', lambda: not room_processes(), 30)
     c.said(not lines_there(o), 'and nothing that was read stands there')
     leave(p, o)
     step(p, 'nothing is unread any more', lambda: not count(), 60)
