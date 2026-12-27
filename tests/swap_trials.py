@@ -32,8 +32,10 @@ def logged(tr, en):
     return len(re.findall(f'(?:{tr}|{en})', t.written()))
 
 
-def told(sentences):
-    return sentences[t.language]
+def on_the_desk(p, what, sentences):
+    """a sentence of the desk, read from the screen alone. t.says() looks for it in what the program has put together too; these it draws as they stand in its file, where they always are"""
+    seen = []
+    t.step(p, what, lambda: t.readable(sentences[t.language], seen) or time.sleep(0.5), 60)
 
 
 class Taker:
@@ -146,7 +148,7 @@ class Swap:
         c.said((lock['from'], lock['value'], terms['sender'], terms['recipient'], terms['rounds']) == (self.nim[0], GIVEN, *self.nim, 1) and 1.9 < hours <= 2, 'as agreed: 10, for the other side, for two hours',
                f'{lock} {terms} {hours:.2f} h')
         t.step(p, 'the desk has the end of the swap', lambda: logged('takas bitti: complete', 'swap over: complete') > over, 180)
-        t.says(p, 'and says it', told({'tr': 'Takas tamamlandı.', 'en': 'The swap is complete.'}))
+        on_the_desk(p, 'and says it', {'tr': 'Takas tamamlandı.', 'en': 'The swap is complete.'})
         t.step(p, 'the other side has heard of its end too', lambda: 'The swap is complete' in taker.said() and taker.p.poll() == 0, 90)
         now, moves = self.money(), self.coin.sent()[sent:]
         got, paid = now[0][0] - had[0][0], had[1][0] - now[1][0]
@@ -187,7 +189,7 @@ class Swap:
         self.takers.append(taker)
         self.yes(p, d, taker, 'ask-seller', first)
         t.step(p, 'who takes it is asked to lock the JJ, and does not', lambda: re.search(r'type: yes (\d+)', taker.said()), 90)
-        t.says(p, 'the desk says that nothing is locked', told({'tr': 'Satıcının cevabı bekleniyor. Bir şey kilitlemedin.', 'en': "Waiting for the seller's answer. You have locked nothing."}))
+        on_the_desk(p, 'the desk says that nothing is locked', {'tr': 'Satıcının cevabı bekleniyor. Bir şey kilitlemedin.', 'en': "Waiting for the seller's answer. You have locked nothing."})
         end = time.time() + 65  # four rounds of the desk
         t.step(p, 'four rounds later', lambda: time.time() > end, 80)
         c.said(self.money() == had and len(self.coin.sent()) == sent and self.asked('lock-coins') == second, 'nothing was locked, and the desk has not asked for it', f'{had} {self.money()} {self.coin.sent()[sent:]}')
@@ -219,7 +221,8 @@ def all_trials():
     coin = nimiq_stand_in.Chain({})
     try:
         NODE[0] = f'http://127.0.0.1:{node.port}'
-        assert t.wait(lambda: node.has(other) >= 8 * JJ, 180), f'the node finds no blocks: {node.status()}'
+        # a node counts a take for twenty minutes, also after its swap is over (src/takes.rs, put): the third one is refused unless there are 6 JJ after two swaps
+        assert t.wait(lambda: node.has(other) >= 12 * JJ, 180), f'the node finds no blocks: {node.status()}'
         node.mines(True, miner)  # from here on only the swaps move the money of the two
         nim = nimiq_address('mine', own, coin), nimiq_address('other', sender, coin)
         assert nim[0] != nim[1], nim
