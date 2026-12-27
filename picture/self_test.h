@@ -2252,41 +2252,79 @@ static int kendiniDene(const std::wstring& yol) {
         temiz();
         denemeVar = haberSimge = false;
         // the program closes, and its icon goes. Each look at the screen is 10 ms
-        static int bakis, cikar, kalir;
-        static bool erkenAlindi;
-        auto kapanir = [&](int cik, int git, int yas) { // on the screen after so many looks (-1: never) · gone so many after it was taken back (-1: it stays until the icon goes) · given so long ago
+        static int bakis, soyler, cikar, kalir;
+        static bool erkenAlindi, simgesizdi;
+        // Windows says that it shows it at this look, and it is there at that one (-1: never) · gone so many looks after it was taken back (-1: it stays until the icon goes) · given so long ago ·
+        // 1: the window of the icon was opened before Windows had shown it, 2: after that
+        auto kapanir = [&](int dedi, int cik, int git, int yas, int acildi = 0, bool baskasi = false) {
           temiz();
+          haberGec = false;
           haberVer(3, L"x", L"y");
+          if (!dedi) goster();
+          denemeVar = cik == 0 || baskasi;
+          if (acildi) ac();
+          const bool yol = acildi == 1 ? haberGec && !haberVar : acildi == 2 ? haberBakis == 1 && !haberVar && !haberGec : haberVar;
+          wcscpy_s(haberSon.szInfo, L"-");
           haberAn = GetTickCount64() - yas;
           bakis = 0;
+          soyler = dedi;
           cikar = cik;
           kalir = git;
-          erkenAlindi = false;
-          denemeVar = cik == 0;
+          erkenAlindi = simgesizdi = false;
           denemeUyu = [] {
             bakis++;
             haberAn -= 10;
-            if (*haberSon.szInfo) denemeVar = denemeVar || (cikar >= 0 && bakis >= cikar);
-            else if (!denemeVar) erkenAlindi = true;
-            else if (kalir >= 0 && kalir-- == 0) denemeVar = false;
+            simgesizdi |= !tepsiVar;
+            const bool alindi = !*haberSon.szInfo;
+            erkenAlindi |= alindi && (bakis <= soyler || bakis <= cikar);
+            if (!alindi && bakis == soyler) PostMessageW(ana, WM_APP + 7, 0, NIN_BALLOONSHOW);
+            if (!alindi && bakis == cikar) denemeVar = true;
+            if (alindi && denemeVar && kalir >= 0 && kalir-- == 0) denemeVar = false;
           };
           haberGider();
           denemeUyu = nullptr;
-          const bool gitti = geriAlindi() && !tepsiVar && !haberVar;
+          pencereOrt(false);
+          const bool gitti = yol && geriAlindi() && !tepsiVar && !haberVar && !haberGec && !haberBakis && !erkenAlindi && !simgesizdi;
+          if (acildi) kapat_();
           tepsiKoy();
           return gitti;
         };
-        const bool k1 = kapanir(0, 2, 5000) && !denemeVar && bakis == 3;
+        const bool k1 = kapanir(0, 0, 2, 5000) && !denemeVar && bakis == 3;
         bak("the program closes while a notice stands there: taken back, and the icon goes once it has left the screen", k1);
-        const bool k2 = kapanir(8, 1, 0) && !denemeVar && !erkenAlindi && bakis == 10;
+        const bool k2 = kapanir(5, 8, 1, 0) && !denemeVar && bakis == 10;
         bak("it is not on the screen yet: waited for, and taken back then and not before", k2);
-        const bool k3 = kapanir(-1, 0, 0) && bakis >= 90 && bakis <= 101;
+        const bool k3 = kapanir(-1, -1, 0, 0) && bakis >= 90 && bakis <= 101;
         bak("it never comes: a second after it was given, and no longer", k3);
-        const bool k4 = kapanir(0, -1, 5000) && bakis == 30;
+        const bool k4 = kapanir(0, 0, -1, 5000) && bakis == 30;
         bak("it stays although it was taken back: the icon goes all the same", k4);
-        const bool k5 = kapanir(-1, 0, 5000) && !bakis;
+        const bool k5 = kapanir(0, -1, 0, 5000) && !bakis;
         bak("one that has left the screen long ago holds nothing up", k5);
+        const bool k7 = kapanir(6, -1, 1, 0, 0, true) && bakis == 8;
+        bak("another one stands there: ours is taken back only when Windows has said that it shows it", k7);
+        const bool k8 = kapanir(5, 8, 1, 0, 1) && !denemeVar && bakis == 10, k9 = kapanir(0, 0, 2, 5000, 2) && !denemeVar && bakis == 3;
+        bak("the window of the icon had been opened, before it was shown or after: the same", k8 && k9);
+        // what is still open. The window of the network is looked at while the program waits
+        static bool acikti, ortulu;
+        static const auto sor = (HRESULT(WINAPI*)(HWND, DWORD, PVOID, DWORD))(void*)GetProcAddress(GetModuleHandleW(L"dwmapi.dll"), "DwmGetWindowAttribute"); // pencereOrt has loaded it
+        acikti = ortulu = false;
+        durumAc(0);
         temiz();
+        haberVer(3, L"x", L"y");
+        haberAn = GetTickCount64() - 900;
+        denemeUyu = [] {
+          haberAn -= 50;
+          DWORD c = 0;
+          acikti = durumPencere && IsWindowVisible(durumPencere);
+          ortulu = acikti && sor && SUCCEEDED(sor(durumPencere, 14 /* DWMWA_CLOAKED */, &c, sizeof c)) && c;
+        };
+        haberGider();
+        denemeUyu = nullptr;
+        pencereOrt(false);
+        tepsiKoy();
+        bak("a window that is still open is not to be seen meanwhile, and is not closed", acikti && ortulu && durumPencere);
+        if (durumPencere) DestroyWindow(durumPencere);
+        temiz();
+        haberGec = false;
         denemeVar = true; // of another program
         wcscpy_s(haberSon.szInfo, L"-");
         haberGider();

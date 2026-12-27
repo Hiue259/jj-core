@@ -125,8 +125,20 @@ static void haberKapan() { // the program closes: its last words stand in a box,
 #ifdef JJ_DENETIM
 static void (*denemeUyu)() = nullptr; // check build: what happens on the screen meanwhile
 #endif
+// Every window of this program that is to be seen, and that is not the picture's own: a room, the desk, a panel, the curtain. Not ShowWindow: the room below would become the active one, which takes
+// notices back (ozIslem). They are told nothing by this
+static void pencereOrt(bool ort) {
+  using Koy = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+  static const HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  static const Koy koy = dwm ? (Koy)(void*)GetProcAddress(dwm, "DwmSetWindowAttribute") : nullptr;
+  if (koy) EnumThreadWindows(GetCurrentThreadId(), [](HWND h, LPARAM l) -> BOOL {
+    const BOOL evet = (BOOL)l;
+    if (IsWindowVisible(h)) koy(h, 13 /* DWMWA_CLOAK */, &evet, sizeof evet);
+    return TRUE;
+  }, ort);
+}
 // The icon goes, and the program with it. On Server 2025 a notice that stands there when its icon goes stays, and no later program can take it away: so it is taken back first, and it is waited for
-// that it has gone. One taken back before it is on the screen comes up after that: up to a second after it was given it is waited for. On Server 2022 it can stay until the icon goes, so not for long
+// that it has gone. One taken back before it is on the screen comes up after that: up to a second after it was given it is waited for. A notice that stands there can be another one, so Windows has to have said that it shows ours too. On Server 2022 it can stay until the icon goes, so not for long
 static void haberGider() {
   auto uyu = [] {
 #ifdef JJ_DENETIM
@@ -136,7 +148,14 @@ static void haberGider() {
   };
   if (!tepsiVar) return;
   if (haberVar || haberGec || haberBakis) {
-    while (GetTickCount64() - haberAn < 1000 && !bildirimVar()) uyu();
+    if (GetTickCount64() - haberAn < 1000 || bildirimVar()) pencereOrt(true); // it is waited for, and they would take no click meanwhile
+    bool dedi = haberGoruldu;
+    auto ekranda = [&] {
+      MSG m;
+      while (PeekMessageW(&m, ana, WM_APP + 7, WM_APP + 7, PM_REMOVE)) dedi |= LOWORD(m.lParam) == NIN_BALLOONSHOW;
+      return dedi && bildirimVar();
+    };
+    while (GetTickCount64() - haberAn < 1000 && !ekranda()) uyu();
     const bool vardi = bildirimVar();
     haberGonder(L"", L"");
     for (int n = 0; n < 30 && bildirimVar(); n++) uyu();

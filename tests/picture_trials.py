@@ -2161,16 +2161,25 @@ def closing_beside_a_notice(node, mine, sender):
     """a program that ends while its notice stands there takes it along. On Server 2025 it stayed, over the menu of every program that came after, and none of them could take it away"""
     if NOT_TRIED:  # this Windows shows none
         return
-    for n, age in enumerate((0, 0, 0.3, 2)):
+    for n, age in enumerate((None, None, 0, 0, 0.3, 2)):  # None: the program has only just given it to Windows, and it is not on the screen yet
         p = picture('--ag', node.port)
         step(p, 'no notice is on the screen', lambda: not notices_there(), 40)
         holds_nothing_back(p)
+        before = unread_said()
         from_outside(sender, node, mine, f'and then it closes {n}')
-        step(p, 'a notice has come', notices_there, 90)
-        time.sleep(age)
+        if age is None:
+            end = time.time() + 90
+            while unread_said() == before and time.time() < end:
+                time.sleep(0.005)
+            c.said(unread_said() > before, 'the program has asked for a notice')
+        else:
+            step(p, 'a notice has come', notices_there, 90)
+            time.sleep(age)
+        there = bool(notices_there())
         user.PostMessageW(main_window(p), 0x10, 0, 0)  # WM_CLOSE, as taskkill sends it: the menu and the window of the icon would take the notice back before
-        ended(p, f'told to close {age} s after the notice came')
-        c.said(wait(lambda: not notices_there(), 1) and not wait(notices_there, 2), 'and its notice has gone with it', f'windows of Windows: {core_windows()}; its log: {" / ".join(written().splitlines()[-5:])}')
+        ended(p, 'told to close as the notice was given' if age is None else f'told to close {age} s after the notice came')
+        print(f'    a notice was on the screen when it was told: {there}; its log: {" / ".join(written().splitlines()[-5:])}', flush=True)
+        c.said(wait(lambda: not notices_there(), 1) and not wait(notices_there, 2), 'and its notice has gone with it', f'windows of Windows: {core_windows()}')
         if notices_there():
             shot()
             clear_the_screen()
