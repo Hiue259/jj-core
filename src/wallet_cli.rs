@@ -1145,7 +1145,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                     patience.fresh();
                     // until it has left this computer nothing can go wrong with asking again
                     let (tip, given) = loop {
-                        let said = height_said(&node_).and_then(|tip| Ok((tip, answered(&node_, &format!("/seq/{}", h.address))?.and_then(|s| s["sira"].as_i64()))));
+                        let said = height_said(&node_).and_then(|tip| Ok((tip, answered(&node_, &format!("/seq/{}", h.address))?.and_then(|s| full(s.get("sira"))))));
                         let mute = match said {
                             Ok((Some(tip), Some(seq))) => match give_name(&node_, name_reveal_tx(&h, &name_, &b.salt, seq, network)) { Given::NotSent => Mute::Silent, g => break (tip, g) },
                             Ok(_) => return Err(format!("{} {}", unreachable_(), kept_in())),
