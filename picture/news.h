@@ -122,6 +122,31 @@ static void haberKapan() { // the program closes: its last words stand in a box,
   haberDurur++;
   haberSira.clear();
 }
+#ifdef JJ_DENETIM
+static void (*denemeUyu)() = nullptr; // check build: what happens on the screen meanwhile
+#endif
+// The icon goes, and the program with it. On Server 2025 a notice that stands there when its icon goes stays, and no later program can take it away: so it is taken back first, and it is waited for
+// that it has gone. One taken back before it is on the screen comes up after that: up to a second after it was given it is waited for. On Server 2022 it can stay until the icon goes, so not for long
+static void haberGider() {
+  auto uyu = [] {
+#ifdef JJ_DENETIM
+    if (denemeUyu) return denemeUyu();
+#endif
+    Sleep(10);
+  };
+  if (!tepsiVar) return;
+  if (haberVar || haberGec || haberBakis) {
+    while (GetTickCount64() - haberAn < 1000 && !bildirimVar()) uyu();
+    const bool vardi = bildirimVar();
+    haberGonder(L"", L"");
+    for (int n = 0; n < 30 && bildirimVar(); n++) uyu();
+    if (vardi) kayit("kapanirken bildirim geri alindi: ekranda %d", (int)bildirimVar());
+    haberVar = haberVerildi = haberGec = false;
+    haberBakis = 0;
+  }
+  tepsiGonder(NIM_DELETE, &tepsi);
+  tepsiVar = false;
+}
 static void haberKoy(const Haber& h) {
   auto ayni = [&](const Haber& o) { return o.kutu == h.kutu && o.oda == h.oda && o.ust == h.ust && o.yazi == h.yazi; };
   if (takasMi(h) && ((haberVerildi && haberVar && ayni(haberBu)) || std::any_of(haberSira.begin(), haberSira.end(), ayni))) return; // two swaps ask: one sentence, not the same one twice in a row

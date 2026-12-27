@@ -2251,6 +2251,50 @@ static int kendiniDene(const std::wstring& yol) {
         bak("the icon that Windows did not take back then is put there with the next look", simgesiz && tepsiVar);
         temiz();
         denemeVar = haberSimge = false;
+        // the program closes, and its icon goes. Each look at the screen is 10 ms
+        static int bakis, cikar, kalir;
+        static bool erkenAlindi;
+        auto kapanir = [&](int cik, int git, int yas) { // on the screen after so many looks (-1: never) · gone so many after it was taken back (-1: it stays until the icon goes) · given so long ago
+          temiz();
+          haberVer(3, L"x", L"y");
+          haberAn = GetTickCount64() - yas;
+          bakis = 0;
+          cikar = cik;
+          kalir = git;
+          erkenAlindi = false;
+          denemeVar = cik == 0;
+          denemeUyu = [] {
+            bakis++;
+            haberAn -= 10;
+            if (*haberSon.szInfo) denemeVar = denemeVar || (cikar >= 0 && bakis >= cikar);
+            else if (!denemeVar) erkenAlindi = true;
+            else if (kalir >= 0 && kalir-- == 0) denemeVar = false;
+          };
+          haberGider();
+          denemeUyu = nullptr;
+          const bool gitti = geriAlindi() && !tepsiVar && !haberVar;
+          tepsiKoy();
+          return gitti;
+        };
+        const bool k1 = kapanir(0, 2, 5000) && !denemeVar && bakis == 3;
+        bak("the program closes while a notice stands there: taken back, and the icon goes once it has left the screen", k1);
+        const bool k2 = kapanir(8, 1, 0) && !denemeVar && !erkenAlindi && bakis == 10;
+        bak("it is not on the screen yet: waited for, and taken back then and not before", k2);
+        const bool k3 = kapanir(-1, 0, 0) && bakis >= 90 && bakis <= 101;
+        bak("it never comes: a second after it was given, and no longer", k3);
+        const bool k4 = kapanir(0, -1, 5000) && bakis == 30;
+        bak("it stays although it was taken back: the icon goes all the same", k4);
+        const bool k5 = kapanir(-1, 0, 5000) && !bakis;
+        bak("one that has left the screen long ago holds nothing up", k5);
+        temiz();
+        denemeVar = true; // of another program
+        wcscpy_s(haberSon.szInfo, L"-");
+        haberGider();
+        const bool k6 = !geriAlindi() && !tepsiVar;
+        denemeVar = false;
+        tepsiKoy();
+        bak("none of ours is out: only the icon goes", k6);
+        temiz();
       }
       menuDene("the menu of the icon takes it back as well", [&] {
         haberVer(3, L"x", L"y");
