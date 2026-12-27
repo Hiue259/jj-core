@@ -396,7 +396,14 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
   SetWindowTextW(ozHesap, L"0");
   odaGec(1);
   don(vardi, 20000);
+  oldu = !hesapNo() && alanOku(ozAlan[0]).empty() && alanOku(ozAlan[1]).empty();
+  SetWindowTextW(ozHesap, L"3");
+  bak("the text waits with its own account, and stands there when that one is chosen", oldu && alanOku(ozAlan[0]) == "ayse" && alanOku(ozAlan[1]) == "bir\r\niki uc taslak-7f3");
+  const std::wstring metin3 = alanHam(ozAlan[1]); // from here on it is one of the first account
+  for (int i = 0; i < 2; i++) SetWindowTextW(ozAlan[i], L"");
   SetWindowTextW(ozHesap, L"0");
+  SetWindowTextW(ozAlan[0], L"ayse");
+  SetWindowTextW(ozAlan[1], metin3.c_str());
   beklenen++;
   menuYap(20 + 3, POINT{});
   bak("a row of the menu opens nothing while work is waited for, and chooses nothing", ozRenk == 1 && odaSecilen < 0 && !akisVar() && alanOku(ozAlan[0]) == "ayse");
@@ -1681,6 +1688,7 @@ static int kendiniDene(const std::wstring& yol) {
       SetWindowTextW(ozAlan[1], L"taslak");
     }
     SetWindowTextW(ozHesap, L"3");
+    SetWindowTextW(ozAlan[1], L"taslak");
     temiz();
     ileti(WM_APP + 12, 1, 0);
     tikla();
@@ -1694,6 +1702,7 @@ static int kendiniDene(const std::wstring& yol) {
     tikla();
     odaIste--;
     bak("another room is kept, with another account: the room and the account are said", ozPencere == oda && odaBaskaYazi() == yerKoy(D(L"Yeni bir şey var: {1} odası."), OZELLIK[2].baslik) + L"\n" + D(L"Yeni gelen, ana hesabının kutusunda (hesap 0)."));
+    SetWindowTextW(ozAlan[1], L"");
     SetWindowTextW(ozHesap, L"0");
     odaBaska = 0;
     auto kalir = [&] {
@@ -1713,12 +1722,14 @@ static int kendiniDene(const std::wstring& yol) {
     { // the notice of another room: the view goes there, and the text waits
       temiz();
       SetWindowTextW(ozHesap, L"4");
+      SetWindowTextW(ozAlan[1], L"taslak");
       ileti(WM_APP + 12, 2, 0);
       tikla();
       const bool yolda = akisVar();
       bak("another room with a text in it: its notice leads there, to the first account, and the text waits", yolda && varsin() && ozRenk == 2 && alanOku(ozHesap) == "0" && odaTaslak[1].var && odaBaskaYazi().empty());
       odaGec(1);
       bak("and stands there again", varsin() && ozRenk == 1 && alanOku(ozAlan[1]) == "taslak" && !odaTaslak[1].var && alanOku(ozHesap) == "4");
+      SetWindowTextW(ozAlan[1], L"");
       SetWindowTextW(ozHesap, L"0");
       oda = ozPencere;
     }
@@ -5479,10 +5490,14 @@ static int kendiniDene(const std::wstring& yol) {
             odaDurumYazi = genisMetin(gonderiSozu("", true));
             g.MeasureString(gorunen(odaAltYazi()).c_str(), -1, &f, Gdiplus::RectF(0, 0, y.Width, 5000), &o);
             if (std::count(odaAltYazi().begin(), odaAltYazi().end(), L'\n') != 4 || o.Height > y.Height + 1) uyariOlmaz += " " + std::to_string(e[0]) + "@" + std::to_string(e[2]) + " " + std::to_string((int)o.Height) + ">" + std::to_string((int)y.Height);
-            konusmaGoster(0);
+            odaAcikSatir = 0; // no more than is drawn: the image of the room does not have this size
+            konusma.clear();
+            konusmaKay = konusmaBoy = 0;
+            konusmaKalan = 1;
+            konusmaOlc(konusmaEkran());
             konusmaCiz(g);
             if (konusmaAlt - konusmaUst < 3 * oyazi(16)) uyariOlmaz += " konusma " + std::to_string(e[0]) + "@" + std::to_string(e[2]) + " " + std::to_string(konusmaAlt - konusmaUst);
-            formGec(L"", L"");
+            konusma.clear();
             mesajSil();
             mesajVar = false;
             odaListeSil();
