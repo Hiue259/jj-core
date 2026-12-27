@@ -1697,8 +1697,11 @@ mod tests {
         }
         // one that stays silent ends it, and is not taken for one that has nothing
         for silent in [|_| ("silent", false), |_| ("tip only", false)] { let e = wait_for_commit(&fake_node(silent), &mine, &|_| {}, &rules, patience(20)).unwrap_err(); assert!(e.starts_with("cannot reach node"), "{e}"); }
-        // the time starts anew after each answer: 40 times silent for some milliseconds
-        assert_eq!(wait_for_commit(&fake_node(|tips| if tips > 400 { ("b", false) } else if tips % 10 < 5 { ("silent", false) } else { ("a", true) }), &mine, &|_| {}, &rules, patience(1500)), Ok(()));
+        // the time starts anew after each answer: 40 times silent for some 50 ms, together longer than it may be
+        let silent = |tips| if tips > 400 { ("b", false) } else if tips % 10 < 5 { std::thread::sleep(std::time::Duration::from_millis(5)); ("silent", false) } else { ("a", true) };
+        let begun = std::time::Instant::now();
+        assert_eq!(wait_for_commit(&fake_node(silent), &mine, &|_| {}, &rules, patience(1000)), Ok(()));
+        assert!(begun.elapsed().as_millis() > 1000, "{:?}", begun.elapsed());
     }
     #[test]
     fn only_this_machine_gets_no_plain_http_warning() {
