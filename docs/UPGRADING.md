@@ -145,6 +145,7 @@ If the first one is not a node that you run or trust, change the order.
 On a prober machine of the server scripts: `setup.sh install` with the new program and its checksum, as the first time. It puts the new program and the new unit in place; nothing else runs there that would need a backup. The unit belongs to the program: with the old one `PROBE_OWN` has no effect, and its limit of 64 tasks is too low for a long list
 (`TasksMax` is 200 now). Whoever has a unit of his own changes both there.
 Then `sudo systemctl restart jj-testnet-prober.service`, and look at the first line of its log: `(--own N)` has to be the number that you mean.
+The way back is the same command with the old program and its checksum, and the restart. An older program starts with this unit too: it does not know `--own` and ignores it, and the first line of its log does not have it.
 
 Probers keep a new small file beside the key, `<key file>.state`: the next number and the identities of the entries ([`PROBERS.md`](PROBERS.md)). It holds no secret. Copy it together with the key, while the prober is stopped.
 If the prober does not start and names this file, the file is damaged or belongs to another key: put the right one back, or move it away; without it the prober takes the next number and the identities from the nodes anew.

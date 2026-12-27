@@ -55,7 +55,8 @@ goes on being cut while the own node in use can be measured counts as failed; th
 - Of an answer only the fields that are needed are kept. It may have 1 MB, a file of a site 9 MB, `/probe-list` 3 MB, and `/status` of an own node, `/sites`, `/name-list` and the mail under a tag 32 MB and ten seconds.
 - The `/status` of an entry that is only measured is read up to its identity and no further.
 - Every request has its whole time, whatever the others took. The entries are asked beside each other, so many at once that a round takes no more than half the interval even if each of them takes all its time. More than
-  64 at once it never is: that is enough for 256 entries at 300 s. With more the start says that a round can take longer. The interval begins when the round has ended.
+  64 at once it never is: that is enough for about 190 entries at 300 s, since one entry can take 35 s and three after each other fit into half the interval. With more the log says that a round can take longer.
+  The stamps for what is left at the entries are made before anybody is asked, and their time comes off that half: about a tenth of a second of one processor for each entry. The interval begins when the round has ended.
 
 - **Put a node that you run yourself first.** With two or more of them, put them all in front and say how many (`--own 2`): the program uses the first one that is up to date, asks the others too who
   owns a name and which pages there are, and compares once in a round what they have in the chain. They need the same rules file.
@@ -105,7 +106,7 @@ What the log says:
 | `WARNING: cannot write <file>` | the state file, see above. The prober goes on; after a restart it knows less |
 | `not measured, because an answer was longer, or took longer, than an answer may: <node> <kind>, …` | see "What counts as a failure". All kinds of an entry: already its `/status` |
 | `WARNING: <node> <kind> goes on being cut`, `<node> <kind>: an answer that is cut counts as not measured again` | from the first line to the second one a cut of this kind counts as failed |
-| `WARNING: N entries, and 64 are asked at once at most` | at the start, see above. A longer `--interval` or a shorter list |
+| `WARNING: N entries, and 64 are asked at once at most` | in the first round and then every 20 rounds, see above. A longer `--interval` or a shorter list |
 | `WARNING: none of its own nodes gives the file <hash>` | no `site` in this round. An own node names a page that it does not have, or its line is too slow for it (30 seconds) |
 | `WARNING: none of its own nodes has the mail any more` | an own node had it before the others were asked, and none has it after that. Nobody fails `mail` in this round |
 | `FAILED: <node> <kind>, …` | the results of this round that are failures |

@@ -160,6 +160,8 @@ pub struct Ends { pub first: Duration, pub all: Duration, pub most: usize }
 pub struct Asks { at: Mutex<HashMap<String, SocketAddr>> }
 impl Asks {
     /// Where the names led in the round before is forgotten
+    /// nobody has been asked for anything since `anew`
+    pub fn quiet(&self) -> bool { self.at.lock().unwrap().is_empty() }
     pub fn anew(&self) { self.at.lock().unwrap().clear(); }
     /// a GET, or a POST with a body; the answer's status and the JSON that follows go to `read`
     fn ask<T>(&self, url: &str, path_: &str, body: Option<&Value>, ends: Ends, read: impl FnOnce(u16, Lean<&mut BufReader<&mut Coming>>) -> Option<T>) -> Result<T, No> {

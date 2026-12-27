@@ -51,10 +51,10 @@ fn pause() -> Duration { Duration::from_millis(200) }
 const ABOUT: usize = 64 << 10;
 /// The most entries that are asked at once. Each costs the memory of one answer on its way, about 1 MB (`ask`)
 const WORKERS: usize = 64;
-/// With so many at once all entries are done in half the interval, also if each takes all its time. false: that is more than `WORKERS`
-fn workers(interval: Duration, entries: usize) -> (usize, bool) {
+/// With so many at once all entries are done in what `stamps` leaves of half the interval, also if each takes all its time. false: that is more than `WORKERS`
+fn workers(interval: Duration, stamps: Duration, entries: usize) -> (usize, bool) {
     let worst = ends_of().iter().map(|e| e.all).sum::<Duration>() + ms(1000);
-    match (1..=WORKERS).find(|w| worst * entries.div_ceil(*w) as u32 <= interval / 2 * TIMES as u32) { Some(w) => (w, true), None => (WORKERS, false) }
+    match (1..=WORKERS).find(|w| worst * entries.div_ceil(*w) as u32 <= (interval / 2).saturating_sub(stamps) * TIMES as u32) { Some(w) => (w, true), None => (WORKERS, false) }
 }
 /// `one` for each number below `n`, so many at once; what it gives, in their order
 fn side_by_side<T: Send>(n: usize, workers: usize, one: impl Fn(usize) -> T + Sync) -> Vec<T> {
@@ -174,6 +174,8 @@ struct Prober {
     asks: Asks,
     /// so many entries are asked at once
     workers: usize,
+    /// from the end of a round to the next one, and the round in which it was last said that a round can take longer than half of it
+    interval: Duration, said_long: i64,
     /// the number for the cuts of this entry and kind (`CUT`), and whether it was said that they count as failed
     cuts: HashMap<(String, &'static str), (u32, bool)>,
     pages: HashMap<String, Vec<u8>>, page_order: VecDeque<String>,   // file hash -> content (verified), at most 12
@@ -205,7 +207,7 @@ struct Prober {
 impl Prober {
     fn new(k: Account, nodes: Vec<String>, own: usize, mail_wait: i64) -> Prober {
         let (mail_secret, mail_public) = derive_mailbox(&random32(), 0);            // new on every start, only for probe mails
-        Prober { k, nodes, mail_wait, asks: Asks::default(), workers: WORKERS, cuts: HashMap::new(), pages: HashMap::new(), page_order: VecDeque::new(), mail_secret, mail_public, mail_queue: VecDeque::new(), seq: None, kind: 0, last_page: -1_000_000_000, outbox: Outbox::default(), network: None, fixed: false,
+        Prober { k, nodes, mail_wait, asks: Asks::default(), workers: 1, interval: Duration::from_secs(300), said_long: -1_000_000_000, cuts: HashMap::new(), pages: HashMap::new(), page_order: VecDeque::new(), mail_secret, mail_public, mail_queue: VecDeque::new(), seq: None, kind: 0, last_page: -1_000_000_000, outbox: Outbox::default(), network: None, fixed: false,
             own: own.max(1), fit: HashSet::new(), uses: None, rules: None, rules_of: HashMap::new(), said_late: None, compared: None, numbers: Vec::new(), kept: BTreeMap::new(), file: None, written: String::new(), taken: None, lines: Vec::new(), #[cfg(test)] heard: Vec::new() }
     }
     /// Reads what an earlier run has left there, and keeps it there from now on. With a file that cannot be read nothing begins: what it knew would be lost without a word
@@ -298,9 +300,35 @@ impl Prober {
         let first = l.next()??;
         l.all(|x| x.as_ref() == Some(&first)).then_some(first)
     }
+    /// The stamps of a round, all before anybody is asked: the work for one never runs in the time of a request. One goes with everything that is left at a node: only a network with
+    /// the fee rule looks at it, and whether this is one would be the word of an own node. They do not grow old: what one is made over has no height and no time in it.
+    /// The first is for the mail, the others are for an envelope for each entry
+    fn stamps(&mut self, mut of: Vec<(String, i64, Value)>) -> Vec<Value> {
+        let begin = Instant::now();
+        debug_assert!(self.asks.quiet());
+        let made = side_by_side(of.len(), std::thread::available_parallelism().map_or(1, |n| n.get()), |i| prepare_stamp(&of[i].0, of[i].1));
+        let (n, fits) = workers(self.interval, begin.elapsed(), self.nodes.len());
+        self.workers = n;
+        if !fits && self.kind - self.said_long >= 20 {
+            self.said_long = self.kind;
+            self.lines.push(format!("WARNING: {} entries, and {} are asked at once at most. The stamps of this round took {} s: if many entries take all their time, it takes longer than half the interval", self.nodes.len(), n, begin.elapsed().as_secs()));
+        }
+        for (x, stamp) in of.iter_mut().zip(made) { x.2["damga"] = json!(stamp); }
+        of.into_iter().map(|x| x.2).collect()
+    }
     fn one_kind(&mut self) {
         self.asks.anew();
         let (own, nodes) = (self.own, self.nodes.clone());
+        let (text, tag) = (random_hex(12), random_hex(12));
+        let Some(envelope) = write_mail(&self.k, &self.mail_public, "deneme", &text, now_()) else { self.lines.push("WARNING: no mail can be written: this round is not made".into()); return self.say() };
+        let mut to_leave = vec![(mail_stamp_text(&tag, &envelope), STAMPS.1, json!({ "etiket": tag, "zarf": envelope }))];
+        for _ in &nodes {
+            let (tag, r) = (random_hex(12), [random32(), random32()].concat());
+            let envelope = json!({ "icerik": base64_encode(&r[..48]) });
+            to_leave.push((message_stamp_text(&tag, &envelope), STAMPS.0, json!({ "etiket": tag, "zarf": envelope })));
+        }
+        let mut to_leave = self.stamps(to_leave);
+        let new_mail = to_leave.remove(0);
         let [about, there, back, proof, letter, owner] = ends_of();
         // of an entry whose word about itself was cut nothing is measured
         let (mut states, mut cut): (HashMap<String, Value>, HashSet<String>) = Default::default();
@@ -372,11 +400,7 @@ impl Prober {
         }
         // ---- mail: leave one at an own node, which passes it on; ask all nodes for the one left mail_wait rounds ago. Whether they should have it, an own node says too
         if let Some(target) = ready.first() {
-            let (text, tag) = (random_hex(12), random_hex(12));
-            if let Some(envelope) = write_mail(&self.k, &self.mail_public, "deneme", &text, now_()) {
-                let g = json!({ "etiket": tag, "zarf": envelope, "damga": prepare_stamp(&mail_stamp_text(&tag, &envelope), STAMPS.1) });
-                if self.asks.post(target, "/mail", &g, short(4000), &DONE).map_or(false, |x| x.1["tamam"] == true) { self.mail_queue.push_back(Pending { kind: self.kind, tag, text }); }
-            }
+            if self.asks.post(target, "/mail", &new_mail, short(4000), &DONE).map_or(false, |x| x.1["tamam"] == true) { self.mail_queue.push_back(Pending { kind: self.kind, tag, text }); }
         }
         // one in a round: a record has one mail result for each node
         let mail = if self.mail_queue.front().map_or(false, |m| self.kind - m.kind >= self.mail_wait) { self.mail_queue.pop_front() } else { None };
@@ -390,21 +414,16 @@ impl Prober {
             if correct.is_none() { self.lines.push(format!("WARNING: its own nodes do not name the same owner for {}.jj, or none: no name is asked for in this round", name)); }
             right = correct.map(|c| (path_, c));
         }
-        // ---- now every entry is asked, several at once and each one thing after the other. A stamp goes with everything that is left there: only a network with the fee rule looks at it,
-        // and whether this is one would be the word of an own node
+        // ---- now every entry is asked, several at once and each one thing after the other
         let (asks, secret) = (&self.asks, &self.mail_secret);
         let page = page.and_then(|h| Some((self.pages.get(&h)?, h)));
         // all mail under the tag comes in one answer, the oldest first; the reading ends with this one
         let has_mail = |url: &str| mail.as_ref().map(|m| asks.each(url, &format!("/mail/{}", m.tag), letter, &MAIL, |x| open_mail(&x["zarf"], secret).map_or(false, |a| a.text == m.text)).map_or_else(No::result, Some));
-        let message = |url: &str| {
-            let (tag, r) = (random_hex(12), [random32(), random32()].concat());
-            let content = base64_encode(&r[..48]);
-            let mut g = json!({ "etiket": tag, "zarf": { "icerik": content } });
-            g["damga"] = json!(prepare_stamp(&message_stamp_text(&tag, &g["zarf"]), STAMPS.0));
-            match asks.post(url, "/envelope", &g, there, &DONE) {
+        let message = |url: &str, g: &Value| {
+            match asks.post(url, "/envelope", g, there, &DONE) {
                 Ok(x) if x.1["tamam"] == true => {
                     std::thread::sleep(pause());
-                    asks.each(url, &format!("/envelope/{}", tag), back, &ENVELOPE, |z| z["icerik"] == content.as_str()).map_or_else(No::result, Some)
+                    asks.each(url, &format!("/envelope/{}", g["etiket"].as_str().unwrap_or("")), back, &ENVELOPE, |z| z["icerik"] == g["zarf"]["icerik"]).map_or_else(No::result, Some)
                 }
                 Ok(_) => Some(false),
                 Err(e) => e.result(),
@@ -421,7 +440,7 @@ impl Prober {
                 asks.get(url, &format!("/site-proof/{}?salt={}", hash_, salt), proof, &PROOF).map_or_else(No::result, |c| Some(expected.is_some() && c["kanit"].as_str() == expected.as_deref()))
             };
             let of_name = |(path_, correct): &(String, String)| asks.get(url, path_, owner, &OWNER).map_or_else(No::result, |c| Some(c["sahip"].as_str() == Some(correct.as_str())));
-            [Some(message(url)), page.as_ref().map(of_page), has_mail(url), right.as_ref().map(of_name)]
+            [Some(message(url, &to_leave[i])), page.as_ref().map(of_page), has_mail(url), right.as_ref().map(of_name)]
         });
         // ---- mail: whether the others should have it, an own node says too. What came in between could have changed the answers: a failure needs an own node that still has it
         let has: Vec<Option<bool>> = showed.iter().filter_map(|s| s[2]).collect();
@@ -574,11 +593,9 @@ pub fn run(o: HashMap<String, String>) {
     let interval = Duration::from_millis((number("interval", DEFAULT_INTERVAL) * 1000.0) as u64);
     let own = own_count(o.get("own"), nodes.len()).unwrap_or_else(|e| { eprintln!("ERROR: {}", e); std::process::exit(1) });
     let mut d = Prober::new(k, nodes.clone(), own, number("mail-wait", 4.0) as i64);
-    let fits;
-    (d.workers, fits) = workers(interval, nodes.len());
+    d.interval = interval;
     if let Err(e) = d.keeps(state_file(Path::new(&path_))) { eprintln!("ERROR: {}", e); std::process::exit(1); }
     println!("{} prober started, address {} nodes {}, its own: {} (--own {}); the other {} are only measured", clock(), &d.k.address[24..36], nodes.len(), nodes[..own].join(", "), own, nodes.len() - own);
-    if !fits { d.lines.push(format!("WARNING: {} entries, and {} are asked at once at most: if many of them take all their time, a round takes longer than half the interval", nodes.len(), d.workers)); }
     d.say();
     loop { d.one_kind(); d.kind += 1; d.wait(interval); }
 }
@@ -1042,13 +1059,14 @@ mod tests {
     #[test]
     fn a_request_has_its_time_whatever_the_others_took() {
         let s = Duration::from_secs;
-        assert_eq!([(300, 1), (300, 4), (300, 26), (300, 256), (300, 257), (900, 50)].map(|(i, n)| workers(s(i), n)), [(1, true), (1, true), (7, true), (64, true), (64, false), (5, true)]);
+        assert_eq!([(300, 0, 1), (300, 0, 4), (300, 0, 26), (300, 3, 26), (300, 60, 26), (300, 0, 256), (300, 0, 257), (300, 28, 256), (300, 28, 192), (300, 200, 1), (900, 0, 50)].map(|(i, t, n)| workers(s(i), s(t), n)),
+            [(1, true), (1, true), (7, true), (7, true), (13, true), (64, true), (64, false), (64, false), (64, true), (64, false), (5, true)]);
         let own = Stub::new(100, 0);
         let others: Vec<Stub> = (0..25).map(|_| Stub::new(100, 0).friend(&own)).collect();
         for n in &others[3..7] { n.is(|s| s.hangs = Some("/site-proof/")); }
         others[7].is(|s| s.slow = 1200 * TIMES);
         let mut d = prober(&std::iter::once(&own).chain(&others).collect::<Vec<_>>(), 1);
-        (d.mail_wait, d.kind, d.workers) = (1, 1, workers(s(300), 26).0);
+        (d.mail_wait, d.kind) = (1, 1);
         for round in 0..2 {
             let begin = Instant::now();
             assert_eq!(next_round(&mut d), [""; 0]);
@@ -1059,14 +1077,32 @@ mod tests {
             for (i, n) in others.iter().enumerate() { assert_eq!(["mesaj", "site", "mail", "isim"].map(|w| says(&t[0], n, w)), [Some(true), Some(!(3..7).contains(&i)), (round > 0).then_some(true), Some(true)], "round {round}, {i}"); }
         }
     }
+    /// The time of the stamps is a part of the round, and a line says when a round can take longer than half the interval
+    #[test]
+    fn the_stamps_of_a_round_are_counted() {
+        let own = Stub::new(100, 0);
+        let mut d = prober(&[&own], 1);
+        let mut said = |interval: Duration, kind: i64| { (d.interval, d.kind) = (interval, kind); let l = next_round(&mut d); l.iter().any(|l| l.starts_with("WARNING: 1 entries, and 64 are asked at once at most")) };
+        let s = Duration::from_secs;
+        assert_eq!([(300, 1), (1, 2), (1, 3), (1, 21), (1, 22), (300, 50)].map(|(i, k)| said(s(i), k)), [false, true, false, false, true, false]);
+        // half the interval is enough for the requests, and a thousandth of a second is left
+        d.interval = (ends_of().iter().map(|e| e.all).sum::<Duration>() + ms(1000)) / TIMES as u32 * 2 + Duration::from_millis(2);
+        d.asks.anew();
+        let of = |bits: i64| vec![("x".to_string(), bits, json!({}))];
+        let l = d.stamps(of(18));
+        assert!(crate::services::stamp_ok("x", l[0].get("damga"), 18));
+        assert_eq!(d.workers, WORKERS, "with the stamp it is too much");
+    }
     #[test]
     fn many_long_answers_at_once_have_a_limit_in_memory() {
         let own = Stub::new(100, 0);
         let others: Vec<Stub> = (0..WORKERS).map(|_| Stub::new(100, 0).friend(&own)).collect();
         for n in &others { n.is(|s| s.one_long = Some(("/mail/", "[{\"zarf\":{\"icerik\":\"", b'a'))); }
         let mut d = prober(&std::iter::once(&own).chain(&others).collect::<Vec<_>>(), 1);
-        (d.mail_wait, d.kind) = (1, 1);
+        // so short that all are asked at once
+        (d.mail_wait, d.kind, d.interval) = (1, 1, Duration::from_secs(80));
         next_round(&mut d);
+        assert_eq!(d.workers, WORKERS);
         own.is(|s| s.mined = 1);
         let (_, _, held) = watched("many long answers", d);
         println!("held by {WORKERS} at once: {held}");
