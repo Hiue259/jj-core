@@ -168,6 +168,13 @@ jobs:
           PYTHONUTF8: "1"
         run: python tests/picture_trials.py "$(ls dist/jjnet-*.exe)" --mouse --language ${{ matrix.language }}
 
+      - name: The lines of the icon
+        if: ${{ !cancelled() }} # what is red above says nothing about these
+        shell: bash
+        env:
+          PYTHONUTF8: "1"
+        run: python tests/icon_trials.py "$(ls dist/jjnet-*.exe)" --mouse --language ${{ matrix.language }}
+
       # the screen at each red step, and what the picture and the nodes wrote
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()

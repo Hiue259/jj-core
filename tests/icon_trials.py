@@ -3,15 +3,25 @@
 What it proves, with the finished file and the mouse:
 - "Smaller" and "Larger" change the picture by the same step, down to the smallest size and up to more than its own, and its middle stays where it is; the size is kept;
 - the picture is dragged with the mouse, its place is kept, and a new start finds it there with its size. "Fit to the wallpaper" puts both back;
-- "Always on top" does so, is kept, and is taken back;
+- "Always on top" does so, is kept, and is taken back; and each window that a line opens then, see KNOWN;
 - "Open the log" and "Open the node's log" open the file in Notepad, and what stands there is what the program wrote;
 - "Network status" says the block of the node, and the version of the program as `jjnet --version` does; without a node it says that none can be reached.
 KNOWN is a fault of the program that this trial found on 27.12.2026: with "Always on top" the picture comes to lie over the program's own windows. Each line of the icon and of the menu ends with
-putting the picture on top again (window.h, menuYap), also above the window that the line has just opened. The window of the icon, once that line is pressed, and the one of the network opened from
-it have the picture in front of their buttons then. Esc closes both, and one that is opened again by a click on the icon is above the picture. It is a warning beside each run and not red. When it
-does not occur the run says "mended", and KNOWN has to be taken out.
+putting the picture on top again (window.h, menuYap), also above the window that the line has just opened. On the runners' screen of 1024x768, the same in both languages:
+  window                                   lies            what the mouse does not meet                                 a click on its free ground    Esc
+  of the icon, a setting pressed           UNDER           6 of 15 lines: wallet, messages, mail, start with Windows,   does not lift it              closes it
+                                                           open the log, close
+  of the network, from the icon or menu    UNDER           "OK"                                                         lifts it above the picture    closes it
+  for a new wallet, from the icon          UNDER           "New wallet" and "I have 24 words"                           lifts it                      closes it
+  desk for swaps, from the icon            UNDER           "My swaps", now and then: the picture moves                  lifts it                      closes it
+  of the network, by a click on the JJ     above           nothing: it meets all                                        -                             closes it
+  the question before closing              above           nothing                                                      -                             closes it
+  a room, from the icon                    above           nothing: the picture is hidden                               -                             not tried
+A second click on the icon closes the icon's window, a third opens it above the picture. What is under the picture is a warning beside each run and not red; any other window there is. When one of them is
+no longer under it the run says "mended", and it has to be taken out of KNOWN. Which buttons are met is written into the log and decides nothing for these: it depends on the screen, for the window of
+the icon stands where the mouse is and the picture in the middle.
 What it does not prove:
-- which other windows lie under the picture then: the desk and the one for a new wallet are opened by such lines too, and are not tried;
+- the same with the lines of the menu, but for the network; and with the box that says that Windows refuses the start with it;
 - the largest size (5.0): it is made larger until it is above 1, no further;
 - that the picture is drawn well at another size, or lies exactly on a shape in a wallpaper: the runners have none of ours;
 - the wheel of the mouse on the picture, which changes its size too;
@@ -22,6 +32,8 @@ Like picture_trials.py, whose hands and eyes it uses, it runs only on a computer
 import ctypes
 import ctypes.wintypes as w
 import json
+import os
+import pathlib
 import re
 import subprocess
 import sys
@@ -35,6 +47,16 @@ STEP, LEAST = 1.3, 180  # window.h: menuYap, OL_EN_AZ
 ON_TOP, FIT, LARGER, SMALLER, STATE, LOG, NODE_LOG = (t.ICON + n for n in (2, 3, 4, 5, 8, 11, 12))
 user.GetWindow.restype, user.GetWindow.argtypes = w.HWND, [w.HWND, w.UINT]
 user.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
+
+
+def shots():
+    """in a folder of its own: in the same job picture_trials.py has photos with the same names"""
+    out = pathlib.Path(os.environ['RUNNER_TEMP']) / 'shots' / 'icon'
+    out.mkdir(parents=True, exist_ok=True)
+    return out
+
+
+t.shots = shots
 
 
 def kept():
