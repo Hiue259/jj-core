@@ -98,6 +98,7 @@ static const struct { const wchar_t *tr, *en; } DIL_GENIS[] = {
   { L"JJ'lerin burada durur; kazılan her blokta payın bu cüzdana yazılır.", L"Your JJ are kept here; your share of every mined block goes to this wallet." },
   { L"Hesapların", L"Your accounts" },
   { L"Kime (isim ya da jj1 adres)", L"To (a name or a jj1 address)" },
+  { L"Kime", L"To" },
   { L"Miktar (JJ)", L"Amount (JJ)" },
   { L"Gönder", L"Send" },
   { L"Bakiye", L"Balance" },

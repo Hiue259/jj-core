@@ -4075,6 +4075,7 @@ static int kendiniDene(const std::wstring& yol) {
         // those whose signature does not hold
         odaSatirAc(2);
         yaz(L"x");
+        bak("messages: beside a conversation the recipient is shown, not asked for", !wcscmp(odaAlanEtiketi(0), D(L"Kime")));
         bak("messages: where nobody signed nothing can be written", form("", "") && kilit(0) && kilit(1) && konusmaAcik());
         // another room, and back
         odaSatirAc(satir(ayse));
@@ -4109,12 +4110,46 @@ static int kendiniDene(const std::wstring& yol) {
         isVer(1, "msg-send", 0, {V1, L"q", L""});
         odaSatirAc(satir(ayse));
         isBit(1, "msg-send", 0, L"");
+        const bool ayri = !isBirak(1, "msg-send");
         odaSatirAc(-1);
-        bak("messages: nor in the form of another conversation", !odaSatirlar[satir(veli)].taslak && odaSatirlar[satir(ayse)].taslak && !formlar.count(V1));
+        bak("messages: nor in the form of another conversation", ayri && !odaSatirlar[satir(veli)].taslak && odaSatirlar[satir(ayse)].taslak && !formlar.count(V1));
+        odaSatirAc(satir(veli));
+        yaz(L"yolda");
+        isVer(1, "msg-send", 0, {V1, L"yolda", L""});
+        odaSatirAc(satir(ayse));
+        taslakAl();
+        DestroyWindow(ozPencere);
+        const bool yolda = formlar.count(V1) && formlar[V1].metin == L"yolda";
+        isBit(1, "msg-send", 0, L"");
+        taslakVerilen(1);
+        bak("messages: nor in one that was not open when the room was left", yolda && !formlar.count(V1));
+        ac(1);
+        odaListeKur("msg-read", uc, yer);
+        // it was written for this account
+        odaSatirAc(satir(veli));
+        SetWindowTextW(ozHesap, L"2");
+        hesapNo();
+        taslakAl();
+        DestroyWindow(ozPencere);
+        seciliHesap = 0;
+        ac(1);
+        bak("messages: the room goes back to the account that the waiting texts were written for, whatever conversation was open", hesapNo() == 2 && !konusmaAcik() && form("mehmet", "") && odaSatirlar.size() == 1);
+        SetWindowTextW(ozHesap, L"0");
+        hesapNo();
+        hesapOnce = -1;
+        odaDurumYazi.clear();
+        odaListeKur("msg-read", uc, yer);
         // something new is there
-        odaSatirAc(0);
+        odaSatirAc(satir(ayse));
+        taslakAl();
+        DestroyWindow(ozPencere);
+        odaKutuIste = 1;
+        ac(1);
+        bak("messages: a notice leads to the list, not to the conversation that was open", odaSekme == 1 && !konusmaAcik() && odaForm.empty() && odaSatirlar.size() == 1 && odaSatirlar[0].taslak);
+        odaListeKur("msg-read", uc, yer);
+        odaSatirAc(satir(ayse));
         odaKutuBasa();
-        bak("messages: something new is there: the list of before goes, what was written stays", !mesajVar && mesajlar.l.empty() && odaSekme == 1 && !konusmaAcik() && odaSatirlar.size() == 1 && odaSatirlar[0].taslak && odaYazili());
+        bak("messages: something new is there: the list of before goes, what was written stays", !mesajVar && mesajlar.l.empty() && odaSekme == 1 && !konusmaAcik() && odaSatirlar.size() == 1 && odaSatirlar[0].taslak && odaYazili() && odaForm.empty() && form("mehmet", ""));
         odaListeKur("msg-read", uc, yer);
         odaSatirAc(satir(ayse));
         SendMessageW(ozAlan[1], EM_SETSEL, 0, -1);
@@ -4125,9 +4160,13 @@ static int kendiniDene(const std::wstring& yol) {
         odaSatirAc(satir(ayse));
         yaz(L"gizli");
         odaSatirAc(satir(veli));
+        yaz(L"gitti");
+        isVer(1, "msg-send", 0, {V1, L"gitti", L""});
+        isBit(1, "msg-send", 0, L"");
         DestroyWindow(ozPencere);
+        const bool silindi = formlar.empty() && std::none_of(odaIsler[1].begin(), odaIsler[1].end(), [](const OdaIs& s) { return !s.form.empty(); });
         ac(1);
-        bak("messages: the room is closed: no text is kept", !odadaBekler(1) && yaziHepsi().empty() && formlar.empty() && odaForm.empty() && form("", "") && odaSatirlar.empty());
+        bak("messages: the room is closed: no text is kept", silindi && !odadaBekler(1) && yaziHepsi().empty() && formlar.empty() && odaForm.empty() && form("", "") && odaSatirlar.empty());
         odaListeKur("msg-read", uc, yer);
         odaKutuBasa();
         bak("messages: something new is there and nothing was written: the box is empty", odaSatirlar.empty() && !odaYazili() && (GetWindowLongW(ozCikti, GWL_STYLE) & WS_VISIBLE));

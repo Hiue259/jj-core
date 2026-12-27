@@ -86,8 +86,7 @@ static void formGec(const std::wstring& yeni, const std::wstring& ad) { // the o
     odaFormAd = f.ad;
     formKuruluyor = true;
     SetWindowTextW(ozAlan[0], yeni.empty() ? f.kime.c_str() : yeni == FORM_YOK ? L"" : yeni.c_str());
-    SetWindowTextW(ozAlan[1], f.metin.c_str());
-    for (int i = 0; i < 2; i++) SendMessageW(ozAlan[i], EM_EMPTYUNDOBUFFER, 0, 0); // undo brings back nothing of another one
+    SetWindowTextW(ozAlan[1], f.metin.c_str()); // Windows forgets with it what undo could bring back
     SendMessageW(ozAlan[1], EM_SETSEL, 0x7FFFFFFF, 0x7FFFFFFF); // to go on writing
     formKuruluyor = false;
     for (int i = 0; i < 2; i++) isAlan(1, i, alanHam(ozAlan[i]), -1);

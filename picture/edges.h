@@ -25,8 +25,8 @@ static void taslakVerilen(int renk) { // what was given to a job, and is done, d
     if (y[i] == IS_BITTI) t.alan[i].clear();
     t.var |= !t.alan[i].empty(); // of one that still runs: it may come back
   }
-  if (!t.var) t = OdaTaslak{};
   if (renk == 1) formVerilen();
+  if (!t.var && (renk != 1 || !formYazili())) t = OdaTaslak{};
 }
 static void isGeriKoy(int renk, const std::optional<OdaIs>& eski, int no) { // the user said no: it is again as it was, done, if no other one began meanwhile and the text is still the same. no: the room of the press
   if (!eski || std::any_of(odaIsler[renk].begin(), odaIsler[renk].end(), [&](const OdaIs& s) { return s.komut == eski->komut; })) return;
@@ -58,12 +58,7 @@ static void taslakAl() { // the room is left for another one
 static bool taslakKoy() { // a room is made: what waited there stands in it again
   taslakOdak = -1;
   OdaTaslak t = std::exchange(odaTaslak[ozRenk], OdaTaslak{});
-  if (ozRenk == 1 && !odaForm.empty() && t.alan[1].empty()) { // nothing was written in that conversation: the room opens with its list
-    odaForm.clear();
-    if (const auto f = formlar.extract(L""); !f.empty()) t.alan = {f.mapped().kime, f.mapped().metin, L""};
-    t.var = !t.alan[0].empty() || !t.alan[1].empty();
-    t.odak = -1;
-  }
+  t.var |= ozRenk == 1 && formYazili(); // also if nothing was written in the conversation that was open
   const bool kutu = std::exchange(odaKutuIste, -1) == ozRenk;
   for (int i = 0; i < 3; i++)
     isAlan(ozRenk, i, t.alan[i], -1); // where the field is empty by now, what is written there is a new text, also when it is the same one

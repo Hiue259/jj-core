@@ -31,7 +31,9 @@ static float isiklilik(float r, float g, float b) {
   };
   return 0.2126f * d(r) + 0.7152f * d(g) + 0.0722f * d(b);
 }
+static bool alanYazilir(int i);
 static const wchar_t* odaAlanEtiketi(int i) {
+  if (ozRenk == 1 && !i && !alanYazilir(0)) return D(L"Kime"); // it is shown there, not asked for
   const Ozellik& o = OZELLIK[ozRenk];
   const char* k = o.komut[odaSekme] ? o.komut[odaSekme] : "";
   if (!strcmp(k, "name-transfer") && i == 1) return D(L"Kime (isim ya da jj1 adres)");
@@ -3282,7 +3284,7 @@ static std::wstring denemeArada; // check build: stands in the last field when t
 static std::wstring denemeSonra; // check build: beside the row that was clicked this text is written, and the button is pressed so many times
 static int denemeSonraBas = 0;
 static std::wstring denemeSonraAlici; // check build: this is put into the field of the recipient, which nobody can type there
-static bool denemeSonraGeri = false; // check build: back to the list first
+static int denemeSonraGeri = 0; // check build: back to the list, 1: before it, 2: after the text was written
 static int denemeOda = -1; // check build: this room is opened while the wallet works for another one
 static int ozellikDene(int renk, const std::wstring& png,
                        int bekle) { // check build: opens the room, after "bekle" ms writes stage and fields into one image (transparent places grey)
@@ -3441,11 +3443,12 @@ static int ozellikDene(int renk, const std::wstring& png,
       Sleep(2);
     }
   }
-  if (denemeSonraBas && ozPencere) {
+  if ((denemeSonraBas || denemeSonraGeri) && ozPencere) {
     if (odaSekme) odaSekmeSec(0);
-    if (denemeSonraGeri) odaSatirAc(-1);
+    if (denemeSonraGeri == 1) odaSatirAc(-1);
     if (!denemeSonra.empty() && ozAlan[1]) SetWindowTextW(ozAlan[1], denemeSonra.c_str());
     if (!denemeSonraAlici.empty() && ozAlan[0]) SetWindowTextW(ozAlan[0], denemeSonraAlici.c_str());
+    if (denemeSonraGeri == 2) odaSatirAc(-1);
     for (int k = 0; k < denemeSonraBas && ozPencere; k++) {
       SetWindowTextW(ozParola, denemeParola.c_str());
       tusaBas(ozAna);
