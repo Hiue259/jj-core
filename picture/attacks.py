@@ -1995,7 +1995,7 @@ def alive(pid):
 
 
 def session():
-    """messages that stay open: a stand-in for the wallet program, an opener that starts a second process and ends. PROTOCOL.md has these lines from the pull request on that brings them into the wallet program"""
+    """messages that stay open: a stand-in for the wallet program, an opener that starts a second process and ends. The lines are those of PROTOCOL.md (A session)"""
     make_wallet()
     py, cmd, pids, heard = work / 'opener.py', work / 'opener.cmd', work / 'pids.txt', work / 'heard.txt'
     py.write_text(f"""import json, os, subprocess, sys, time
