@@ -18,6 +18,7 @@
 //!        [--rules-hash <sha256>] (joining: take exactly the rules file with this hash from a peer, rules.rs; else rules.json must
 //!        be in the data directory; --block-time makes the rules of a NEW chain from the options)
 //!        [--mine-alone 1] (mines also on an old chain of which no peer has said that it knows it: `Node::hold`; off by default)
+//!        [--offers 0] (carries no offers and no takes, node/offers.rs; blocks with swaps are taken like by any other node)
 //!        [--join <name>] (join.rs: a network in the list built into the program: its rules hash and seeds; the first start needs a signed
 //!        checkpoint) [--checkpoint-file <file>] (a newer signed checkpoint) [--trust-peers-from-genesis] (start there without one)
 //!        [--check-entry 1] (a folder that somebody else made: the checks of a first start count although it brings a chain, and what its files decide about where it begins does not: checkpoint and fromGenesis in join.json, the decision in finality-halt.json; it starts only if the folder is as its user was shown it, `jjnet folder-yes`)
@@ -839,6 +840,8 @@ struct Node {
     stopping: bool,
     /// the height each peer last named, and when (only for the live page: nobody checks it)
     peer_heights: Arc<Mutex<HashMap<String, (i64, Instant)>>>,
+    /// does this node carry offers (`--offers`), and which peers do
+    carries_offers: bool, boards: offers::Boards,
     /// blocks of the chain that are not in the chain file yet, by hash (`store_blocks`)
     unsaved: crate::appends::Waiting,
     /// where the contents of the blocks are (blocks.rs); None without a data directory: then the chain holds them in memory
@@ -899,7 +902,7 @@ impl Node {
     fn broadcast(&self, path_: &str, mut body: Value, except: Option<&str>) {
         body["kimden"] = self.self_addr.clone().into();
         for peer in self.peers.lock().unwrap().iter() {
-            if Some(peer.as_str()) == except { continue; }
+            if Some(peer.as_str()) == except || (matches!(path_, "/offer" | "/take") && !self.boards.carries(peer)) { continue; }
             let (u, g) = (format!("{}{}", peer, path_), body.to_string());
             if path_ == "/take" { std::thread::spawn(move || offers::send_word(|| peer_http("POST", &u, Some(&g), 2000).map(|(code, _)| code), &offers::AGAIN)); continue; }
             if path_ != "/block" { std::thread::spawn(move || { peer_http("POST", &u, Some(&g), 2000); }); continue; }
@@ -2033,6 +2036,7 @@ impl Node {
             (_, "/tip") => {
                 let mut t = json!({ "tepe": self.z.tip, "yukseklik": height_ });
                 if let Some(f) = crate::final_claims::own_final(&self.z) { t["final"] = json!({ "height": f.height, "hash": f.hash }); }          // without v2 data the answer is unchanged
+                if !self.carries_offers { t["offers"] = false.into(); }          // only then: a peer sends none here, and asks for none
                 j(200, t)
             }
             (_, "/rules") => j(200, self.rules.clone()),
@@ -2071,6 +2075,7 @@ impl Node {
                 disk.extend(self.store.as_ref().and_then(|s| s.status()));
                 if !disk.is_empty() { st["diskWarnings"] = json!(disk); }          // only while a file cannot be written, or a stored block not read back
                 st["mining"] = self.mining.into();
+                st["offers"] = self.carries_offers.into();
                 if let Some(t) = self.mining_held() { st["miningHeld"] = t.into(); let (n, a) = self.asked(); st["miningHeldAsked"] = json!({ "asked": n, "answered": a }); }          // only while a miner of this node has to wait, and since when
                 st["version"] = crate::version::PROGRAM.into();
                 st["peerVersionClaims"] = crate::version::PEERS.lock().unwrap().of(&self.peers.lock().unwrap());          // what they say, not checked
@@ -2853,7 +2858,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
     let mut d = Node { z: Chain::new_(config), name, self_addr: self_addr.clone(), port, peers: common_peers.clone(), candidates: candidates.clone(), rules, difficulty, data,
         peer_set: peer_set.clone(), tip_seen: (String::new(), Instant::now()), stall_warn_ms, peer_warnings: Vec::new(), rule_notes: Arc::new(Mutex::new(crate::rules::Notes::default())), final_claims: crate::final_claims::Claims::new(((5.0 * block_time_ms) as i64).max(10_000)), ignored_notes: VecDeque::new(), start_warned: None, stored_halt: None, verified: None, resync_last: None, rules_on_disk: false, sync_floor: HashMap::new(), finality_on: o.get("finality").map(|k| k != "0").unwrap_or(true), finality_min, identity, reward, faucet: o.get("faucet").map(|k| k != "0").unwrap_or(false),
         sigs: HashMap::new(), early: Default::default(), member_sets: HashMap::new(), sig_order: VecDeque::new(), signed_by_me: HashMap::new(), clock, clock_offset, mined: 0,
-        envelopes: HashMap::new(), envelope_seen: HashSet::new(), mailboxes: BTreeMap::new(), mails: HashMap::new(), mail_seen: HashSet::new(), mail_bytes: 0, offers: Default::default(), takes: Default::default(), orphans: Default::default(),
+        envelopes: HashMap::new(), envelope_seen: HashSet::new(), mailboxes: BTreeMap::new(), mails: HashMap::new(), mail_seen: HashSet::new(), mail_bytes: 0, carries_offers: offers::carried(&o), boards: Default::default(), offers: Default::default(), takes: Default::default(), orphans: Default::default(),
         sites: BTreeMap::new(), memory_files: HashMap::new(), pending_files: HashMap::new(), site_request: 0, request_plain: false, file_hold: number("file-hold", 900) * 1000, binds: BTreeMap::new(), bridge_on: bridge.open_(), bind_tombs: BTreeMap::new(), bind_signed_tombs: BTreeMap::new(), bind_pending_tombs: BTreeMap::new(), bind_fail_limit: (number("bind-fail-limit", BIND_FAIL_LIMIT as i64).max(1)) as u32, bind_max_age: if o.contains_key("bind-max-age") { number("bind-max-age", 0).max(0) * 86_400_000 } else { BIND_MAX_AGE_MS }, gateway_requests: Vec::new(), gateway_key: gateway_key.clone(), gateway_wait: number("gateway-wait", 120) * 1000, mining_jobs: HashMap::new(), mining_last: HashMap::new(), mining_counter: 0, main_: main_.clone(), busy: Arc::new(AtomicBool::new(false)), fetching: Default::default(), busy_public: Arc::new(AtomicBool::new(false)), rx_window: (Instant::now(), 0), request_from: None, rx_penalty: HashMap::new(), rx_good: HashSet::new(),
         vote_log: VoteLog::open(None, "", "0", false).0, file_high: 0, sync_gate: SyncGate::default(), catching_up: false, stopping: false, withheld_logged: None, height_logged: None, held: Held::default(), halted: None, seen_votes: VoteMemory::default(), known_voters: (String::new(), HashSet::new()), warned_no_finality: false, left_branch: None, test_network: false, start_time: None, mining: false, peer_heights: Default::default(), appends: Default::default(), unsaved: Default::default(), store: None, totals: Default::default(), loaded_votes: Default::default() };
     d.open_store();
@@ -3000,7 +3005,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
     // threads polling peers: tip (catches missed broadcasts and late joining), finality votes, clock, missing sites and mailboxes, discovery
     {
         let (main1, peers1, busy1, root1, set1, fetching1) = (main_.clone(), common_peers.clone(), d.busy.clone(), d.z.root.clone(), peer_set.clone(), d.fetching.clone());
-        let (self_addr1, name1, heights1) = (self_addr.clone(), d.name.clone(), d.peer_heights.clone());
+        let (self_addr1, name1, heights1, boards1) = (self_addr.clone(), d.name.clone(), d.peer_heights.clone(), d.boards.clone());
         let v2_set = d.z.config.finality_v2_height.is_some();
         if v2_set { resync_run::start(main_.clone(), peer_set.clone(), d.busy.clone(), chain_file.clone(), d.store.clone()); }
         // a node of another network cannot be a peer: every peer in the list (including those given with --peers) is polled now and then; if the network name in its rules
@@ -3059,6 +3064,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                     let id = crate::p2p::context().and_then(|c| c.pins.lock().unwrap().pinned_id(&peer).map(String::from));
                     let _ = main1.send(Event::FinalClaim { peer: peer.clone(), id, claim: answer.as_ref().and_then(crate::final_claims::parse) });
                 }
+                if let Some(t) = &answer { boards1.heard(&peer, t, &list); }
                 if let Some(h) = answer.as_ref().and_then(height_of) { heights1.lock().unwrap().insert(peer.clone(), (h, Instant::now())); }
                 // the other direction: the peer lacks blocks of ours, and may not be able to fetch them
                 let mine = make_request(&main1, "GET", "/tip", Vec::new()).and_then(|r| serde_json::from_slice::<Value>(&r.body).ok()).unwrap_or(Value::Null);
@@ -3125,9 +3131,9 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
         let (main3, peers3) = (main_.clone(), common_peers.clone());
         let first_measure = clock_ok;
         std::thread::spawn(move || { let mut measured = first_measure; loop { std::thread::sleep(Duration::from_secs(if measured { 20 } else { 1 })); let l = peers3.lock().unwrap().clone(); if l.is_empty() { continue; } if let Some(y) = clock_measure(&l) { measured = true; let _ = main3.send(Event::Clock(y.0, y.1)); } } });
-        offers::follow_takes(main_.clone(), common_peers.clone(), Duration::from_secs(number("peer-interval", 20).max(1) as u64));
+        if d.carries_offers { offers::follow_takes(main_.clone(), common_peers.clone(), d.boards.clone(), Duration::from_secs(number("peer-interval", 20).max(1) as u64)); }
         // fill in missing pages and mailboxes from peers: a node that joined late or was down catches up this way
-        let (main4, peers4, interval, rpc4) = (main_.clone(), common_peers.clone(), number("peer-interval", 20).max(1) as u64, bridge.clone());
+        let (main4, peers4, interval, rpc4, boards4) = (main_.clone(), common_peers.clone(), number("peer-interval", 20).max(1) as u64, bridge.clone(), d.carries_offers.then(|| d.boards.clone()));
         std::thread::spawn(move || {
             let mut r = Rng::new_();
             // mail reconciliation memory: this bucket of this peer was checked in this state (not asked again until it changes); records that could not be stored are not requested again
@@ -3175,7 +3181,7 @@ pub fn run_with(mut o: HashMap<String, String>, trust: &crate::join::Trust) {
                     }
                 }
                 let own = |m: &str, p: &str, b: Vec<u8>| make_request(&main4, m, p, b).and_then(|y| serde_json::from_slice(&y.body).ok());
-                offers::catch_up(&peer, &mut boards, &own);
+                if let Some(peer) = boards4.as_ref().and_then(|b| b.pick(&peers4, &mut r)) { offers::catch_up(&peer, &mut boards, &own); }
                 let ours: HashMap<String, i64> = make_request(&main4, "GET", "/sites", Vec::new()).and_then(|y| serde_json::from_slice::<Value>(&y.body).ok()).and_then(|v| v.as_array().cloned()).unwrap_or_default().iter().map(|x| (x["sahip"].as_str().unwrap_or("").to_string(), x["surum"].as_i64().unwrap_or(0))).collect();
                 for x in peer_json(&format!("{}/sites", peer), 3000).and_then(|v| v.as_array().cloned()).unwrap_or_default() {
                     let owner = x["sahip"].as_str().unwrap_or("");
@@ -3470,7 +3476,7 @@ mod tests {
         Node { z: Chain::new_(Config::from_rules(&rules, 1)), name: "t".into(), self_addr: "http://127.0.0.1:1".into(), port: 1, peers: Default::default(), candidates: Default::default(), rules, difficulty: 1, data: None,
             peer_set: Arc::new(Mutex::new(PeerSet::new(PeerSettings::default(), Default::default()))), tip_seen: (String::new(), Instant::now()), stall_warn_ms: 600_000, peer_warnings: Vec::new(), rule_notes: Default::default(), final_claims: crate::final_claims::Claims::new(120_000), ignored_notes: VecDeque::new(), start_warned: None, stored_halt: None, verified: None, resync_last: None, rules_on_disk: false, sync_floor: HashMap::new(),
             finality_on: true, finality_min: 3, identity: Identity::new_(), reward: "0".repeat(88), faucet: false, sigs: HashMap::new(), early: Default::default(), member_sets: HashMap::new(), sig_order: VecDeque::new(), signed_by_me: HashMap::new(), clock: ClockGuard::new(0), clock_offset: 0, mined: 0,
-            envelopes: HashMap::new(), envelope_seen: HashSet::new(), mailboxes: BTreeMap::new(), mails: HashMap::new(), mail_seen: HashSet::new(), mail_bytes: 0, offers: Default::default(), takes: Default::default(), orphans: Default::default(),
+            envelopes: HashMap::new(), envelope_seen: HashSet::new(), mailboxes: BTreeMap::new(), mails: HashMap::new(), mail_seen: HashSet::new(), mail_bytes: 0, carries_offers: true, boards: Default::default(), offers: Default::default(), takes: Default::default(), orphans: Default::default(),
             sites: BTreeMap::new(), memory_files: HashMap::new(), pending_files: HashMap::new(), site_request: 0, request_plain: false, file_hold: 900_000, binds: BTreeMap::new(), bridge_on: false, bind_tombs: BTreeMap::new(), bind_signed_tombs: BTreeMap::new(), bind_pending_tombs: BTreeMap::new(), bind_fail_limit: 6, bind_max_age: 0,
             gateway_requests: Vec::new(), gateway_key: "k".into(), gateway_wait: 120_000, mining_jobs: HashMap::new(), mining_last: HashMap::new(), mining_counter: 0, main_, busy: Default::default(), fetching: Default::default(), busy_public: Default::default(), rx_window: (Instant::now(), 0), request_from: None, rx_penalty: HashMap::new(), rx_good: HashSet::new(),
             vote_log: VoteLog::open(None, "", "0", false).0, file_high: 0, sync_gate: SyncGate::default(), catching_up: false, stopping: false, withheld_logged: None, height_logged: None, held: Held::default(), halted: None, seen_votes: VoteMemory::default(), known_voters: (String::new(), HashSet::new()), warned_no_finality: false, left_branch: None, test_network: false, start_time: None, mining: false, peer_heights: Default::default(), appends: Default::default(), unsaved: Default::default(), store: None, totals: Default::default(), loaded_votes: Default::default() }
