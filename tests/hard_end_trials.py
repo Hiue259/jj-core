@@ -11,7 +11,12 @@ What it does not prove:
   tests/chain_file.rs on the files alone;
 - an end in the middle of a purchase of a name, of a swap, or of a write: whether one of the four ends falls into a write is chance;
 - finality votes, and a network of more than two nodes;
-- that the window tells its user about a payment that is gone. It does not: its history leaves it out without a word, although it had said "sent" before.
+- that the user is told about a payment that is gone. A known fault of the program, printed here and not red. Seen on 27.12.2026 with the commands, on cd1852b, the other node switched off:
+  `jjnet send <address> 1` said "sent: 1,00 JJ -> jj1...  (fee 0,001 JJ)  (processed in the next block)";
+  `jjnet history` then began with "waiting  sent  -1,00 JJ  jj1...  fee 0,001 JJ  account 0  in no block yet";
+  35 seconds after the hard end and the new start that line was missing, nothing stood in its place, and the node had no payment waiting. No money had left the wallet.
+  The same `send` of the same amount again went through and was paid once: it was the very same transaction, so the two could not both have been paid. Here the second one has another amount.
+  When the program is mended, nobody_has_it() has to ask for this instead: after the new start the payment is still shown, as waiting or as handed over again, and it is paid once.
 Like picture_trials.py, whose hands and eyes it uses, it runs only on a computer that GitHub lends for one job. Exit code 0: all of it went well.
 """
 import ctypes
@@ -178,9 +183,11 @@ class HardEnd:
         p, had, before = self.p, (self.money(self.mine), self.money(self.other)), len(self.history())
         self.sends(p, 1)
         first = t.step(p, 'the payment waits', self.waits, 60)[0]
+        print(f'    the wallet about its payments before the end: {self.history()}', flush=True)
         self.ends(p)
         p, _ = self.opens()
         c.said(not self.waits() and (self.money(self.mine), self.money(self.other)) == had and len(self.history()) == before, 'it is gone, and nothing has left the wallet', f'{self.waits()} {self.history()}')
+        print(f'    and after the new start: {self.history()}. KNOWN FAULT: the payment is not named any more, although it was said to be sent', flush=True)
         amount = self.sends(p, 2)
         t.step(p, 'it is paid again, with another amount', lambda: len(self.waits()) == 1, 60)
         self.turns_up(first, 'the first one turns up beside it')
