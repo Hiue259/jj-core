@@ -115,8 +115,10 @@ pub struct View {
 }
 impl View {
     pub fn json(&self) -> Value { json!({ "height": self.height, "compact": self.compact, "mined": self.mined, "waiting": self.waiting, "nodesMax": self.nodes_max, "nodes": self.nodes }) }
+    /// None: something is missing, or a number is none that a chain can have
     pub fn from_json(v: &Value) -> Option<View> {
-        Some(View { height: v["height"].as_i64()?, compact: v["compact"].as_bool()?, mined: v["mined"].as_i64()?, waiting: v["waiting"].as_i64()?, nodes_max: v["nodesMax"].as_i64()?,
+        let number = |name: &str| v[name].as_i64().filter(|n| (0..1 << 53).contains(n));
+        Some(View { height: number("height")?, compact: v["compact"].as_bool()?, mined: number("mined")?, waiting: number("waiting")?, nodes_max: number("nodesMax")?,
             nodes: v["nodes"].as_array()?.iter().map(|x| x.as_str().map(String::from)).collect::<Option<_>>()? })
     }
 }
@@ -154,7 +156,7 @@ struct Item { round: u64, result: Outcome, seq: Option<i64> }
 /// The first look at a node says which form this run writes. When the height comes, it starts over like a new run: of the rounds that an earlier look has
 /// seen, what is not in a block is given up. There is no way back in the same run: a branch that is still below the height gets nothing.
 /// Results can be lost: at that new start; by a reorg over the height; by any reorg if the nodes lose their queues before the results are in a block again; at a
-/// node that is still syncing, whose next number is an old one; and with more than `WAITING` rounds.
+/// node that is still syncing, whose next number is an old one (the prober passes over one that says so); and with more than `WAITING` rounds.
 #[derive(Default)]
 pub struct Outbox { items: VecDeque<Item>, next_round: u64, compact: Option<bool>, high: i64, behind: u32,
     /// the round that came since the last look; and how many rounds there were when the last line about a node below the height was said
@@ -165,6 +167,8 @@ pub const WAITING: u64 = 100;
 const BEHIND: u32 = 60;
 impl Outbox {
     pub fn is_empty(&self) -> bool { self.items.is_empty() }
+    /// Is this node's tip below one seen before?
+    pub fn is_below(&self, view: &View) -> bool { view.height < self.high }
     /// false: an old round had to be given up
     pub fn push(&mut self, round: Vec<Outcome>) -> bool {
         let number = self.next_round;
@@ -179,7 +183,10 @@ impl Outbox {
     pub fn step(&mut self, k: &Account, view: &View, network: Option<&str>, mut send: impl FnMut(&Value) -> Answer) -> Vec<String> {
         let mut notes = Vec::new();
         // a node that is behind knows neither the txs of the last blocks nor, at the height, the form: a round would be lost or written twice
-        if view.height < self.high && self.behind < BEHIND { self.behind += 1; return notes; }
+        if self.is_below(view) {
+            if self.behind < BEHIND { self.behind += 1; return notes; }
+            notes.push(format!("the next block of the node is {}, and an earlier look saw {}: after {} looks the node is believed", view.height, self.high, BEHIND));
+        }
         (self.high, self.behind) = (view.height, 0);
         if self.compact == Some(true) && !view.compact {
             if self.said.replace(self.next_round) != Some(self.next_round) { notes.push(format!("the next block of the node is {}, below the height for records: nothing is written until it is there again", view.height)); }

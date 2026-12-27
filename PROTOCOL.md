@@ -131,7 +131,9 @@ because a second one cannot enter the same block. A node reads `POST /tx` bodies
 | `nodesMax` | `proberNodesMax` |
 | `nodes` | the prober's list, by number |
 
-The prober does not have to trust this answer: a record for a wrong list is refused by the chain.
+A wrong answer cannot make results for other nodes: a record for a wrong list is refused by the chain. It can cost the prober the rounds that wait: a node can say that they are in the chain, or take a
+record and keep it. So the prober asks the first node of `--nodes` that answers and is up to date by its own word (`/status`: its newest block is not older than 30 block times), and never the one
+that names the greatest height.
 
 ## Signed, hashed and derivation texts
 

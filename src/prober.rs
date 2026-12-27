@@ -14,7 +14,7 @@ use crate::wallet::{prepare_stamp, account_from_seed, derive_mailbox, open_mail,
 use crate::services::{base64_encode, mail_stamp_text, message_stamp_text, file_hash, random32, site_proof, Identity, MAIL_BITS, MESSAGE_BITS};
 use crate::probes::{self, Answer, Outbox, View};
 use serde_json::{json, Value};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use x25519_dalek::StaticSecret;
@@ -48,6 +48,17 @@ fn probe_page() -> Vec<u8> {
 /// seconds between two looks at the node while a round is not in the chain yet (only with `proberRecordHeight` in the rules)
 const LOOK: f64 = 5.0;
 
+/// How old the newest block of a node is, in minutes, if that is too old for a node that is up to date: more than `OLD` block times by its own clock, or no block at
+/// all (0). It is the node's own word (`/status`), so it can only take itself out. That another node is higher takes nobody out: anybody can say a height.
+/// None: up to date, or the network's blocks carry no time
+fn out_of_date(status: &Value) -> Option<i64> {
+    if status["yukseklik"].as_i64() == Some(0) { return Some(0); }
+    let age = status["agSaati"].as_i64()?.saturating_sub(status["sonZaman"].as_i64()?);
+    (age as f64 > OLD * status["kural"]["blockTime"].as_f64().filter(|x| *x > 0.0).unwrap_or(crate::chain::BLOCK_TIME)).then_some(age / 60_000)
+}
+/// The time between two blocks varies by chance; so many block times without one happen hardly ever while the network mines
+const OLD: f64 = 30.0;
+
 struct Outcome { url: String, address: String, work: &'static str, success: bool }
 struct Pending { kind: i64, tag: String, text: String }
 struct Prober {
@@ -58,14 +69,23 @@ struct Prober {
     seq: Option<i64>, kind: i64, last_page: i64,
     /// rounds on their way into the chain, the network's name, and whether the next block takes records (only with `proberRecordHeight`)
     outbox: Outbox, network: Option<String>, compact: bool,
+    /// nodes that are not up to date by their own word, when last looked at; and the round in which it was last said that there is no other
+    late: HashSet<String>, said_late: Option<i64>,
 }
 impl Prober {
+    fn new(k: Account, nodes: Vec<String>, mail_wait: i64) -> Prober {
+        let (mail_secret, mail_public) = derive_mailbox(&random32(), 0);            // new on every start, only for probe mails
+        Prober { k, nodes, mail_wait, known: HashMap::new(), pages: HashMap::new(), page_order: VecDeque::new(), mail_secret, mail_public, mail_queue: VecDeque::new(), seq: None, kind: 0, last_page: -1_000_000_000, outbox: Outbox::default(), network: None, compact: false, late: HashSet::new(), said_late: None }
+    }
     fn one_kind(&mut self) {
         let mut states: HashMap<String, Value> = HashMap::new();
         for url in &self.nodes {
             if let Some(d) = get_json(&format!("{}/status", url), 2500) { if let Some(a) = d["adres"].as_str() { self.known.insert(url.clone(), a.to_string()); } states.insert(url.clone(), d); }
         }
-        let open_ = match self.nodes.iter().find(|u| states.contains_key(*u)) { Some(u) => u.clone(), None => return };
+        self.late = states.iter().filter(|(_, d)| out_of_date(d).is_some()).map(|(u, _)| u.clone()).collect();
+        // what the others are measured by (the pages, the owner of a name) comes from the first node that is up to date
+        let mut open_ = self.nodes.iter().filter(|u| states.contains_key(*u));
+        let open_ = match open_.clone().find(|u| !self.late.contains(*u)).or_else(|| open_.next()) { Some(u) => u.clone(), None => return };
         let mut result: Vec<Outcome> = Vec::new();
         // on a network with the fee rule, envelopes and mail need a work stamp
         let stamped = |url: &str| states.get(url).map(|d| d["kural"]["feeHeight"].as_f64().unwrap_or(0.0) != 0.0).unwrap_or(false);
@@ -175,11 +195,34 @@ impl Prober {
         if !remaining.is_empty() { println!("{} prober FAILED: {}", clock(), remaining.join(", ")); }
         else if self.kind % 20 == 0 { println!("{} prober {} probes ok ({} nodes)", clock(), result.len(), self.nodes.len()); }
     }
-    /// Sends what waits in the outbox, as far as the first node that answers can take it now. The node is not trusted with more than it is
-    /// otherwise: a record names its list by a digest, so a wrong list makes a record the chain refuses, not results for other nodes.
+    /// The node that gets what waits, and what it says: the first one of `--nodes` that answers and is up to date. One that is still syncing names old numbers, takes a
+    /// record with one, and the results are lost when it comes to the blocks that have that number already.
+    fn whom_to_ask(&mut self) -> Option<(String, View)> {
+        let view = |u: &str| get_json(&format!("{}/probe-list/{}", u, self.k.address), 3000).and_then(|v| View::from_json(&v));
+        let status = |u: &str| get_json(&format!("{}/status", u), 2500).as_ref().and_then(out_of_date);
+        for u in &self.nodes {
+            if self.late.contains(u) { continue; }
+            let Some(v) = view(u) else { continue };
+            // it was started anew, or lost its blocks, since the round began?
+            if self.outbox.is_below(&v) && status(u).is_some() { self.late.insert(u.clone()); continue; }
+            return Some((u.clone(), v));
+        }
+        let mut age = None;
+        for u in self.nodes.iter().filter(|u| self.late.contains(*u)) {
+            let Some(v) = view(u) else { continue };
+            match status(u) { Some(minutes) => age = age.or(Some(minutes)), None => { let u = u.clone(); self.late.remove(&u); return Some((u, v)); } }
+        }
+        if let Some(minutes) = age.filter(|_| self.said_late != Some(self.kind)) {
+            self.said_late = Some(self.kind);
+            println!("{} prober WARNING: no node is up to date ({}): the rounds wait", clock(), if minutes == 0 { "the first one that answers has no new block yet".into() } else { format!("the newest block of the first one that answers is {} minutes old", minutes) });
+        }
+        None
+    }
+    /// Sends what waits in the outbox, as far as that node can take it now. A node can lie: it can say that a round is in the chain, or take it and keep it, and then
+    /// that round is lost. It cannot make results for other nodes: a record names its list by a digest, and the chain refuses one with a wrong list.
     fn hand_over(&mut self) {
+        let Some((url, view)) = self.whom_to_ask() else { return };
         let k = &self.k;
-        let Some((url, view)) = self.nodes.iter().find_map(|u| get_json(&format!("{}/probe-list/{}", u, k.address), 3000).and_then(|v| View::from_json(&v)).map(|v| (u.clone(), v))) else { return };
         self.compact = view.compact;
         let notes = self.outbox.step(k, &view, self.network.as_deref(), |tx| {
             let (code_, data) = send_(&format!("{}/tx", url), &json!({ "tx": tx }), 3000);
@@ -209,8 +252,98 @@ pub fn run(o: HashMap<String, String>) {
     let nodes: Vec<String> = o.get("nodes").map(|d| d.split(',').filter(|x| !x.is_empty()).map(|x| x.to_string()).collect()).unwrap_or_default();
     let number = |name: &str, v: f64| o.get(name).and_then(|x| x.parse::<f64>().ok()).filter(|x| *x > 0.0).unwrap_or(v);
     let interval = Duration::from_millis((number("interval", DEFAULT_INTERVAL) * 1000.0) as u64);
-    let (mail_secret, mail_public) = derive_mailbox(&random32(), 0);            // new on every start, only for probe mails
     println!("{} prober started, address {} nodes {}", clock(), &k.address[24..36], nodes.len());
-    let mut d = Prober { k, nodes, mail_wait: number("mail-wait", 4.0) as i64, known: HashMap::new(), pages: HashMap::new(), page_order: VecDeque::new(), mail_secret, mail_public, mail_queue: VecDeque::new(), seq: None, kind: 0, last_page: -1_000_000_000, outbox: Outbox::default(), network: None, compact: false };
+    let mut d = Prober::new(k, nodes, number("mail-wait", 4.0) as i64);
     loop { d.one_kind(); d.kind += 1; d.wait(interval); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::sync::{Arc, Mutex};
+
+    /// A node as far as the prober asks it here: what it says of itself, and the txs that it was given
+    #[derive(Default)]
+    struct Said { off: bool, height: i64, age: Option<i64>, mined: i64, txs: usize, asked: usize }
+    struct Stub { url: String, said: Arc<Mutex<Said>> }
+    impl Stub {
+        fn new(height: i64, age: i64) -> Stub {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let (url, said) = (format!("http://{}", l.local_addr().unwrap()), Arc::new(Mutex::new(Said { height, age: Some(age), ..Said::default() })));
+            let s = said.clone();
+            std::thread::spawn(move || for mut c in l.incoming().flatten() {
+                let (mut r, mut line, mut length) = (BufReader::new(c.try_clone().unwrap()), String::new(), 0);
+                r.read_line(&mut line).unwrap();
+                loop { let mut h = String::new(); if r.read_line(&mut h).unwrap_or(0) < 3 { break; } if let Some(n) = h.to_lowercase().strip_prefix("content-length:") { length = n.trim().parse().unwrap(); } }
+                let _ = r.take(length).read_to_end(&mut Vec::new());
+                let mut s = s.lock().unwrap();
+                if s.off { continue; }
+                let path_ = line.split(' ').nth(1).unwrap_or("");
+                let answer = if path_ == "/status" { s.asked += 1; json!({ "adres": "a", "yukseklik": s.height - 1, "agSaati": 1_000_000_000_000i64, "sonZaman": s.age.map(|a| 1_000_000_000_000 - a * 60_000), "kural": { "blockTime": 60_000 } }) }
+                    else if path_ == "/tx" { s.txs += 1; json!({ "sonuc": null }) }
+                    else if path_.starts_with("/probe-list/") { json!({ "height": s.height, "compact": true, "mined": s.mined, "waiting": 0, "nodesMax": 5000, "nodes": [] }) }
+                    else { Value::Null }.to_string();
+                let _ = write!(c, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", answer.len(), answer);
+            });
+            Stub { url, said }
+        }
+        fn is(&self, height: i64, age: i64) { let mut s = self.said.lock().unwrap(); (s.off, s.height, s.age) = (false, height, Some(age)); }
+        fn off(&self) { self.said.lock().unwrap().off = true; }
+        fn got(&self) -> usize { std::mem::take(&mut self.said.lock().unwrap().txs) }
+    }
+    fn prober(l: &[&Stub]) -> Prober { Prober::new(account_from_seed([1; 32]), l.iter().map(|s| s.url.clone()).collect(), 4) }
+    /// one round that waits, and one look
+    fn look(d: &mut Prober) { d.outbox = { let mut o = std::mem::take(&mut d.outbox); if o.is_empty() { o.push(vec![probes::Outcome { address: format!("302a300506032b6570032100{:064x}", 7), work: "site", success: true }]); } o }; d.hand_over(); }
+
+    #[test]
+    fn a_node_is_out_of_date_by_its_own_word() {
+        let s = |height: i64, tip: Value, block: Value| out_of_date(&json!({ "yukseklik": height, "agSaati": 10_000_000, "sonZaman": tip, "kural": { "blockTime": block } }));
+        assert_eq!((s(5, json!(10_000_000 - 300_000), json!(10_000)), s(5, json!(10_000_000 - 300_001), json!(10_000))), (None, Some(5)));
+        assert_eq!((s(5, json!(8_300_000), json!(null)), s(5, json!(8_100_000), json!(null))), (None, Some(31)), "a block a minute without the rule");
+        assert_eq!((s(5, json!(null), json!(10_000)), s(0, json!(null), json!(10_000)), s(5, json!(11_000_000), json!(10_000))), (None, Some(0), None));
+        assert_eq!(out_of_date(&Value::Null), None);
+    }
+    #[test]
+    fn a_round_goes_to_the_first_node_that_is_up_to_date() {
+        // the first one is up to date: it stays the one, however high another one says it is
+        let (a, b) = (Stub::new(100, 1), Stub::new(9_000_000, 0));
+        let mut d = prober(&[&a, &b]);
+        look(&mut d);
+        assert_eq!((a.got(), b.got(), a.said.lock().unwrap().asked), (1, 0, 0));
+        // it comes back without its blocks while a round waits: the other one gets the round, at once
+        b.is(101, 0);
+        a.is(3, 50_000);
+        look(&mut d);
+        assert_eq!((a.got(), b.got()), (0, 1));
+        // and it is not asked again and again while there is another one
+        let before = a.said.lock().unwrap().asked;
+        look(&mut d);
+        assert_eq!((a.got(), b.got(), a.said.lock().unwrap().asked), (0, 1, before));
+        // nobody is up to date: the round waits. When the first one is, it gets the round
+        b.off();
+        look(&mut d);
+        assert_eq!((a.got(), d.outbox.is_empty(), d.said_late), (0, false, Some(0)));
+        a.is(102, 0);
+        look(&mut d);
+        assert_eq!((a.got(), b.got()), (1, 0));
+    }
+    #[test]
+    fn a_run_does_not_begin_with_a_node_that_is_syncing() {
+        let (a, b) = (Stub::new(50, 9_000), Stub::new(100, 0));
+        let mut d = prober(&[&a, &b]);
+        d.one_kind();
+        assert!(d.late.contains(&a.url) && d.late.len() == 1);
+        look(&mut d);
+        assert_eq!((a.got(), b.got()), (0, 1));
+        // the only node, and it has no block yet
+        let a = Stub::new(1, 0);
+        let mut d = prober(&[&a]);
+        d.one_kind();
+        look(&mut d);
+        assert_eq!((a.got(), d.outbox.is_empty()), (0, false));
+        a.is(2, 0);
+        look(&mut d);
+        assert_eq!(a.got(), 1);
+    }
 }

@@ -212,8 +212,8 @@ fn at_the_height_the_prober_starts_over_and_does_not_go_back() {
         assert!(sent.is_empty());
         said.extend(notes);
     }
-    // one line for each round, once the node is believed
-    assert!(said.len() == 2 && said.iter().all(|n| n.contains("the node is 19, below the height")), "{:?}", said);
+    // one line when the node is believed, and then one for each round
+    assert!(said.len() == 3 && said[0].contains("the node is 19, and an earlier look saw 21") && said[1..].iter().all(|n| n.contains("the node is 19, below the height")), "{:?}", said);
     assert_eq!(step(&mut out, seen(20, true, 14, 0)), record(14));
     assert_eq!(step(&mut out, seen(21, true, 15, 0)), record(15));
     assert_eq!(step(&mut out, seen(22, true, 16, 0)), (vec![], vec![]));
@@ -228,6 +228,20 @@ fn at_the_height_the_prober_starts_over_and_does_not_go_back() {
     let mut new = Outbox::default();
     new.push(rounds(1).remove(0));
     assert_eq!(step(&mut new, seen(21, true, 15, 0)), record(15));
+}
+#[test]
+fn one_wrong_height_stops_the_prober_for_a_while_only() {
+    let (p, mut out) = (acct(1), Outbox::default());
+    let mut look = |out: &mut Outbox, v: View| { let mut n = 0; let notes = out.step(&p, &v, Some("box"), |_| { n += 1; Answer::Taken }); (n, notes) };
+    out.push(rounds(1).remove(0));
+    // says that everything is in the chain, at a height that no chain has
+    assert_eq!(look(&mut out, seen(1 << 50, true, 1 << 50, 0)), (1, vec![]));
+    out.push(rounds(1).remove(0));
+    let looks: Vec<_> = (0..61).map(|_| look(&mut out, seen(30, true, 5, 0))).collect();
+    assert!(looks[..60].iter().all(|l| *l == (0, vec![])) && looks[60].0 == 1 && looks[60].1.len() == 1, "{:?}", looks);
+    // numbers that no chain can have are no answer
+    let with = |name: &str, n: i64| { let mut v = seen(30, true, 5, 0).json(); v[name] = json!(n); View::from_json(&v).is_some() };
+    for name in ["height", "mined", "waiting", "nodesMax"] { assert_eq!([0, (1 << 53) - 1, 1 << 53, i64::MAX, -1].map(|n| with(name, n)), [true, true, false, false, false], "{name}"); }
 }
 #[test]
 fn a_round_with_many_new_nodes_takes_several_blocks_and_then_one() {
