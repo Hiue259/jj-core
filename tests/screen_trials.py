@@ -12,7 +12,8 @@ What it does not prove:
 - 175 per cent and more, screens above 1920x1080, and 150 per cent at 1366x768, which Windows does not offer there;
 - a real screen with its driver, a lid that is closed, a remote session;
 - a scale that its user changes in the settings of Windows: here it is changed by a call that Microsoft does not document;
-- that it looks right: sizes, places and two texts for each room are looked at, not the drawing.
+- that it looks right: sizes, places and two texts for each room are looked at, not the drawing;
+- in Turkish, that the way out can be read. The reader of the runners knows English only, and of "Dışarı çık" it makes "Dipri Gik". It is read in the English run, at the same place.
 Like picture_trials.py, whose hands and eyes it uses, it runs only on a computer that GitHub lends for one job. Exit code 0: all of it went well.
 """
 import ctypes
@@ -131,10 +132,19 @@ def fits(p, h, what):
     """a red one does not end the trial: the rest of the window, and leaving it, are looked at too"""
     c.until(p, lambda: not wrong(h) and (before := parts(h)) and not time.sleep(0.4) and parts(h) == before, 8)
     bad = wrong(h)
-    good = c.said(p.ended() is None and bool(parts(h)) and not bad, f'{what}: all of it is on the screen, with nothing over it', f'{p.ended()} {len(parts(h))} parts; ' + '; '.join(bad[:6]))
+    good = c.said(p.ended() is None and bool(parts(h)) and not bad, f'{what}: all of it is on the screen, with nothing over it', f'{p.ended()} {len(parts(h))} parts; ' + '; '.join(bad[:12]))
     if not good:
         shot()
     return good
+
+
+def in_reach(h):
+    """for the report: which of its parts the mouse can still press, by the middle of each as a user aims, and which not"""
+    can, cannot = [], []
+    for d, (left, top, right, bottom) in parts(h).items():
+        words = t.text(d)[:24] if not user.GetWindowLongPtrW(d, -16) & 0x20 else 'password'
+        (can if user.WindowFromPoint(w.POINT(*t.middle(d))) == d else cannot).append(f'{user.GetDlgCtrlID(d)} "{words}" {left}-{right}, {top}-{bottom}')
+    print(f'    the mouse reaches: {"; ".join(can)}\n    and does not reach: {"; ".join(cannot) or "none"}', flush=True)
 
 
 def reads(h, no, what):
@@ -257,7 +267,8 @@ def everything(node, other):
                 fits(p, o, f'{name}, tab {k + 1} of {len(tabs)}')
             t.tab.at = 0
             reads(o, t.MAIN, 'the main button')
-            reads(o, t.LEAVE, 'the way out')
+            if t.language == 'en':
+                reads(o, t.LEAVE, 'the way out')
             if n == 0:
                 before, amount = node.has(other), {'tr': '1,5', 'en': '1.5'}[t.language]
                 y = last_check(p, o, other, amount)
@@ -268,7 +279,7 @@ def everything(node, other):
                 t.tab(p, o, 4, 'swaps')
                 t.press_until(p, o, t.MAIN, 'the desk', lambda: t.DESK in c.windows(p.pid))
                 d = t.window(p, t.DESK)
-                for x in ('swaps', 'new', 'offers'):
+                for x in ('swaps', 'offers', 'new', 'back'):  # beside the form for a new offer the lists have no button: the way back comes first
                     t.press(p, d, t.SWAP[x], f'{x} of the desk')
                     time.sleep(0.8)
                     fits(p, d, f'the desk, {x}')
@@ -303,7 +314,8 @@ def while_open(node, other, what, first, then):
         screen(*then)
         t.answers(p, 'the program heard of it and goes on')
         print(f'    {what}: {rect(h)} on a screen of {size()}', flush=True)
-        fits(p, h, f'{what}, after')
+        if not fits(p, h, f'{what}, after'):
+            in_reach(h)
         out_of(p, h, name, no, back)
         if h != o:
             fits(p, o, 'the room below it')
