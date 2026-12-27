@@ -294,7 +294,7 @@ impl Rng {
 struct Turns { round: Vec<String>, about: HashMap<String, About>, longest: Duration, all_mute: bool }
 /// What is known of one peer. missed: how often in a row it did not give its block, `last_miss` the last time, `fetch_from` the end of its pause. mute: how often
 /// in a row it named no tip, slow: how often it took long over it since its last quick one, `ask_from` the end of the pause for either. useful: when it last gave a good block; a name alone is not worth anything, it costs nothing. awaited: its block, whose
-/// chain is being fetched. ahead: how many blocks in a row were from the future, `future` the last one of them and when it was asked for
+/// chain is being fetched. ahead: how many blocks in a row were from the future, `future` the last one of them and when it was asked for (None: the next one begins a row)
 #[derive(Default)]
 struct About { missed: usize, ahead: usize, future: Option<(String, Instant)>, last_miss: Option<Instant>, fetch_from: Option<Instant>, mute: usize, slow: usize, ask_from: Option<Instant>, useful: Option<Instant>, awaited: Option<String> }
 impl Turns {
@@ -395,7 +395,7 @@ impl Turns {
         let a = self.about.entry(peer.into()).or_default();
         // it was paused in this very turn, for the slow tip before the block
         if a.mute == 0 && !other { a.ask_from = None; }
-        (a.missed, a.ahead, a.future, a.last_miss, a.fetch_from, a.useful, a.awaited) = (0, 0, None, None, None, Some(now), None);
+        (a.missed, a.future, a.last_miss, a.fetch_from, a.useful, a.awaited) = (0, None, None, None, Some(now), None);
     }
 }
 impl About { fn of_use(&self, now: Instant) -> bool { self.useful.map_or(false, |t| now.saturating_duration_since(t) < Turns::USEFUL) } }
