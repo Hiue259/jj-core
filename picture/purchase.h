@@ -31,13 +31,13 @@ static bool ayniKasa(KasaYeri a, const KasaYeri& b) { // the same wallet at the 
   a.hesap = b.hesap;
   return a == b;
 }
-enum { YI_YOK, YI_SURER, YI_ALINIR, YI_YENI, YI_BEKLER, YI_ALIYOR }; // nothing to do · goes on without a new deposit · is bought with the usual check · the first deposit may be burned · its registration is sent · another run of this wallet is at it, in whatever step
+enum { YI_YOK, YI_SURER, YI_ALINIR, YI_YENI, YI_BEKLER, YI_ALIYOR, YI_BASKASI }; // nothing to do · goes on without a new deposit · is bought with the usual check · the first deposit may be burned · its registration is sent · another run of this wallet is at it, in whatever step · its registration is sent, and the name is somebody else's
 static int yarimNe(const YarimIsim& y) {
   const std::string& d = y.durum;
   const bool yeter = y.depozito >= isimBedeli(y.ad.size()); // a smaller deposit leaves something to pay, and that is agreed to in the usual check
   if (d == "taken") return y.geri ? YI_SURER : YI_YOK;
   if (d == "busy") return YI_ALIYOR;
-  if (d == "sent") return YI_BEKLER;
+  if (d == "sent") return y.baskasi ? YI_BASKASI : YI_BEKLER;
   if (d == "ready" || d == "waiting" || (d == "unknown" && (y.neden == "blocks" || y.neden == "behind" || y.neden == "queue"))) return yeter ? YI_SURER : YI_ALINIR;
   if (y.baskasi) return YI_YOK;
   if (d == "burned" || d == "past" || (d == "unknown" && y.neden == "old")) return YI_YENI;
@@ -195,7 +195,9 @@ struct IsimYol {
   int adim = 0, blok = 0, blokEn = 0; // blok of blokEn have passed; blokEn 0: it was not said how many there are
   int kalan = 0;                      // so many are still to come
   bool kilitli = false;               // a commitment of this purchase is out, and its deposit is locked with it. Not while the chain is only asked about an earlier one
-  int bekler = 0;                     // the wallet program waits for the node, until its next line: 1 it does not answer · 2 it is opening
+  int bekler = 0;                     // the wallet program waits for the node: 1 it does not answer · 2 it is opening. Until its next line, or for as long as it asks again (isimBekleBak): it does not say that the node is back
+  ULONGLONG beklerAn = 0;             // since when
+  bool devam = false;                 // its last step was a commitment that is taken up again. Is that one deep enough, the registration goes out next, and not another word is said before it
   bool uzar = false, tek = false;     // our own name gets another year · bought without a commitment: there is only the last step
 };
 static IsimYol isimYol; // isimKilit
@@ -204,13 +206,22 @@ static void isimYolBasla(bool uzar) {
   isimYol = {};
   isimYol.uzar = isimYol.tek = uzar;
 }
+static void isimBekleBak(IsimYol& y, ULONGLONG simdi) {
+  if (y.bekler && simdi - y.beklerAn >= (y.bekler == 1 ? 30000u : 300000u)) y.bekler = 0;
+}
 static IsimYol isimYolu() {
   std::lock_guard<std::mutex> k(isimKilit);
+  isimBekleBak(isimYol, GetTickCount64());
   return isimYol;
 }
 static int isimSirasi(const IsimYol& y) { return y.tek ? 0 : y.adim < 2 ? y.adim : y.adim - 1; } // which of the lines that are drawn is at work: the second one from the commitment until it is deep enough
 static float isimOrani(const IsimYol& y) { // how much of the way is behind it, for the line below its row
   return y.tek ? 0.5f : y.adim == 2 ? 0.2f + 0.5f * y.blok / std::max(1, y.blokEn) : y.adim < 2 ? 0.04f + 0.1f * y.adim : y.adim == 3 ? 0.75f : 0.88f;
+}
+static bool eskiAlim(const std::string& l, std::vector<std::string>& y) { // said on the way to a new deposit: what became of the first one
+  for (const char* k : {"the deposit of * JJ of the earlier purchase of *", "the second step of the earlier purchase of *", "the chain has no commitment for *"})
+    if (y.clear(), kalipTut(l.c_str(), k, y)) return true;
+  return false;
 }
 static void isimSatirGeldi(const std::string& l) { // one line of a purchase that is still at work (calistirIs). Nothing of it is kept but the numbers
   std::vector<std::string> y;
@@ -222,15 +233,17 @@ static void isimSatirGeldi(const std::string& l) { // one line of a purchase tha
   std::lock_guard<std::mutex> k(isimKilit);
   if (const int b = tut("the node does not answer; it is asked again for * seconds") ? 1 : tut("the node is opening; it is asked again for * minutes") ? 2 : 0) {
     isimYol.bekler = b;
+    isimYol.beklerAn = GetTickCount64();
     if (ana) PostMessageW(ana, WM_APP + 16, 0, 0);
     return;
   }
   IsimYol n = isimYol;
-  bool kilitli = true;
+  bool kilitli = true, devam = false;
   if (tut("step 1/2: *; the name stays hidden until it is * blocks deep")) n.adim = 1, n.blokEn = sayi(1);
   else if (tut("step 1/2: *")) n.adim = 1;
-  else if (tut("resuming the earlier commitment *")) n.adim = std::max(n.adim, 1);
+  else if (tut("resuming the earlier commitment *")) n.adim = std::max(n.adim, 1), devam = true;
   else if (tut("asking the chain for the earlier commitment for *")) n.adim = 3, kilitli = false; // with its second step: if the chain knows the commitment, it takes that
+  else if (eskiAlim(l, y)) n.adim = n.blok = n.blokEn = n.kalan = 0, kilitli = false; // the asking is over: that one is gone, and a new commitment comes next
   else if (tut("waiting for the commitment to be mined *")) n.adim = 1, n.blok = 0; // also again, if its block is no longer in the chain
   else if (tut("commitment mined in block *; waiting for * more block(s)*")) {
     n.adim = 2;
@@ -242,9 +255,15 @@ static void isimSatirGeldi(const std::string& l) { // one line of a purchase tha
     n.blokEn = std::max(n.blokEn, sayi(0));
     n.blok = n.blokEn;
   } else if (tut("step 2/2: *") || tut("the second step of your purchase of * is sent*")) n.adim = 4, kilitli = n.kilitli;
-  else return;
+  else {
+    if (l.empty() || !isimYol.bekler) return;
+    isimYol.bekler = 0; // it goes on, whatever it says
+    if (ana) PostMessageW(ana, WM_APP + 16, 0, 0);
+    return;
+  }
   n.bekler = 0;
   n.kilitli = kilitli;
+  n.devam = devam;
   n.tek = n.uzar = false; // a renewal has none of these lines, whatever the list said
   isimYol = n;
   gunluk("isim adimi: %d, blok %d / %d", n.adim, n.blok, n.blokEn);
@@ -290,8 +309,9 @@ static IsimOnce isimOnceBak(const std::string& ad, const KasaYeri& yer) { // who
   return o;
 }
 // How a purchase ends, once the wallet program is done. The page is measured with the same sentences (self_test.h)
+static std::string isimSure() { return D(" Bunun için belli sayıda blok var; geçerse depozito yanar."); }
 enum { IS_SENIN, IS_UZADI, IS_BASKASI, IS_YOK, IS_UZAMADI, IS_BILINMIYOR, IS_GITTI };
-static std::string isimSonSozu(int ne, const std::string& ad, bool kilitli = false) {
+static std::string isimSonSozu(int ne, const std::string& ad, bool kilitli = false) { // kilitli: a deposit is locked, and can still be saved
   const std::string s = dar(yerKoy(ne == IS_SENIN     ? D(L"{1}.jj artık senin. Bir yıl boyunca cüzdanının, mesajının, mailinin ve sayfanın adresi bu. Birkaç blok sonra kesinleşir.")
                                    : ne == IS_UZADI   ? D(L"{1}.jj bir yıl uzadı. Birkaç blok sonra kesinleşir.")
                                    : ne == IS_BASKASI ? D(L"HATA: {1}.jj alınamadı: sen beklerken başkası aldı. Birkaç blok sonra kesinleşir. Depoziton geri geldiyse bakiyende görünür.")
@@ -300,6 +320,7 @@ static std::string isimSonSozu(int ne, const std::string& ad, bool kilitli = fal
                                    : ne == IS_UZAMADI ? D(L"{1}.jj için uzatma gönderildi, ama ağ bunu daha göstermedi. Süre uzayınca soldaki listede görünür.")
                                                       : D(L"HATA: {1}.jj için kayıt verilirken cevap gelmedi. Gidip gitmediği bilinmiyor; ağ da bunu daha göstermedi. Önce soldaki listeye bak: isim oradaysa senindir."),
                                    genis(ad)));
+  if (kilitli && ne == IS_BASKASI) return s + D(" İkinci adımının gidip gitmediği bilinmiyor. İsim soldaki listede hâlâ duruyorsa ona tıkla: depozito geri alınır.") + isimSure();
   return kilitli && (ne == IS_YOK || ne == IS_BILINMIYOR || ne == IS_GITTI) ? s + D(" Orada görünmezse aynı ismi yeniden al: ikinci bir depozito olmadan biter. Bunun için belli sayıda blok var; geçerse depozito yanar.") : s;
 }
 // It ended with an error on the way. c: that error in our words. Whether a deposit is locked is known from the steps and not from the wording: the wallet program can lose its node, be stopped or
@@ -307,10 +328,13 @@ static std::string isimSonSozu(int ne, const std::string& ad, bool kilitli = fal
 static std::string isimKesikSozu(std::string c, const std::string& ham, const IsimYol& y) {
   const std::string h = hataSatiri(ham);
   while (!c.empty() && (c.back() == '\n' || c.back() == '\r')) c.pop_back();
+  if (!y.kilitli && h.rfind("NOT KNOWN: ", 0) == 0 && h.find(" (the commitment is kept in ") != std::string::npos) return c + isimSure(); // the commitment itself: if it went, its deposit is locked
   if (!y.kilitli) return y.adim == 3 && (h.rfind("cannot reach ", 0) == 0 || h.rfind("the node is still opening: ", 0) == 0) ? c + D(" Yeni depozito kilitlenmedi. Ağ dönünce aynı ismi yeniden dene.") : c;
   if (y.adim > 3) return c;
-  for (const char* x : {"node rejected ", ".jj was registered first by ", ".jj belongs to ", "the commitment is neither pending nor "})
+  for (const char* x : {".jj was registered first by ", ".jj belongs to "})
     if (h.find(x) != std::string::npos) return c;
+  for (const char* x : {"node rejected ", "the commitment is neither pending nor "}) // these say how it goes on, but not that the time for it is limited
+    if (h.find(x) != std::string::npos) return c + isimSure();
   if (h.empty()) c = D("HATA: Cüzdan programı iş bitmeden kapandı."); // the sentence for that sends the user to the transactions, and nothing of this stands there
   return c + D(" İsim için ayırdığın depozito kilitli duruyor. Aynı ismi yeniden al: ikinci bir depozito olmadan biter. Bunun için belli sayıda blok var; geçerse depozito yanar.");
 }
@@ -322,11 +346,7 @@ static std::string isimEskisi(const std::string& ham) { // what the wallet progr
     std::string l = ham.substr(a, j - a);
     a = j + 1;
     while (!l.empty() && l.back() == '\r') l.pop_back();
-    for (const char* k : {"the deposit of * JJ of the earlier purchase of *", "the second step of the earlier purchase of *", "the chain has no commitment for *"})
-      if (y.clear(), kalipTut(l.c_str(), k, y) && cevir(l, SONUC_CUMLE, o) && !o.empty()) {
-        s += "\n" + o;
-        break;
-      }
+    if (eskiAlim(l, y) && cevir(l, SONUC_CUMLE, o) && !o.empty()) s += "\n" + o;
   }
   return s;
 }
@@ -339,6 +359,7 @@ static void isimBekle(const std::string& ad, IsimOnce once, bool uzar, bool beli
     std::lock_guard<std::mutex> kl(isimKilit);
     isimAra = c;
     if (!isimYol.adim) isimYol.tek = true;
+    else isimYol.adim = std::max(isimYol.adim, 3); // one that was taken up again
     isimYol.uzar = uzar;
     isimYol.bekler = 0;
     if (!belirsiz) isimYol.adim = 4; // the line of the last step says that it was sent
@@ -363,7 +384,7 @@ static void isimBekle(const std::string& ad, IsimOnce once, bool uzar, bool beli
     if (simdi.cevap && !simdi.bos) {
       if (simdi.sahip != once.ben) {
         gunluk("isim: sahibi baskasi");
-        c = isimSonSozu(IS_BASKASI, ad);
+        c = isimSonSozu(IS_BASKASI, ad, belirsiz && !gitti && kilitli); // only our own second step brings the deposit back
         k = 1;
         return;
       }
@@ -386,6 +407,12 @@ static bool isimGitti(const std::string& ham) { // the node took the second step
 static bool belirsizMi(const std::string& ham, DWORD k) { // the wallet program says so, was stopped, or ended without a word. 999: it never started
   const std::string h = hataSatiri(ham);
   return k && (k == 998 || h.rfind("NOT KNOWN: ", 0) == 0 || isimGitti(ham) || (h.empty() && k != 999));
+}
+// The wallet program has handed the registration over, or perhaps: from there on the node knows whose the name is. Without an answer to the commitment itself nothing is locked yet (kilitli)
+static bool kayitVerildi(const std::string& ham, DWORD k, const IsimYol& y) {
+  if (!k || isimGitti(ham)) return true;
+  if (!belirsizMi(ham, k)) return false;
+  return y.adim >= 3 || (y.kilitli && (y.devam || hataSatiri(ham).rfind("NOT KNOWN: ", 0) == 0));
 }
 struct IsimSonu { // the thread that buys ends: whatever ended it, a result is there, or the steps would stand in the room for ever
   bool verildi = false;
@@ -419,9 +446,10 @@ static void isimAlVe(const std::string& girdi, const std::string& ad, const Kasa
   yarimSonuc(ham, k, ad, yer);
   const bool belirsiz = belirsizMi(ham, k), gitti = k && isimGitti(ham);
   const IsimYol yol = isimYolu();
-  if (!k || gitti || (belirsiz && yol.adim >= 3)) isimBekle(ad, once, ham.find(".jj extended by one year ") != std::string::npos, k != 0, gitti, yer, c, k); // from there on the registration can be out: the node knows
+  const bool verildi = kayitVerildi(ham, k, yol);
+  if (verildi) isimBekle(ad, once, ham.find(".jj extended by one year ") != std::string::npos, k != 0, gitti, yer, c, k);
   else c = isimKesikSozu(c, ham, yol);
-  if (!k) c += isimEskisi(ham);
+  if (verildi) c += isimEskisi(ham); // isimBekle has put its own sentence in the place of all others
   {
     std::lock_guard<std::mutex> kl(isimKilit);
     isimBiten = biten;
@@ -432,7 +460,7 @@ static void isimAlVe(const std::string& girdi, const std::string& ad, const Kasa
 // Reads the list: for a wallet that is seen for the first time, when the wallet program has written its file, when a purchase has ended, and with a new block while one of them can still change
 static void yarimDongu() {
   KasaYeri son;
-  bool okundu = false;
+  bool okundu = false, kasasiz = false;
   std::vector<KasaYeri> soylenen; // the wallets of which it was said: once for each start of the program. Another network with a node of its own starts it anew
   std::vector<YarimIsim> verilen; // what the room was given last. Not yarimlar: a question reads them too (yarimYetis)
   FILETIME yazildi{};
@@ -442,7 +470,15 @@ static void yarimDongu() {
     if (yarimGoster) PostMessageW(ana, WM_APP + 18, 0, 0); // the room was busy
     if (demo || !agVar || isimSuruyor || GetTickCount64() < bekle) continue;
     const KasaYeri yer = simdikiKasa();
-    if (!yer.belli || yer.yol.empty() || kasasiYok(yer)) continue;
+    if (!yer.belli || yer.yol.empty()) continue;
+    if (kasasiYok(yer)) { // nothing is read here, but what was said about the wallet before this one goes
+      if (okundu && !std::exchange(kasasiz, true)) {
+        gunluk("yarim isimler: burada cuzdan yok");
+        PostMessageW(ana, WM_APP + 18, 0, 0);
+      }
+      continue;
+    }
+    kasasiz = false;
     const bool ilk = !okundu || !ayniKasa(son, yer);
     bool var = false, canli = false;
     FILETIME t{};

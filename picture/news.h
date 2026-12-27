@@ -50,7 +50,7 @@ static void haberIleri() { // the next one, if none is on the screen
     kutuKart(ne);
   }
   // of a purchase that was cut off: not on the way into the room that lists it, which takes it back once it stands there
-  if (ozPencere && ozRenk == 3 && !odaSonuyor && odaOnde()) {
+  if (ozPencere && ozRenk == 3 && !odaSonuyor && (!odaHazir || odaOnde())) {
     std::stable_partition(haberSira.begin(), haberSira.end(), [](const Haber& h) { return !(h.kutu & HB_YARIM); });
     if (!haberSira.empty() && (haberSira[0].kutu & HB_YARIM)) return;
   }

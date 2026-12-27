@@ -1793,7 +1793,9 @@ static int takasAdimlar(const std::wstring& adimlar) {
       if (const size_t r = v.find(L':'); p && r != std::wstring::npos) panelGoruntu(p, v.substr(r + 1));
       if (p && !IsWindowEnabled(GetDlgItem(p, no))) gunluk("takas-dene: kapan %d donuk", no);
       else if (p) tusaBas(GetDlgItem(p, no));
-    } else if (ne == L"ag") { // as if another network were chosen, or the node named another one
+    } else if (ne == L"kasayolu") denemeKasa = v; // as if the wallet of this network were another file, or there were none
+    else if (ne == L"yarimhaber") gunluk("takas-dene: yarim haberi %d", (int)haberDuruyor(HB_YARIM, 3));
+    else if (ne == L"ag") { // as if another network were chosen, or the node named another one
       std::lock_guard<std::mutex> kl(agKilit);
       agAgi = dar(v);
       agDenemeIsaret = false;

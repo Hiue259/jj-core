@@ -1790,6 +1790,19 @@ def step_stands(p, what, name, lines):
     step(p, what, lambda: readable(whole, seen) or time.sleep(0.5), 60)
 
 
+def says_blocks(passed):
+    """how many blocks have passed, by the digit alone: for the reader of whole sentences 0 of 3 and 1 of 3 are as good as the same. It stands still meanwhile"""
+    wanted, read = {'tr': r'(\d)\s*/\s*3\s*bl', 'en': r'(\d)\s*of\s*3\s*bl'}[language], []
+    for turned in (False, True):
+        read += [n for x in on_screen(turned=turned) for n in re.findall(wanted, x)]
+        if str(passed) in read:
+            break
+    if not read:
+        print(f'::warning title=not tried::that the page counts {passed} of 3 blocks: no reading of the screen has that digit', flush=True)
+        return
+    c.said(str(passed) in read, f'and it says {passed} of 3', f'{read}')
+
+
 def one_block(node, most=1):
     """lets the node find a block, and stops it again. It can find more before it hears that: how many came"""
     before = node.height()
@@ -1809,12 +1822,13 @@ def buy_step_by_step(p, o, node, name):
         step_stands(p, 'the first step is sent, and waits for a block', name, WAITS)
         passed = one_block(node)
         if passed < 3:  # with the third the name is told
-            step_stands(p, f'{passed} of 3 blocks have passed', name, [x.format(passed) for x in PASSES])
+            step_stands(p, 'some of the blocks have passed', name, [x.format(passed) for x in PASSES])
+            says_blocks(passed)
             one_block(node, 3 - passed)
         else:
-            print(f'    {passed} blocks came at once: the waiting was over before it could be read', flush=True)
+            print(f'::warning title=not tried::the page of a purchase while its blocks pass: {passed} came at once, and the waiting was over before it could be read', flush=True)
         if owner(node, name):
-            print('    the name was in a block before that step could be read', flush=True)
+            print('::warning title=not tried::the page of a purchase while the name is told: it was in a block before that could be read', flush=True)
         else:
             step_stands(p, 'the name is told, and waits for the next block', name, WRITES)
             c.said(not owner(node, name) and purchases(0) == 0, 'until then it is not ours, and the purchase goes on', f'{owner(node, name)}, {purchases(0)}')

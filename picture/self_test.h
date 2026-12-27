@@ -1486,6 +1486,9 @@ static int kendiniDene(const std::wstring& yol) {
       const std::string yok = "You have no name yet. Register one: name-register <name>\r\n";
       soyle();
       haberIleri();
+      odaHazir = false; // still on the way into it
+      haberIleri();
+      odaHazir = true;
       const bool bekler = haberSira.size() == 1 && !haberVar;
       haberSira.push_back(Haber{-1, 0, L"JJ", L"other"});
       haberIleri();
@@ -1493,7 +1496,7 @@ static int kendiniDene(const std::wstring& yol) {
       denemeArkada = true;
       haberVar = haberVerildi = false;
       haberIleri();
-      bak("cut off: no notice comes up over the room that lists it, and it holds up no other one", bekler && oteki && haberVar && haberBu.kutu == HB_YARIM);
+      bak("cut off: no notice comes up over the room that lists it nor on the way into it, and it holds up no other one", bekler && oteki && haberVar && haberBu.kutu == HB_YARIM);
       bilinen(kasa, {isim_("ready")});
       denemeArkada = true;
       soyle();
@@ -1506,6 +1509,11 @@ static int kendiniDene(const std::wstring& yol) {
       odaListeKur("names", yok, kasa);
       bak("the room lists it: its notice goes when the room is in front, and not while another program is", durur && gorundu && haberSira.empty());
       bak("and its line says how many blocks are left", satir);
+      YarimIsim onun = isim_("sent");
+      onun.baskasi = true;
+      bilinen(kasa, {onun});
+      odaListeKur("names", yok, kasa);
+      bak("its second step is sent, and the name is somebody else's: its line says that, and not that the network is waited for", odaSatirlar.size() == 1 && odaSatirlar[0].orta.rfind(D(L"başkası aldı"), 0) == 0 && odaSatirlar[0].metin.empty());
       denemeArkada = true;
       for (const char* durum : {"sent", "burned"}) {
         bilinen(kasa, {isim_(durum)});
@@ -3773,7 +3781,7 @@ static int kendiniDene(const std::wstring& yol) {
       const struct {
         const char* ek;
         int ne;
-      } T[] = {{"\"state\":\"ready\"", YI_SURER}, {"\"state\":\"waiting\"", YI_SURER}, {"\"state\":\"sent\"", YI_BEKLER}, {"\"state\":\"busy\"", YI_ALIYOR},
+      } T[] = {{"\"state\":\"ready\"", YI_SURER}, {"\"state\":\"waiting\"", YI_SURER}, {"\"state\":\"sent\"", YI_BEKLER}, {"\"state\":\"sent\",\"owner\":\"jj1x\"", YI_BASKASI}, {"\"state\":\"busy\"", YI_ALIYOR},
                {"\"state\":\"burned\"", YI_YENI}, {"\"state\":\"past\"", YI_YENI}, {"\"state\":\"burned\",\"owner\":\"jj1x\"", YI_YOK}, {"\"state\":\"refused\"", YI_YOK},
                {"\"state\":\"unsent\"", YI_YOK}, {"\"state\":\"own\"", YI_YOK}, {"\"state\":\"taken\",\"depositBack\":true,\"owner\":\"jj1x\"", YI_SURER},
                {"\"state\":\"taken\",\"depositBack\":false,\"owner\":\"jj1x\"", YI_YOK}, {"\"state\":\"unknown\",\"why\":\"blocks\"", YI_SURER}, {"\"state\":\"unknown\",\"why\":\"behind\"", YI_SURER},
@@ -3840,6 +3848,9 @@ static int kendiniDene(const std::wstring& yol) {
         isimSatirGeldi("the node is opening; it is asked again for 5 minutes");
         bekler &= isimYol.adim == 2 && isimYol.blok == 1 && isimAdimlari(isimYol)[1].alt == D(L"Düğüm açılıyor; hazır olması bekleniyor");
         isimSatirGeldi("the node is opening; and something else stands behind it");
+        bekler &= !isimYol.bekler && isimYol.adim == 2 && isimAdimlari(isimYol)[1].alt == olagan; // any other line: it goes on
+        isimSatirGeldi("the node is opening; it is asked again for 5 minutes");
+        isimSatirGeldi("");
         bekler &= isimYol.bekler == 2;
         isimSatirGeldi("commitment mined in block 8; waiting for 2 more block(s)...");
         bekler &= isimAdimlari(isimYol)[1].alt == olagan;
@@ -3848,6 +3859,39 @@ static int kendiniDene(const std::wstring& yol) {
       isimSatirGeldi("the node does not answer; it is asked again for 30 seconds");
       bekler &= isimAdimlari(isimYol)[2].alt == D(L"Düğüm cevap vermedi; yeniden soruluyor") && isimAdimlari(isimYol)[1].alt == isimAdimlari([] { IsimYol y = isimYol; y.bekler = 0; return y; }())[1].alt;
       bak("the wallet program waits for the node: said in the step that is at work, until its next line", bekler);
+      {
+        IsimYol y;
+        auto kalir = [&](int ne, ULONGLONG ms) {
+          y.bekler = ne, y.beklerAn = 1000;
+          isimBekleBak(y, 1000 + ms);
+          return y.bekler == ne;
+        };
+        bak("and no longer than it asks again: that the node is back it does not say", kalir(1, 29000) && !kalir(1, 30000) && kalir(2, 299000) && !kalir(2, 300000));
+      }
+      isimYolBasla(false);
+      isimSatirGeldi("asking the chain for the earlier commitment for abcde.jj");
+      isimSatirGeldi("the deposit of 100,00 JJ of the earlier purchase of abcde.jj is burned: its commitment in block 7 is too old");
+      bak("the first deposit burned: the asking is over, and nothing of the new purchase is sent yet", !isimYol.adim && !isimYol.kilitli);
+      {
+        const std::string hata = "ERROR: NOT KNOWN: x (the commitment is kept in x; run y again)", sure = D(" Bunun için belli sayıda blok var; geçerse depozito yanar.");
+        auto son = [&](const std::string& h, int adim, bool kilitli) {
+          IsimYol y;
+          y.adim = adim, y.kilitli = kilitli;
+          return isimKesikSozu(turkceCikti("name-register", h, 1), h, y);
+        };
+        auto biter = [&](const std::string& s) { return s.size() > sure.size() && s.compare(s.size() - sure.size(), sure.size(), sure) == 0; };
+        bool hepsi = biter(son(hata, 0, false));
+        for (const char* h : {"ERROR: node rejected it: \"queue-full\" (the commitment is kept in x; run y again)", "ERROR: node rejected it: insufficient balance (5,00 JJ needed) (the commitment is kept in x; run y again)", "ERROR: the commitment is neither pending nor in a recent block (the commitment is kept in x; run y again)"})
+          hepsi &= biter(son(h, 3, true));
+        bak("every end with a deposit that can still be saved says that the time for it is limited", hepsi && !biter(son("ERROR: abcde.jj was registered first by jj1x; your deposit is refunded in the next block", 3, true)) && !biter(son("ERROR: NOT KNOWN: x", 0, false)));
+        IsimYol y;
+        y.adim = 1, y.kilitli = true;
+        const bool bilinmez = kayitVerildi(hata, 1, y), sessiz = kayitVerildi("", 1, y) || kayitVerildi("ERROR: x", 998, y);
+        y.devam = true;
+        const bool devam = kayitVerildi("", 1, y) && kayitVerildi("ERROR: x", 998, y) && !kayitVerildi("ERROR: x", 1, y);
+        y = {};
+        bak("whether the registration was handed over: known from what is locked, not from the step alone", bilinmez && !sessiz && devam && !kayitVerildi(hata, 1, y));
+      }
       isimYolBasla(false);
       {
         const std::string gitti = "ERROR: the second step of your purchase of abcde.jj is sent, and it is not known who has the name now: the node does not say it. Look later with names-unfinished",
@@ -4705,7 +4749,7 @@ static int kendiniDene(const std::wstring& yol) {
       };
       auto bekleyen = [&](int ne) {
         IsimYol y = yolu_(2, 1, 3, false);
-        y.bekler = ne;
+        y.bekler = ne, y.beklerAn = GetTickCount64();
         return y;
       };
       IsimYol kalanli = yolu_(2, 0, 0, false), kilitli = yolu_(3, 3, 3, false);
@@ -4722,6 +4766,7 @@ static int kendiniDene(const std::wstring& yol) {
           {"longer", 2, yolu_(4, 0, 0, true), genis(isimSonSozu(IS_UZADI, uzun))},
           {"not longer yet", 2, yolu_(4, 0, 0, true), genis(isimSonSozu(IS_UZAMADI, uzun))},
           {"somebody else", 2, yolu_(4, 3, 3, false), genis(isimSonSozu(IS_BASKASI, uzun))},
+          {"somebody else, no answer", 2, yolu_(3, 3, 3, false), genis(isimSonSozu(IS_BASKASI, uzun, true) + isimEskisi("the deposit of 500,00 JJ of the earlier purchase of " + uzun + ".jj is burned: its commitment in block 123456 is too old\r\n"))},
           {"nobody", 2, yolu_(4, 3, 3, false), genis(isimSonSozu(IS_YOK, uzun, true))},
           {"no answer", 2, yolu_(3, 3, 3, false), genis(isimSonSozu(IS_BILINMIYOR, uzun, true))},
           {"not known whose", 2, yolu_(3, 3, 3, false), genis(isimSonSozu(IS_GITTI, uzun, true))},

@@ -343,9 +343,9 @@ for x in reasons + ['Compare it with your address if you know it: other words, o
 # ---- the steps of a purchase are read from the lines of the wallet program: every piece of these patterns stands in one of its sentences
 sentences = re.sub(r'(?m)^ *//.*$| // .*$', '', wallet + (here.parent / 'src' / 'wallet_cli' / 'names.rs').read_text(encoding='utf-8'))
 own = (here / 'purchase.h').read_text(encoding='utf-8')
-patterns = [x for f in ('isimSatirGeldi', 'yarimSonuc', 'isimAlVe', 'isimGitti', 'belirsizMi', 'isimKesikSozu', 'isimEskisi') for x in re.findall(r'"((?:step|resuming|asking|waiting|commitment|the (?:deposit|second|chain|commitment|node)|\.jj |NOT KNOWN|node rejected|cannot reach)[^"]*)"', re.search(r'(?ms)^static [^\n]*\b' + f + r'\(.*?^\}', own)[0])]
-if len(patterns) != 26:
-    bad.append(f'purchase.h: {len(patterns)} patterns for the lines of a purchase, not 26')
+patterns = [x for f in ('isimSatirGeldi', 'yarimSonuc', 'isimAlVe', 'isimGitti', 'belirsizMi', 'isimKesikSozu', 'eskiAlim') for x in re.findall(r'"((?:step|resuming|asking|waiting|commitment|the (?:deposit|second|chain|commitment|node)|\.jj |NOT KNOWN|node rejected|cannot reach)[^"]*)"', re.search(r'(?ms)^static [^\n]*\b' + f + r'\(.*?^\}', own)[0])]
+if len(patterns) != 27:
+    bad.append(f'purchase.h: {len(patterns)} patterns for the lines of a purchase, not 27')
 # and what is said about them. Not looked at: the order of the pieces, and whether it is this sentence of the wallet program and not another one that they stand in
 translated = (here / 'wallet.h').read_text(encoding='utf-8')
 for table, begins, ends, many in (('HATA_CUMLE', '*.jj belongs to *: it expires', '*.jj was registered first by *', 29), ('SONUC_CUMLE', 'step 1/2: *', 'step 2/2: *', 16)):
@@ -365,7 +365,9 @@ def is_said(piece): # as a whole, or put together from pieces that are
 
 AHEAD = 'it is asked again for ', 'it is not known who has the name now', 'the node is still opening: '  # the picture knows these before the wallet program says them. As soon as it says one of them, all have to stand there
 if not any(x in sentences for x in AHEAD):
-    patterns = [x for x in patterns if not any(y in x for y in AHEAD)]
+    left_out = [x for x in patterns if any(y in x for y in AHEAD)]
+    patterns = [x for x in patterns if x not in left_out]
+    print(f'not compared yet, for the wallet program does not say them (jj-chain/jj-core#203): {len(left_out)} patterns')
 for x in patterns:
     for piece in x.replace('.jj extended', '*extended').split('*'):
         if not is_said(piece):

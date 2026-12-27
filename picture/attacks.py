@@ -973,7 +973,7 @@ elif job[0] == 'address':""", 1).replace("    time.sleep(0 if job[0] in", f"""  
         check('it cannot be read what was begun: nothing is asked and nothing is sent, and why', code == 0 and 'soruldu 0' in said(log)[-1] and not bought and 'okunamad' in log.split('oda soz: ')[-1][:160], f'{code} {said(log)} {bought} {log[-900:]}')
         code, log, bought = go('bekle:5000;yarimbak:abcde;yarimbas;isimson:30000', in_turns([], None, [begun('abcde', 'ready', account=2)], touch=(1,)), answer='vazgec')
         check('the file was written after the list was read: it is read again before the question', code == 0 and 'soruldu 1' in said(log)[-1] and 'Hesap 2' in said(log)[-1] and not bought, f'{code} {said(log)} {bought} {log[-900:]}')
-        code, log, bought = go('bekle:3000;hesapyaz:1;yarimbak:abcde;hesapyaz:1;yarimbas;isimson:30000;tamam;hesapyaz:0;yarimbak:abcde;yarimbas;isimson:30000', in_turns([], None, [begun('abcde', 'ready', account=1)]))
+        code, log, bought = go('bekle:3000;hesapyaz:1;yarimbak:abcde;hesapyaz:1;yarimbas;isimson:30000;bekle:2500;tamam;hesapyaz:0;yarimbak:abcde;yarimbas;isimson:30000', in_turns([], None, [begun('abcde', 'ready', account=1)]))
         s = said(log)
         check('one account was cut off and another one buys at once: the question says so', code == 0 and 'soruldu 1' in s[-1] and 'Hesap 1' in s[-1], f'{code} {s} {bought} {log[-900:]}')
         # said once: with every block the list is read again and is another one each time, rooms are opened and left, and another network is chosen (it has its own purchase, said once too) and this one again
@@ -990,6 +990,10 @@ elif job[0] == 'address':""", 1).replace("    time.sleep(0 if job[0] in", f"""  
         code, log, _ = go(f'bekle:6000;ag:other-test-1;bekle:5000;ag:{NET};bekle:6000', program, at=grows)
         names = [json.loads(x).get('expect-network') for x in (work / 'every.txt').read_text().splitlines()] if (work / 'every.txt').exists() else []
         check('another network of the same node is chosen and this one again: it is not said a second time', code == 0 and notices(log) == 2 and [x for i, x in enumerate(names) if i == 0 or names[i - 1] != x] == [NET, 'other-test-1', NET], f'{code} {notices(log)} {names} {log[-900:]}')
+        # a network in which there is no wallet: nothing is read there, and the notice about the other one goes all the same
+        code, log, _ = go(f'bekle:6000;yarimhaber;kasayolu:{work / "none.json"};bekle:3000;yarimhaber', program, at=grows)
+        there = re.findall(r'yarim haberi (\d)', log)
+        check('a network without a wallet is chosen: the notice about the purchase that was cut off goes', code == 0 and there == ['1', '0'] and log.count('burada cuzdan yok') == 1, f'{code} {there} {log[-900:]}')
         # a question for another name stands there, it is refused, and before that is heard of the purchase that was cut off goes on: the late no says nothing, and the result comes once
         slow = ['resuming the earlier commitment for abcde.jj', 'commitment is 3 blocks deep (block 8)', step2]
         code, log, bought = go('icice:hayir,name-register,xyzab,abcde;bekle:10000;odasoz', stands_in([begun('abcde', 'ready')], (['finish'], slow, 6, 0)))
@@ -1142,10 +1146,34 @@ elif False:""", 1).replace("    time.sleep(0 if job[0] in", f"""    if job[0] ==
             check(f'{what}, and the name is ours: said', code == 0 and pages[-1]['hal'] == '2' and pages[-1]['soz'].startswith(mine), f'{code} {pages[-1:]} {log[-900:]}')
         code, log, pages = go('isim:abcde;isimson:40000;bekle:3000', lost, None, code=1, wait=0, handed=True)
         check('no answer to the registration, and the node names nobody: not called sent, and the list is to be looked at first', code == 0 and pages[-1]['hal'] == '2' and pages[-1]['soz'].startswith('HATA') and 'bilinmiyor' in pages[-1]['soz'] and pages[-1]['soz'].index('soldaki listeye bak') < pages[-1]['soz'].index('yeniden al') and len(looks) == 6, f'{code} {looks} {pages[-1:]} {log[-900:]}')
+        # one that is taken up again and is deep enough: the registration goes out with no word between
+        again_ = ['resuming the earlier commitment for abcde.jj', lost[-1]]
+        code, log, pages = go('isim:abcde;isimson:40000', again_, ours, code=1, wait=0, after=2, handed=True)
+        check('taken up again, no answer, and the name is ours: said', code == 0 and pages[-1]['hal'] == '2' and pages[-1]['soz'].startswith(mine) and [p['adim'] for p in pages if p['hal'] == '1'][-1] == '3', f'{code} {pages} {log[-900:]}')
+        code, log, pages = go('isim:abcde;isimson:40000;bekle:3000', again_, None, code=1, wait=0, handed=True)
+        check('taken up again, no answer, and the node names nobody: it is the registration that is not known of', code == 0 and pages[-1]['hal'] == '2' and 'kay\u0131t verilirken cevap gelmedi' in pages[-1]['soz'] and 'depozito yanar' in pages[-1]['soz'] and len(looks) == 6, f'{code} {looks} {pages[-1:]} {log[-900:]}')
+        # a new deposit after one that burned, and the commitment itself gets no answer: no name was told to anybody
+        gone_first = 'the deposit of 100,00 JJ of the earlier purchase of abcde.jj is burned: its commitment in block 7 is too old'
+        code, log, pages = go('isim:abcde;isimson:40000;isimsayfa', ['asking the chain for the earlier commitment for abcde.jj', gone_first, lost[-1]], None, code=1, wait=0)
+        check('a new deposit, and no answer to the commitment: that is said, with both deposits and the time that is left', code == 0 and pages[-1]['hal'] == '2' and all(x in pages[-1]['soz'] for x in ('\u00f6n kayd\u0131 ald\u0131ktan sonra cevap vermedi', 'ikinci bir depozito kilitlenmez', 'depozito yanar', '100,00 JJ depozito yand\u0131')) and not looks, f'{code} {looks} {pages[-1:]} {log[-900:]}')
+        # somebody else has the name, and whether our second step went out is not known: only that one brings the deposit back
+        code, log, pages = go('isim:abcde;isimson:40000', lost, theirs, code=1, wait=0, handed=True)
+        check('no answer to the registration, and the name is somebody else\'s: how the deposit comes back is said', code == 0 and pages[-1]['hal'] == '2' and said['tr'][1] in pages[-1]['soz'] and 'depozito geri al\u0131n\u0131r' in pages[-1]['soz'] and 'depozito yanar' in pages[-1]['soz'], f'{code} {pages[-1:]} {log[-900:]}')
+        code, log, pages = go('isim:abcde;isimson:40000', [gone_first, *STEPS], theirs, wait=0, after=2)
+        check('somebody else was faster, and the first deposit did burn: both are said', code == 0 and pages[-1]['hal'] == '2' and said['tr'][1] in pages[-1]['soz'] and '100,00 JJ depozito yand\u0131' in pages[-1]['soz'] and 'depozito geri al\u0131n\u0131r' not in pages[-1]['soz'], f'{code} {pages[-1:]} {log[-900:]}')
+        code, log, pages = go('isim:abcde;isimson:40000;isimsayfa', STEPS[:3] + ['ERROR: node rejected it: "queue-full" (the commitment is kept in x; run y again)'], None, code=1, wait=0)
+        check('the second step is refused: that the time for it is limited is said', code == 0 and pages[-1]['hal'] == '2' and 'D\u00fc\u011f\u00fcm kabul etmedi' in pages[-1]['soz'] and 'depozito yanar' in pages[-1]['soz'], f'{code} {pages[-1:]} {log[-900:]}')
+        # the list after that: our second step is in a block, and the name is somebody else's
+        for language, has in (('tr', 'ba\u015fkas\u0131 ald\u0131'), ('en', 'somebody else has it')):
+            code, log, pages = go('isim:abcde;isimson:40000;bekle:3000', STEPS, theirs, wait=0, after=2, language=language, unfinished=[{**ready, 'state': 'sent', 'owner': theirs}])
+            check(f'the list says of such a name that somebody else has it, and not that the network is waited for ({language})', code == 0 and 'yarim isimler: 1' in log and has in pages[-1]['satir'] and waited[language] not in pages[-1]['satir'], f'{code} {pages[-1:]} {log[-900:]}')
         # the node took the second step, and did not say after that who has the name. No "step 2/2" is said then
         gone_ = 'ERROR: the second step of your purchase of abcde.jj is sent, and it is not known who has the name now: the node does not say it. Look later with names-unfinished'
+        silent = {'tr': 'D\u00fc\u011f\u00fcm cevap vermedi; yeniden soruluyor', 'en': 'The node did not answer; it is asked again'}
         for language, whose_, again in (('tr', 'kimde oldu\u011fu bilinmiyor', 'yeniden al'), ('en', 'not known who has the name', 'same name again')):
-            code, log, pages = go('isim:abcde;isimson:40000;bekle:3000', STEPS[:3] + [gone_], None, code=1, wait=0, handed=True, language=language)
+            code, log, pages = go('isim:abcde;isimson:40000;bekle:3000', STEPS[:3] + ['the node does not answer; it is asked again for 30 seconds', f'>{silent[language]}', gone_], None, code=1, wait=.3, handed=True, language=language)
+            on = [p for p in pages if p['hal'] == '1']
+            check(f'the wallet program has given up asking: the page does not say any more that it asks again, and the list has no such name ({language})', any(silent[language] in p['bu'] for p in on) and silent[language] not in on[-1]['bu'] and not pages[-1]['satir'].startswith('abcde.jj'), str(pages))
             check(f'the second step is sent and nobody says who has the name: that is said, it is not called ours, and the node was asked ({language})', code == 0 and pages[-1]['hal'] == '2' and whose_ in pages[-1]['soz'] and again in pages[-1]['soz'] and said[language][0] not in log and said[language][5] not in pages[-1]['soz'] and len(looks) == 6 and 'taninmayan satir' not in log and 'unknown line' not in log, f'{code} {looks} {pages[-1:]} {log[-900:]}')
         for what, owner_, begins in (('ours', ours, mine), ('of somebody else', theirs, 'HATA: ' + said['tr'][1])):
             code, log, pages = go('isim:abcde;isimson:40000', ['resuming the earlier commitment for abcde.jj: the chain has it', gone_], owner_, code=1, wait=0, after=2, handed=True)
@@ -1191,7 +1219,7 @@ elif False:""", 1).replace("    time.sleep(0 if job[0] in", f"""    if job[0] ==
         check('nothing was sent: the form is there with the reason below it', code == 0 and pages[-1]['hal'] == '0' and pages[-1]['form'] == '1' and pages[-1]['soz'].startswith('HATA'), f'{code} {pages[-1:]} {log[-900:]}')
         # not known whether it went: that is no refusal, and the page stays until it was read
         code, log, pages = go('isim:abcde;isimson:40000;isimsayfa;tamam', ['ERROR: NOT KNOWN: no answer (the commitment is kept in x; run y again)'], None, code=1, wait=0)
-        check('not known whether the commitment went: said on the page, and the form comes after that', code == 0 and [p['hal'] for p in pages][-2:] == ['2', '0'] and 'bilinmiyor' in pages[-2]['soz'], f'{code} {pages[-2:]} {log[-900:]}')
+        check('not known whether the commitment went: said on the page, and the form comes after that', code == 0 and [p['hal'] for p in pages][-2:] == ['2', '0'] and all(x in pages[-2]['soz'] for x in ('bilinmiyor', 'ikinci bir depozito kilitlenmez', 'depozito yanar')) and 'Hareketler' not in pages[-2]['soz'], f'{code} {pages[-2:]} {log[-900:]}')
         # the thread that buys breaks down: the steps do not stand there for ever
         code, log, pages = go('isim:patlar;isimson:40000;isimsayfa;tamam', STEPS, None)
         check('the work breaks down inside: that is said, and the form comes back', code == 0 and 'isim: test: on purpose' in log and [p['hal'] for p in pages][-2:] == ['2', '0'] and 'beklenmedik' in pages[-2]['soz'] and pages[-1]['form'] == '1', f'{code} {pages[-2:]} {log[-900:]}')

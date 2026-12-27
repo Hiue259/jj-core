@@ -1123,6 +1123,7 @@ static std::wstring isimNotu() { // the price comes from the length; no node is 
     return h == parolaYer.hesap ? yerKoy(D(L"Bu isim senin. Bir yıl uzatmak {1} JJ."), bedel) : yerKoy(D(L"Bu isim zaten senin: {1}. Uzatmak için o hesabı seç."), hesapSoz(h));
   }
   if (hal == YI_BEKLER) return D(L"Bu ismin kaydı gönderildi; ağın yazması bekleniyor.");
+  if (hal == YI_BASKASI) return D(L"Bu ismi başkası aldı. İkinci adımın gönderildi.");
   if (hal == YI_ALIYOR) return D(L"Bu cüzdan bu ismi şu an başka bir pencerede alıyor; bitmesini bekle.");
   int h = 0;
   if (const int baska = yarimBaska(ad, parolaYer, h); baska != YI_YOK)
@@ -1906,9 +1907,9 @@ static void odaListeKur(const std::string& komut, const std::string& c, const Ka
     for (const YarimIsim& b : yarimListe(yer)) {
       if (isimSayfa.hal == 1 && b.ad == isimSayfa.ad) continue;
       const int ne = yarimNe(b);
-      const bool surer = ne == YI_BEKLER || ne == YI_ALIYOR;
+      const bool surer = ne == YI_BEKLER || ne == YI_ALIYOR || ne == YI_BASKASI; // nothing to do here
       if (surer && !isimSatiri(c, b.ad).empty()) continue; // the network has written it: it stands below
-      OdaSatir r{genis(b.ad) + L".jj", ne == YI_BEKLER ? D(L"ağın yazması bekleniyor") : ne == YI_ALIYOR ? D(L"başka bir pencerede alınıyor") : ne == YI_YENI ? D(L"yarım kaldı, süresi geçti") : b.geri ? D(L"depozito geri alınabilir") : D(L"yarım kaldı"), L"", 0.f, surer};
+      OdaSatir r{genis(b.ad) + L".jj", ne == YI_BEKLER ? D(L"ağın yazması bekleniyor") : ne == YI_BASKASI ? D(L"başkası aldı") : ne == YI_ALIYOR ? D(L"başka bir pencerede alınıyor") : ne == YI_YENI ? D(L"yarım kaldı, süresi geçti") : b.geri ? D(L"depozito geri alınabilir") : D(L"yarım kaldı"), L"", 0.f, surer};
       if (yarimKesik(b) && b.kalan >= 0) r.sag = std::to_wstring(b.kalan) + D(L" blok"); // so long it can still be finished
       if (b.hesap != yer.hesap) r.orta += L"   \u00B7   " + hesapAdi(b.hesap);
       else if (!surer) r.metin = genis(b.ad); // a click writes it into the form
@@ -2924,6 +2925,13 @@ static void isimSayfaAc() { // WM_APP + 17: the wallet program has it from here 
   isimSayfaYaz();
 }
 static void isimAdimiGoster() { // WM_APP + 16
+  static UINT_PTR saat = 0; // "the node did not answer" goes by itself too
+  if (isimYolu().bekler && !saat) saat = SetTimer(nullptr, 0, 1000, [](HWND, UINT, UINT_PTR no, DWORD) {
+    if (isimYolu().bekler) return;
+    KillTimer(nullptr, no);
+    saat = 0;
+    isimAdimiGoster();
+  });
   if (isimSayfa.hal != 1 || !ozPencere || ozRenk != 3 || odaSonuyor || odaAciliyor) return;
   const std::wstring ad = genis(isimSayfa.ad) + L".jj";
   if (odaListeTur == "names" && !odaSatirlar.empty() && odaSatirlar[0].ad == ad) odaSatirlar[0].oran = isimOrani(isimYolu());
