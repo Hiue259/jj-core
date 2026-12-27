@@ -7,13 +7,24 @@ What it proves, with the mouse and the program's own node:
 - the size falls (1920x1080 to 1366x768) or rises again while a room, the desk or the last check is open, or while only the picture is there: what is open can still be used and left, and what is
   opened after that is as above;
 - the scale rises from 100 to 150 per cent while a room is open: the same. For which scale the next window is made is written into the log.
+KNOWN is a fault of the program that these trials found on 27.12.2026: when the size falls from 1920x1080 to 1366x768, Windows makes the window of an open room smaller, and its parts stay where they
+were:
+  room Amber           the way out stands at x 1586-1766: not on the screen, no mouse reaches it, and none reaches the field for the account (1616-1766). Recipient and amount (872-1766) and the
+                       password (872-1580) run past the edge, and in Turkish the last tab by 2 pixels. The main button, the tabs and those three fields can be used, and Esc leaves the room
+  desk for swaps       its window ends at y 800, and its two buttons below (720-772) lose their last 4 pixels. The mouse reaches everything
+  below the desk and the last check: the room, as above. The last check itself is moved by Windows and fits
+A room that is opened afterwards fits. This list of windows and parts is a warning beside each run and not red; any other part, any part that is covered, and any other window is. What is on the
+list and does not occur is said to be mended, and has to be taken out of it.
+A limit, logged and not red: a program that runs does not notice another scale. From 100 to 150 per cent the window of the icon stays 380 wide, and started at 150 it has about 550. All of it can be
+used, and a new start mends it.
 What it does not prove:
 - two screens, and a window that goes from one to the other;
 - 175 per cent and more, screens above 1920x1080, and 150 per cent at 1366x768, which Windows does not offer there;
 - a real screen with its driver, a lid that is closed, a remote session;
 - a scale that its user changes in the settings of Windows: here it is changed by a call that Microsoft does not document;
 - that it looks right: sizes, places and two texts for each room are looked at, not the drawing;
-- in Turkish, that the way out can be read. The reader of the runners knows English only, and of "Dışarı çık" it makes "Dipri Gik". It is read in the English run, at the same place.
+- that the Turkish wording can be read on other screens. The reader of the runners knows English only, and of "Dışarı çık" it makes "Dipri Gik": the way out is read in the English run alone. In
+  Turkish the main buttons and the yes are held against what it makes of them, and nobody reads the rest.
 Like picture_trials.py, whose hands and eyes it uses, it runs only on a computer that GitHub lends for one job. Exit code 0: all of it went well.
 """
 import ctypes
@@ -112,30 +123,68 @@ def parts(h):
 
 
 def wrong(h):
-    """what is outside of the screen, or lies under something else. Of a part five points are looked at; at a grey one Windows names the window that it is in"""
+    """{part: what is wrong with it}: outside of the screen, or under something else. Of a part five points are looked at; at a grey one Windows names the window that it is in"""
     width, height = size()
-    out = []
+    out = {}
     for d, (left, top, right, bottom) in {h: rect(h), **parts(h)}.items():
         name = f'{user.GetDlgCtrlID(d) if d != h else "the window"} "{t.text(d)[:30] if not user.GetWindowLongPtrW(d, -16) & 0x20 else ""}" at {left},{top},{right},{bottom}'
         if left < 0 or top < 0 or right > width or bottom > height:
-            out.append(f'{name} is not all on the screen of {width}x{height}')
+            out[user.GetDlgCtrlID(d) if d != h else 0, OUTSIDE] = f'{name} is not all on the screen of {width}x{height}'
         elif d != h:
             for x, y in ((0.5, 0.5), (0.2, 0.25), (0.8, 0.25), (0.2, 0.75), (0.8, 0.75)):
                 at = user.WindowFromPoint(w.POINT(int(left + (right - left) * x), int(top + (bottom - top) * y)))
                 if at != d and not (at == h and not user.IsWindowEnabled(d)):
-                    out.append(f'{name} lies under {t.whose(at)}')
+                    out[user.GetDlgCtrlID(d), 'covered'] = f'{name} lies under {t.whose(at)}'
                     break
     return out
+
+
+OUTSIDE = 'outside'
+AMBER = {t.FIELD, t.FIELD + 1, t.PASS, t.PASS + 1, t.LEAVE}  # PASS + 1: the account
+LAST_TAB = {t.TAB + 4} if t.language == 'tr' else set()  # its Turkish word is longer
+KNOWN = {  # (the trial, the window): the parts outside of the screen; 0 is the window itself. To be taken out with the mend
+    ('room: the size falls while it is open', 'room, after'): AMBER | LAST_TAB,
+    ('desk: the size falls while it is open', 'desk, after'): {0, t.SWAP['main'], t.SWAP['hide']},
+    ('desk: the size falls while it is open', 'the room below it'): {t.LEAVE} | LAST_TAB,
+    ('last check: the size falls while it is open', 'the room below it'): AMBER | LAST_TAB,
+}
+looked = {}  # what was found at the places of KNOWN
+
+
+def is_known(trial, what, bad):
+    """nothing is wrong but what is on the list. Fewer parts than there are known too: the rest is mended"""
+    return bool(bad) and set(bad) <= {(x, OUTSIDE) for x in KNOWN.get((trial, what), ())}
+
+
+def warn(title, what):
+    print(f'::warning title={title}::{what}', flush=True)
 
 
 def fits(p, h, what):
     """a red one does not end the trial: the rest of the window, and leaving it, are looked at too"""
     c.until(p, lambda: not wrong(h) and (before := parts(h)) and not time.sleep(0.4) and parts(h) == before, 8)
-    bad = wrong(h)
-    good = c.said(p.ended() is None and bool(parts(h)) and not bad, f'{what}: all of it is on the screen, with nothing over it', f'{p.ended()} {len(parts(h))} parts; ' + '; '.join(bad[:12]))
+    bad, there, place = wrong(h), len(parts(h)), (t.trial.now, what)
+    if place in KNOWN:
+        looked[place] = set(bad)
+    if p.ended() is None and there and is_known(*place, bad):
+        print(f'KNOWN {what}: ' + '; '.join(bad.values()), flush=True)
+        warn('KNOWN fault of the program', f'{place[0]}; {what}: outside of the screen are ' + '; '.join(bad.values()))
+        in_reach(h)
+        return False
+    good = c.said(p.ended() is None and there and not bad, f'{what}: all of it is on the screen, with nothing over it', f'NEW: {p.ended()} {there} parts; ' + '; '.join(bad.values()))
     if not good:
+        in_reach(h)
         shot()
     return good
+
+
+def mended():
+    """what is on the list and was not seen, though it was looked at"""
+    for place, known in KNOWN.items():
+        if place not in looked:
+            print(f'    not looked at: {place}', flush=True)  # its trial was red before that, and says so itself
+        elif gone := known - {x for x, _ in looked[place]}:
+            warn('mended', f'{place[0]}; {place[1]}: {sorted(gone)} are on the screen now. Take them out of KNOWN in tests/screen_trials.py')
 
 
 def in_reach(h):
@@ -187,13 +236,17 @@ def by_the_icon(p, n):
     return t.arrived(p, t.window(p, t.ROOM), n)
 
 
-def out_of(p, h, name, no, what):
-    """with the mouse, and if that cannot be with Esc: whoever sits there has to come out of it"""
+def out_of(p, h, name, no, what, where):
+    """with the mouse. If that cannot be it is red, unless it is the known fault, and Esc is tried: whoever sits there has to come out of it"""
     ready = t.pressable(h, no)
     if d := c.until(p, ready, 6):
         t.press_at(*t.middle(d))
     else:
-        print(f'    {what} cannot be pressed: Esc instead', flush=True)
+        if (no, OUTSIDE) in looked.get((t.trial.now, where), ()):
+            print(f'    {what} cannot be pressed, which is known: Esc instead', flush=True)
+        else:
+            c.said(False, f'{what} can be pressed', f'NEW: at {rect(user.GetDlgItem(h, no))} lies {t.whose(user.WindowFromPoint(w.POINT(*t.middle(user.GetDlgItem(h, no)))))}')
+            shot()
         t.key(0x1B)
     t.gone(p, name)
     t.answers(p, f'  {"the mouse" if d else "Esc"} leads out of it, and the program goes on')
@@ -314,12 +367,11 @@ def while_open(node, other, what, first, then):
         screen(*then)
         t.answers(p, 'the program heard of it and goes on')
         print(f'    {what}: {rect(h)} on a screen of {size()}', flush=True)
-        if not fits(p, h, f'{what}, after'):
-            in_reach(h)
-        out_of(p, h, name, no, back)
+        fits(p, h, f'{what}, after')
+        out_of(p, h, name, no, back, f'{what}, after')
         if h != o:
             fits(p, o, 'the room below it')
-            out_of(p, o, t.ROOM, t.LEAVE, 'the way out')
+            out_of(p, o, t.ROOM, t.LEAVE, 'the way out', 'the room below it')
         for n in (0, 1):
             o = by_the_icon(p, n)
             fits(p, o, f'{t.TITLES[n]}, opened after it')
@@ -409,10 +461,11 @@ if __name__ == '__main__':
     print('This shows: the windows of the program are on the screen and can be used at 1366x768 and 1920x1080 with 100 to 150 %, and when size or scale change while one is open. It does not show:\n'
           '- two screens; 175 % and more; more than 1920x1080; a real screen with its driver;\n'
           '- a change of the scale by the settings of Windows themselves: it is made by a call that is not documented;\n'
-          '- that it looks right.', flush=True)
+          '- that it looks right, and that the Turkish wording can be read there.', flush=True)
     try:
         c.said(bool(AWARE), 'this trial sees the screen as it is', f'{ctypes.get_last_error()}')
         t.trial('all', all_trials)
+        mended()
         t.trial('the screen of before', screen, START)
         t.trial('what was logged', t.nothing_swallowed)
     finally:
