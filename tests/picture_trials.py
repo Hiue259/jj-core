@@ -1246,14 +1246,13 @@ def comes_in(p, node, mine, sender):
     step(p, 'and the draft still stands where it was written', lambda: text(user.GetDlgItem(o, FIELD)) == address_of(sender) and text(user.GetDlgItem(o, FIELD + 1)) == 'a draft')
     box = {'parola': PASSWORD, 'kalan': ['msg-read'], 'sec': {'keystore': str(sender), 'node': f'http://127.0.0.1:{node.port}', 'as': 'lines'}}
     jjnet(record=box)  # the network knows the mailbox of the other one
-    fill(p, o, FIELD + 1, 'an answer', 'the answer')
     fill(p, o, PASS, PASSWORD, 'password')
-    press(p, o, MAIN, 'send')
+    press(p, o, MAIN, 'send')  # the draft itself, as it has waited
     step(p, 'it has gone, and the form is still the answer to that person', lambda: not text(user.GetDlgItem(o, FIELD + 1)) and text(user.GetDlgItem(o, FIELD)) == address_of(sender), 90)
-    c.said('an answer' in jjnet(record=box), 'the other one can read it')
-    stands_once(p, o, 'what was sent stands in the conversation at once', 'an answer')
+    c.said('a draft' in jjnet(record=box), 'the other one can read it')
+    stands_once(p, o, 'what was sent stands in the conversation at once', 'a draft')
     read_box(p, o)
-    stands_once(p, o, 'read again: its copy is there, and it stands there once', 'an answer')
+    stands_once(p, o, 'read again: its copy is there, and it stands there once', 'a draft')
     leave(p, o)
     step(p, 'nothing is unread any more', lambda: not count(), 60)
     if 'JJTepsi' in c.windows(p.pid):  # count() opened it; while it is open the program gives no notice, and the next trial waits for one

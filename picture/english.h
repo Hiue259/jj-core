@@ -621,6 +621,8 @@ static const struct { const wchar_t *tr, *en; } DIL_GENIS[] = {
   { L"devamı var  \u00B7  tekerlekle ya da ok tuşlarıyla kaydır", L"there is more  \u00B7  scroll with the wheel or the arrow keys" },
   { L"Ana hesap", L"Main account" },
   { L"ana hesap", L"the main account" },
+  { L"Göndermediğin bir yazı bekliyor: {1}.", L"A text you have not sent waits: {1}." },
+  { L"Bu mesajlara cevap yazılamaz: kimin yazdığı bilinmiyor.", L"These messages cannot be answered: it is not known who wrote them." },
   { L"Bilgisayardan ayrıldın, parola silindi. Yeniden yaz.", L"You left the computer: the password was cleared. Type it again." },
   { L"Pencere iki dakika arkada kaldı, parola silindi. Yeniden yaz.", L"Two minutes in the background: password cleared. Type it again." },
   { L"Hesap (0: ana)", L"Account (0: main)" },

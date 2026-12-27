@@ -123,6 +123,7 @@ struct MesajGitti {
   std::string alici, id;
   long long zaman = 0;
   bool kopya = false, kopyaBelli = true; // whether the node holds one is known
+  std::string kutu;                      // of the own mailbox, which is announced with the sending
 };
 static MesajGitti sonGiden; // the last one that has gone
 static std::wstring kutuSozu(const std::string& kutu) { // whether answers can arrive
@@ -137,9 +138,10 @@ static bool mesajSonucu(const std::string& c, DWORD& kod, std::string& y, bool* 
     sonGiden = {jsonCoz(d["alici"]), jsonCoz(d["id"]), jsonTam(d["zaman"]), d["kopya"] == "true"};
     if (!kendi.empty() && sonGiden.alici == kendi) sonGiden.kopya = true; // to the own address: the message itself lies there, and has no copy
     sonGiden.kopyaBelli = sonGiden.kopya || (sonGiden.id.empty() && d["kopya"] != "null"); // an id without a copy: the node did not say
+    sonGiden.kutu = jsonCoz(d["kutu"]);
     std::wstring w = D(L"Mesaj gönderildi.");
     if (!sonGiden.kopya) w += std::wstring(L" ") + (sonGiden.kopyaBelli ? D(L"Kopyası saklanamadı; sonra yeniden okuyamazsın.") : D(L"Kopyasının saklanıp saklanmadığı bilinmiyor."));
-    if (const std::wstring k = kutuSozu(jsonCoz(d["kutu"])); !k.empty()) w += L"\n" + k;
+    if (const std::wstring k = kutuSozu(sonGiden.kutu); !k.empty()) w += L"\n" + k;
     y = dar(w);
     return true;
   }
