@@ -363,11 +363,6 @@ def is_said(piece): # as a whole, or put together from pieces that are
     return len(parts) == 2 and all(is_said(q) for q in parts)
 
 
-AHEAD = 'it is asked again for ', 'it is not known who has the name now', 'the node is still opening: '  # the picture knows these before the wallet program says them. As soon as it says one of them, all have to stand there
-if not any(x in sentences for x in AHEAD):
-    left_out = [x for x in patterns if any(y in x for y in AHEAD)]
-    patterns = [x for x in patterns if x not in left_out]
-    print(f'not compared yet, for the wallet program does not say them (jj-chain/jj-core#203): {len(left_out)} patterns')
 for x in patterns:
     for piece in x.replace('.jj extended', '*extended').split('*'):
         if not is_said(piece):
