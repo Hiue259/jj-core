@@ -4692,6 +4692,13 @@ static int kendiniDene(const std::wstring& yol) {
         oturumDagit();
         bak("open messages: they cannot be kept open: what was read stays, and why", mesajVar && odaSatirlar.size() == 3 && odaDurumYazi == mesajNeden("saat") + L" " + D(L"Mesajlar açık tutulamıyor; her seferinde parola gerekir."));
         {
+          const std::wstring soz = odaDurumYazi;
+          odaSatirAc(0);
+          const bool orada = satirVar(odaDurumYazi, soz);
+          odaSatirAc(-1);
+          bak("open messages: and that belongs to no form", orada && satirVar(odaDurumYazi, soz) && std::none_of(formlar.begin(), formlar.end(), [&](const auto& f) { return satirVar(f.second.soz, soz); }));
+        }
+        {
           const int sira = oturumSira;
           oturumParola = "abc";
           oturumAyrildi();
@@ -4803,6 +4810,8 @@ static int kendiniDene(const std::wstring& yol) {
         bak("open messages: ended with a click", !moVar() && odaSatirlar.empty() && odaParolaAcik);
         acik();
         SetWindowTextW(ozHesap, L"1");
+        SetWindowTextW(ozAlan[0], genis(kendi).c_str());
+        SetWindowTextW(ozAlan[1], L"taslak");
         bak("open messages: another account needs its password", odaParolaAcik && odaEksikYazi == D(L"Kasa parolas\u0131"));
         denemeBeklerken = [&] { oturumKapat(); };
         c = oturumIsi({"msg-send", kendi, "taslak"}, kod, simdikiKasa());
@@ -4811,6 +4820,7 @@ static int kendiniDene(const std::wstring& yol) {
         moSaat(GetTickCount64());
         oturumDagit();
         bak("open messages: and ends those of the first one", !moVar());
+        for (int i = 0; i < 2; i++) SetWindowTextW(ozAlan[i], L"");
         SetWindowTextW(ozHesap, L"0");
         std::set<std::wstring> sozler;
         for (int n = MO_AYRILDI; n < MO_ACILMADI; n++) sozler.insert(oturumNeden(n));
@@ -4826,8 +4836,9 @@ static int kendiniDene(const std::wstring& yol) {
       odaListeKur("msg-read", hepsi, yer);
       {
         const bool vardi = mesajVar && !mesajlar.l.empty();
+        mesajBosNeden = L"x";
         DestroyWindow(ozPencere);
-        bak("messages: the room is left: nothing that was read is kept", vardi && !mesajVar && mesajlar.l.empty() && mesajKisi.empty() && odaSatirlar.empty() && kutuOdada.empty());
+        bak("messages: the room is left: nothing that was read is kept", vardi && !mesajVar && mesajlar.l.empty() && mesajKisi.empty() && odaSatirlar.empty() && kutuOdada.empty() && mesajBosNeden.empty());
         ac(1);
       }
       mesajSil();
