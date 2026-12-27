@@ -999,6 +999,12 @@ static int kendiniDene(const std::wstring& yol) {
       bak("a restored wallet: the line about comparing comes after the address", iyi.find("jj1x\r\n" + std::string(D("Adresini biliyorsan bununla karşılaştır: başka kelimeler ya da başka bir sıra, başka bir cüzdan kurar."))) != std::string::npos);
     }
     bak("a node's sentence", hataTurkce("node rejected the message: \"wrong password\"") != hataTurkce("wrong password"));
+    {
+      const std::string dosya = hataTurkce("node rejected the file img/a.png: \"size\""), tek = hataTurkce("node rejected the file: \"size\"");
+      bak("a file of a site is refused: which one, and why", dosya.find("img/a.png") != std::string::npos && dosya.find(D("dosya boş ya da çok büyük")) != std::string::npos && tek.find(D("dosya boş ya da çok büyük")) != std::string::npos);
+      const std::string bir = turkceCikti("site-publish", "Your site is live (1 file, 3 KB). Address: http://a.jj/", 0), sayfa = turkceCikti("site-publish", "Your page is live. Address: http://a.jj/", 0);
+      bak("a site of one file, and a page", bir.find(ingilizce ? "(1 file, 3 KB)" : "(1 dosya, 3 KB)") != std::string::npos && sayfa.rfind(ingilizce ? "Your page is online." : "Sayfan yayında.", 0) == 0 && bir.find("http://a.jj/") != std::string::npos);
+    }
     bak("a node's words as a file name", !ilkDegerOlur("* is not bound to JJ*", "{1} bagli degil", "node rejected the message: \"all is well"));
   }
   bak("a line that is too short", bastanKes(L"ab", 5).empty() && bastanKes(L"abc", 2) == L"c");
@@ -1139,7 +1145,11 @@ static int kendiniDene(const std::wstring& yol) {
       yeniKutu[0] = m;
       yeniKutu[1] = l;
     };
-    auto ileti = [](UINT m, WPARAM w, LPARAM l) { anaIslem(nullptr, m, w, l); };
+    auto ileti = [](UINT m, WPARAM w, LPARAM l) {
+      const bool once = std::exchange(denemeArkada, denemeArkada || m == WM_APP + 12); // in front the room itself says it (notices.h)
+      anaIslem(nullptr, m, w, l);
+      denemeArkada = once;
+    };
     auto kapa = [] {
       if (sahne) DestroyWindow(sahne);
       if (ozPencere) DestroyWindow(ozPencere);
@@ -1149,6 +1159,7 @@ static int kendiniDene(const std::wstring& yol) {
     auto temiz = [] { // nothing is said, nothing waits
       haberSira.clear();
       haberVar = haberVerildi = false;
+      haberBakis = 0;
       kutuDendi[0] = kutuDendi[1] = 0;
       kutuBorc = 0;
     };
@@ -1522,7 +1533,10 @@ static int kendiniDene(const std::wstring& yol) {
       while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
     bak("and are tried again by themselves", hedef() == 3 && haberSira.size() == 1);
     tepsiKoy();
-    bak("the icon was put there again: the next one at once", haberVar && hedef() == -1 && haberSira.empty());
+    const bool gorulmedi = haberVar && hedef() == 3 && haberSira.size() == 1; // nobody has seen it: the same one again
+    haberTiklandi(NIN_BALLOONSHOW);
+    tepsiKoy();
+    bak("the icon was put there again: the next one at once, but not before the one that was out has been seen", gorulmedi && haberVar && hedef() == -1 && haberSira.empty());
     temiz();
     haberVer(-1, L"desk", L"x", HB_TAKAS);
     haberVer(3, L"a", L"x");
@@ -1830,6 +1844,587 @@ static int kendiniDene(const std::wstring& yol) {
     for (const ULONGLONG son = GetTickCount64() + 20000; !odaKalan.empty() && GetTickCount64() < son; Sleep(2))
       while (GetTickCount64() < son && PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
     bak("a click opens it, and there it stands", ozPencere && ozRenk == 2 && odaDurumYazi == L"z");
+    // a notice lies over the lowest rows of the icon's window: it goes when that one opens
+    {
+      kapa();
+      temiz();
+      odaKalan.clear();
+      odaDurumYazi.clear();
+      haberCekilen = 0;
+      auto satir = [](int is) { // what stands on the right of a row of the window
+        wchar_t y[120] = L"";
+        GetWindowTextW(GetDlgItem(tepsiPencere, KT_BAS + is), y, 120);
+        const wchar_t* const t = wcschr(y, L'\t');
+        return std::wstring(t ? t + 1 : L"");
+      };
+      auto menude = [](int is) {
+        wchar_t y[200] = L"";
+        const HMENU m2 = menuKur();
+        GetMenuStringW(m2, is, y, 200, MF_BYCOMMAND);
+        DestroyMenu(m2);
+        const wchar_t* const t = wcsstr(y, L" \u00B7 ");
+        return std::wstring(t ? t + 3 : L"");
+      };
+      auto ac = [] { tepsiPenceresiAc(POINT{0, 0}, false); };
+      auto kapat_ = [] {
+        if (tepsiPencere) DestroyWindow(tepsiPencere);
+      };
+      auto menuDene = [&](const char* ne, auto is) { // a real menu needs the main window, which is not there yet; and it opens only where nobody sits
+        if (!kosucu()) return (void)fprintf(f, "ok: not tried, no menu is opened where somebody sits: %s\n", ne);
+        const HWND ana0 = ana;
+        ana = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP, 30000, 0, 9, 9, nullptr, nullptr, ornek, nullptr);
+        bak(ne, is());
+        DestroyWindow(ana);
+        ana = ana0;
+      };
+      auto goster = [&] { ileti(WM_APP + 7, 0, NIN_BALLOONSHOW); };
+      auto geriAlindi = [] { return haberSon.uFlags == NIF_INFO && !*haberSon.szInfo && !*haberSon.szInfoTitle; };
+      const std::wstring var = D(L"haber var");
+      const int kutu0 = yeniKutu[0].exchange(0), kutu1 = yeniKutu[1].exchange(0);
+      wcscpy_s(haberSon.szInfo, L"-");
+      ac();
+      bak("the window of the icon opens and no notice of ours is out: Windows is told nothing", tepsiPencere && haberSon.szInfo == std::wstring(L"-") && satir(20).empty() && satir(22).empty() && menude(22).empty());
+      kapat_();
+      odaBitti(odaNo - 1, "mail-send", "z", 1, simdikiKasa());
+      const bool vardi = hedef() == 2 && !geriAlindi();
+      goster();
+      ac();
+      bak("a notice is out when it opens: it is taken back", vardi && !haberVar && haberSira.empty() && geriAlindi());
+      bak("and the row of its room says that there is news, in the menu too", satir(22) == var && menude(22) == var && satir(20).empty() && satir(21).empty() && satir(23).empty());
+      haberVer(-1, L"x", L"y");
+      haberBak(GetTickCount64() + 60000);
+      bak("one that comes while it is open waits", !haberVar && haberSira.size() == 1);
+      kapat_();
+      const bool hemen = haberVar || haberSira.size() != 1; // what was just chosen may take it back
+      haberBak(GetTickCount64());
+      bak("until it is closed, and not at once. The one that was taken back does not come again", !hemen && haberVar && hedef() == -1 && haberSira.empty() && haberDuruyor(HB_SONUC, 2));
+      temiz();
+      bak("its room says it nevertheless", gir(2) && odaKalan.empty() && odaDurumYazi.rfind(L"z", 0) == 0 && !odaHaberi(2) && !haberDuruyor(HB_SONUC, 2));
+      kapa();
+      odaBitti(odaNo - 1, "mail-send", "z", 1, simdikiKasa());
+      ac();
+      kapat_();
+      bak("and so it is when the program closes", odaKalanAl() == L"z" && !odaHaberi(2));
+      temiz();
+      yeniKutu[0] = 3;
+      ileti(WM_APP + 12, 1, 0);
+      const bool mesaj = hedef() == 1;
+      goster();
+      const ULONGLONG dendi = kutuDendi[0];
+      ac();
+      bak("one about a message goes too: its row has the count", mesaj && !haberVar && geriAlindi() && satir(21) == L"3" + std::wstring(D(L" yeni")) && menude(21) == satir(21));
+      bak("it was not read by that", dendi && kutuDendi[0] == dendi);
+      kapat_();
+      yeniKutu[0] = kutu0;
+      yeniKutu[1] = kutu1;
+      temiz();
+      haberVer(-1, L"question", L"x", HB_SORU);
+      ac();
+      const bool soru = !haberVar && haberSira.size() == 1;
+      kapat_();
+      haberBak(GetTickCount64());
+      bak("a question of the swap desk is given again when it is closed", soru && haberVar && haberBu.kutu == HB_SORU && haberSira.empty());
+      ac();
+      haberGeri(HB_SORU);
+      kapat_();
+      haberBak(GetTickCount64());
+      bak("but not if it was answered meanwhile", !haberVar && haberSira.empty() && !haberDurur);
+      temiz();
+      haberVer(-1, L"question", L"x", HB_SORU);
+      haberBak(haberAn + 21000); // a program fills the screen: Windows never shows it
+      const bool gorulmedi = haberVar && !haberVerildi;
+      ac();
+      const bool durur = !haberVar && haberSira.size() == 1;
+      kapat_();
+      haberBak(GetTickCount64());
+      bak("a question that was never shown is given again too", gorulmedi && durur && haberVar && haberVerildi && haberBu.kutu == HB_SORU);
+      goster();
+      ileti(WM_APP + 7, 0, NIN_BALLOONTIMEOUT);
+      wcscpy_s(haberSon.szInfo, L"-");
+      ac();
+      const bool tiklanir = haberVar && !haberVerildi && haberSira.empty() && !geriAlindi();
+      kapat_();
+      haberBak(GetTickCount64());
+      bak("one that was seen and has left the screen can still be clicked, and is not said again", tiklanir && haberVar && !haberVerildi && !geriAlindi() && haberGeri(HB_SORU));
+      temiz();
+      haberVer(-1, L"question", L"x", HB_SORU);
+      goster();
+      ileti(WM_APP + 7, 0, NIN_BALLOONTIMEOUT);
+      denemeVar = true; // Windows has said so, and it is there all the same
+      ac();
+      denemeVar = false;
+      const bool cekildi2 = !haberVar && geriAlindi() && haberSira.size() == 1;
+      kapat_();
+      haberBak(GetTickCount64());
+      bak("but if one stands there it is taken back and given again", cekildi2 && haberVar && haberBu.kutu == HB_SORU);
+      // where the settings are, said once in the life of a wallet
+      temiz();
+      haberVer(-1, L"JJ", L"first");
+      goster();
+      acikBasla(nullptr, true);
+      const bool ilkDurur = !haberVar && geriAlindi() && haberSira.size() == 1;
+      acikBitti(nullptr);
+      haberBak(GetTickCount64());
+      const bool ilkYine = haberVar && haberBu.yazi == L"first";
+      ac();
+      const bool ilkGitti = !haberVar && haberSira.empty();
+      kapat_();
+      haberVer(-1, L"JJ", L"first");
+      acikBasla(nullptr, true);
+      acikBitti(nullptr);
+      const bool ilkSirada = haberSira.size() == 1;
+      acikBasla(nullptr);
+      acikBitti(nullptr);
+      bak("the notice of the first start comes again after the menu on the picture, and not once the icon was found", ilkDurur && ilkYine && ilkGitti && ilkSirada && haberSira.empty() && !haberVar);
+      // a message that came while it was open is said where it belongs when it is closed
+      {
+        auto gelir = [&] {
+          temiz();
+          kartSil(15, true);
+          yeniKutu[0] = 1;
+          ac();
+          ileti(WM_APP + 12, 1, 0);
+          const bool bekler = !haberVar && haberSira.size() == 1 && kartSira.empty();
+          kapat_();
+          haberBak(GetTickCount64());
+          return bekler;
+        };
+        const bool g3 = gir(3), b3 = gelir();
+        bak("a message that waited, and another room is in front: a card there, and no notice", g3 && b3 && !haberVar && haberSira.empty() && kartSira.size() == 1 && kartSira[0].renk == 1);
+        denemeArkada = true;
+        const bool b4 = gelir();
+        denemeArkada = false;
+        bak("another program is in front: the notice", b4 && haberVar && haberBu.kutu == HB_MESAJ && kartSira.empty());
+        kapa();
+        const bool g1 = gir(1), b1 = gelir();
+        bak("its own room is in front: nothing more", g1 && b1 && !haberVar && haberSira.empty() && kartSira.empty());
+        kapa();
+        const bool b0 = gelir();
+        bak("no room is there: the notice", b0 && haberVar && haberBu.kutu == HB_MESAJ);
+        // the row, for what is not in a room that was left
+        gir(3);
+        temiz();
+        haberVer(3, L"JJ", L"x", HB_SONUC);
+        ac();
+        const bool sonuc3 = !haberVar && haberSira.empty();
+        kapat_();
+        denemeArkada = true;
+        odaDurumYazi = L"z";
+        odaGorulmedi = true;
+        ac();
+        const bool arkada = satir(23) == var && menude(23) == var && satir(20).empty();
+        kapat_();
+        odaGorulmedi = false;
+        odaDurumYazi.clear();
+        denemeArkada = false;
+        kapa();
+        {
+          std::lock_guard<std::mutex> k(isimKilit);
+          isimSonuc = "HATA: x";
+        }
+        ac();
+        const bool isim = satir(23) == var && menude(23) == var && satir(20).empty();
+        kapat_();
+        {
+          std::lock_guard<std::mutex> k(isimKilit);
+          isimSonuc.clear();
+        }
+        ac();
+        bak("the row says news of a room behind another program, and of a name that was bought", sonuc3 && arkada && isim && satir(23).empty());
+        kapat_();
+        kartSil(15, true);
+        yeniKutu[0] = kutu0;
+        temiz();
+      }
+      // Windows says yes, and the notice stays all the same
+      {
+        auto kondu = [](ULONGLONG ms) { // the icon was put there anew so long after that
+          wcscpy_s(tepsi.szTip, L"x");
+          haberKaldir(haberCekAn + ms);
+          return !wcscmp(tepsi.szTip, L"JJ");
+        };
+        denemeVar = true;
+        haberVer(3, L"x", L"y");
+        goster();
+        const bool vardi2 = haberVar;
+        ac();
+        const bool once = kondu(200), bir = kondu(320), iki = kondu(200) || kondu(320) || kondu(640) || kondu(2000);
+        bak("it still stands there: it goes with its icon, once", vardi2 && !once && bir && !iki && !haberVar);
+        kapat_();
+        denemeVar = false;
+        haberVer(3, L"x", L"y");
+        goster();
+        ac();
+        const bool yok = kondu(320) || kondu(600);
+        denemeVar = true; // it came up only after it was taken back
+        const bool gec2 = kondu(700);
+        kapat_();
+        denemeVar = false;
+        haberVer(3, L"x", L"y");
+        goster();
+        ac();
+        const bool hic = kondu(320) || kondu(3100);
+        denemeVar = true; // that is another one
+        bak("the icon stays if the notice has gone, but not if it comes up late", !yok && gec2 && !hic && !kondu(3200) && !kondu(400));
+        kapat_();
+        haberVer(3, L"x", L"y");
+        goster();
+        ac();
+        kapat_();
+        haberVer(3, L"x", L"y");
+        bak("and when it is closed again: that would take the next one", haberVar && !kondu(1020) && (goster(), !kondu(1020)) && !haberBakis);
+        temiz();
+        ac();
+        bak("and when none of ours was out as it opened", !kondu(400) && !kondu(2000));
+        kapat_();
+        haberVer(3, L"x", L"y");
+        goster();
+        ac();
+        for (const ULONGLONG son = GetTickCount64() + 5000; haberBakis == 1 && GetTickCount64() < son; Sleep(2))
+          while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+        bak("its own timer looks", haberBakis == 2 && tepsiPencere && tepsiVar);
+        kapat_();
+        temiz();
+        // it was read while nothing was open, and it stays
+        auto okundu2 = [&] {
+          haberVer(3, L"x", L"y", HB_SONUC);
+          goster();
+          haberGeri(HB_SONUC, 3);
+        };
+        okundu2();
+        const bool erken3 = kondu(400), gider = kondu(1020);
+        ac();
+        const bool birKez = !kondu(1400) && !kondu(2000);
+        kapat_();
+        bak("one that was read and stands there all the same: it goes with its icon although nothing opens, once", !erken3 && gider && birKez);
+        temiz();
+        okundu2();
+        for (const ULONGLONG son = GetTickCount64() + 5000; haberBakis == 1 && GetTickCount64() < son; Sleep(2))
+          while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+        bak("a timer looks for that one too", haberBakis == 2 && tepsiVar); // nobody opens anything
+        auto biter = [&] {
+          const UINT_PTR no = haberSaat;
+          for (const ULONGLONG son = GetTickCount64() + 5000; haberSaat && GetTickCount64() < son; Sleep(2))
+            while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+          return no && !haberSaat && !haberBakis && !KillTimer(nullptr, no); // Windows does not know it any more
+        };
+        wcscpy_s(tepsi.szTip, L"x");
+        bak("and ends: the icon is not put there a second time", biter() && !wcscmp(tepsi.szTip, L"x") && tepsiVar);
+        denemeVar = false;
+        okundu2();
+        const bool basladi2 = haberSaat && haberBakis == 1;
+        haberCekAn -= 3500; // it was held up for so long
+        bak("it ends as well when nothing stands there", basladi2 && biter());
+        denemeVar = true;
+        temiz();
+        okundu2();
+        const bool ilkBakis = kondu(3500);
+        temiz();
+        bak("the first look comes late: it looks all the same", ilkBakis);
+        temiz();
+        okundu2();
+        ac();
+        const bool cabuk = kondu(320);
+        kapat_();
+        temiz();
+        haberVer(3, L"x", L"y", HB_SONUC);
+        goster();
+        ac();
+        kapat_(); // before anybody looked
+        const bool kapali = !kondu(400) && kondu(1020);
+        bak("the window opens or closes before anybody has looked: looked for all the same", cabuk && kapali);
+        temiz();
+        okundu2();
+        haberVer(2, L"x", L"next");
+        const bool dokunmaz = haberVar && !kondu(1020) && !kondu(2000);
+        goster();
+        bak("another one was given since, and comes up: what stands there is that one", dokunmaz && haberVar && !haberBakis && !geriAlindi() && !kondu(2000));
+        temiz();
+        okundu2();
+        haberVer(2, L"x", L"next");
+        ac();
+        const bool acikken = kondu(2000);
+        kapat_();
+        temiz();
+        okundu2();
+        haberVer(2, L"x", L"next");
+        haberBak(haberAn + 20000);
+        const bool simgeyle = kondu(20000) && haberVar && haberVerildi && haberBu.yazi == L"next" && haberSon.szInfo == std::wstring(L"next");
+        temiz();
+        okundu2();
+        haberVer(-1, L"x", L"asked", HB_SORU);
+        haberBak(haberAn + 20000);
+        const bool soru = kondu(20000) && haberVar && haberVerildi && haberBu.kutu == HB_SORU && haberSon.szInfo == std::wstring(L"asked") && haberSira.empty();
+        goster();
+        bak("another one was given and does not come up: the one before it is still looked for, and the icon takes the new one along", acikken && simgeyle && soru && haberVar && !haberBakis);
+        temiz();
+        haberVer(2, L"x", L"next");
+        haberBak(haberAn + 20000);
+        const bool bekler = haberVar && !haberVerildi;
+        wcscpy_s(haberSon.szInfo, L"-");
+        tepsiKoy(); // the taskbar is there anew
+        const bool yineVer = haberVerildi && haberSon.szInfo == std::wstring(L"next");
+        goster();
+        wcscpy_s(haberSon.szInfo, L"-");
+        tepsiKoy();
+        bak("one that nobody has seen is given to a new icon again, one that was seen is not", bekler && yineVer && haberSon.szInfo == std::wstring(L"-"));
+        temiz();
+        {
+          const RECT ekran{0, 0, 1024, 768}, sol{-1920, -200, 0, 880};
+          auto at = [](long x, long y) { return RECT{x, y, x + 396, y + 150}; };
+          bak("so much of a notice has to lie on its screen", gorunurMu(at(628, 570), ekran) && !gorunurMu(at(1024, 570), ekran) && !gorunurMu(at(628, 768), ekran) && !gorunurMu(at(1024 - 49, 570), ekran) && gorunurMu(at(1024 - 50, 570), ekran) &&
+                                                                !gorunurMu(at(628, 768 - 49), ekran) && gorunurMu(at(628, 768 - 50), ekran) && gorunurMu(at(-396, -200), sol) && gorunurMu(at(-50, 0), sol) && !gorunurMu(at(-49, 0), sol) && !gorunurMu(at(10, 0), sol));
+        }
+        // it left the screen long ago, and is read now
+        for (const UINT son : {NIN_BALLOONTIMEOUT, NIN_BALLOONHIDE})
+          for (const bool acildi : {false, true}) {
+            denemeVar = false;
+            haberVer(3, L"x", L"y", HB_SONUC);
+            goster();
+            ileti(WM_APP + 7, 0, son);
+            if (acildi) ac();
+            else haberGeri(HB_SONUC, 3);
+            denemeVar = true; // of another program
+            bak(acildi ? "the window opens when it had left the screen: the same" : "read when it had left the screen: taken out of the list, and the icon stays whatever comes up then", geriAlindi() && !haberVar && !haberBakis && !kondu(1020));
+            kapat_();
+            temiz();
+          }
+        // two that Windows holds back: the first comes up and is taken for the second, which comes up when it was read
+        denemeVar = false;
+        haberVer(3, L"x", L"first", HB_SONUC);
+        haberGeri(HB_SONUC, 3);
+        haberVer(3, L"x", L"second", HB_SONUC);
+        goster();
+        haberGeri(HB_SONUC, 3);
+        const bool sessiz = !kondu(1020) && !kondu(3100);
+        wcscpy_s(haberSon.szInfo, L"-");
+        denemeVar = true;
+        goster();
+        bak("two that were held back: the second is taken back too when it comes up", sessiz && geriAlindi() && kondu(1020));
+        temiz();
+        // it is read before Windows has shown it, and comes up much later
+        for (const bool acildi : {false, true}) {
+          denemeVar = false;
+          haberVer(3, L"x", L"y", HB_SONUC);
+          if (acildi) {
+            ac();
+            kapat_();
+          } else haberGeri(HB_SONUC, 3);
+          const bool hicbiri = geriAlindi() && !kondu(1020) && !kondu(3100) && !haberBakis;
+          wcscpy_s(haberSon.szInfo, L"-");
+          denemeVar = true;
+          goster();
+          const bool yine2 = geriAlindi() && kondu(1020);
+          wcscpy_s(haberSon.szInfo, L"-");
+          goster();
+          bak(acildi ? "closed before Windows had shown it, and it comes up late: taken back again and looked for, each time" : "read before Windows had shown it, and it comes up late: taken back again and looked for, each time", hicbiri && yine2 && geriAlindi() && haberBakis == 1);
+          temiz();
+        }
+        // Windows has not shown it yet
+        haberVer(3, L"x", L"y");
+        ac();
+        const bool erken = !haberVar && !geriAlindi() && !kondu(400);
+        goster();
+        const bool simdi2 = geriAlindi() && kondu(320);
+        wcscpy_s(haberSon.szInfo, L"-");
+        goster(); // another one that was held back
+        bak("it is not on the screen yet: taken back when Windows has shown it, each time, and looked for from then on", erken && simdi2 && geriAlindi());
+        kapat_();
+        haberVer(3, L"x", L"y");
+        ac();
+        const bool erken2 = !geriAlindi();
+        kapat_();
+        const bool kapandi2 = geriAlindi() && !haberVar;
+        haberVer(3, L"x", L"y");
+        goster();
+        bak("closed before that: taken back with the closing, and the next one stays", erken2 && kapandi2 && haberVar && !geriAlindi() && !kondu(1020));
+        temiz();
+        haberVer(3, L"x", L"y");
+        goster();
+        ac();
+        denemeVar = denemeHaberYok = true;
+        kondu(320);
+        const bool simgesiz = !tepsiVar && haberSira.empty();
+        kapat_();
+        denemeVar = denemeHaberYok = false;
+        haberBak(GetTickCount64());
+        bak("the icon that Windows did not take back then is put there with the next look", simgesiz && tepsiVar);
+        temiz();
+        denemeVar = haberSimge = false;
+      }
+      menuDene("the menu of the icon takes it back as well", [&] {
+        haberVer(3, L"x", L"y");
+        goster();
+        static bool cekildi;
+        cekildi = false;
+        const UINT_PTR s = SetTimer(nullptr, 0, 100, [](HWND, UINT, UINT_PTR no, DWORD) {
+          cekildi = !haberVar && haberDurur == 1;
+          KillTimer(nullptr, no);
+          EndMenu();
+        });
+        menuAc(true);
+        KillTimer(nullptr, s);
+        return cekildi && !haberDurur;
+      });
+      // it is open, and the keyboard is with a notice of Windows: nothing that is pressed comes to us
+      {
+        static AcikGirdi g;
+        g = AcikGirdi{};
+        const HWND onlar = (HWND)16, oteki = (HWND)32;
+        const HWND acikti = (HWND)48;
+        denemeAcik = &g;
+        auto kapandi = [&] { // the wish to close it goes the way it always goes
+          MSG k;
+          bool y = false;
+          for (const HWND h = tepsiPencere; h && PeekMessageW(&k, h, WM_CLOSE, WM_CLOSE, PM_REMOVE);) {
+            y = true;
+            DispatchMessageW(&k);
+            if (!tepsiPencere) break;
+          }
+          return y && !tepsiPencere;
+        };
+        auto bizim = [&] { g = AcikGirdi{}; g.onde = acikti; };
+        auto onlarin = [&] { g = AcikGirdi{}; g.onde = onlar; g.bizde = false; g.bildirim = true; };
+        auto yeniden = [&](bool sonra) { // sonra: the time of a double click is over
+          kapat_();
+          ac();
+          if (sonra) tepsiAcildi = GetTickCount() - 60000;
+        };
+        bizim();
+        yeniden(true);
+        const bool saat = acikSaat != 0;
+        g.esc = true;
+        const bool e1 = acikBak();
+        g.esc = false;
+        acikBak();
+        g.fare = true;
+        bak("the keyboard is with us: Esc and the mouse are left to Windows", saat && !e1 && !acikBak() && tepsiPencere);
+        onlarin();
+        yeniden(true);
+        const bool e2 = acikBak();
+        g.esc = true;
+        bak("it is with a notice of Windows: Esc closes the window of the icon", !e2 && acikBak() && kapandi() && !acikSaat && !haberDurur);
+        yeniden(true); // Esc is still down
+        const bool e3 = acikBak() || acikBak();
+        g.esc = false;
+        const bool e4 = acikBak();
+        g.esc = true;
+        bak("Esc that is held since before it opened does not, the next press does", !e3 && !e4 && acikBak() && kapandi());
+        g.esc = false;
+        yeniden(true);
+        g.fare = g.icinde = true;
+        const bool e5 = acikBak();
+        g.fare = false;
+        acikBak();
+        g.fare = true;
+        g.icinde = false;
+        bak("a press of the mouse in it leaves it open, one outside closes it", !e5 && acikBak() && kapandi());
+        yeniden(true); // the button is still down
+        const bool e7 = acikBak() || acikBak();
+        g.fare = false;
+        const bool e8 = acikBak();
+        g.fare = true;
+        bak("nor does a button of the mouse that is held since before", !e7 && !e8 && acikBak() && kapandi());
+        g.fare = false;
+        const int cift0 = std::exchange(denemeCift, 5000); // a slow computer takes long to open it
+        yeniden(false);
+        g.fare = true;
+        const bool e6 = acikBak();
+        denemeCift = cift0;
+        g.fare = false;
+        acikBak();
+        tepsiAcildi = GetTickCount() - 60000;
+        g.fare = true;
+        bak("the second half of the double click that opened it does not", !e6 && acikBak() && kapandi());
+        onlarin();
+        denemeIstendi = 0;
+        yeniden(true);
+        for (int k = 0; k < 5; k++) acikBak();
+        const int bir = denemeIstendi;
+        g.onde = nullptr;
+        for (int k = 0; k < 15; k++) acikBak();
+        const int kisa = denemeIstendi;
+        for (int k = 0; k < 10; k++) acikBak();
+        const int iki = denemeIstendi;
+        g.onde = onlar; // for a moment
+        acikBak();
+        acikBak();
+        g.onde = nullptr; // on the way to another program that is busy
+        for (int k = 0; k < 10; k++) acikBak();
+        g.onde = oteki;
+        g.bildirim = false;
+        for (int k = 0; k < 5; k++) acikBak();
+        bak("the keyboard is asked for once each time a notice or nobody has it, and never when the user went to another program", bir == 1 && kisa == 1 && iki == 2 && denemeIstendi == 2 && tepsiPencere);
+        kapat_();
+        onlarin();
+        ac();
+        acikBasla(nullptr);
+        kapat_(); // it goes while the menu is open
+        g.esc = true;
+        const bool sirf = acikMenu == 1 && !acikPencere && haberDurur == 1 && acikSaat && acikBak();
+        acikBitti(nullptr);
+        bak("the window of the icon goes while a menu is open: the menu is watched on", sirf && !acikMenu && !haberDurur && !acikSaat);
+        onlarin();
+        g.fare = true; // held since before
+        acikBasla(nullptr);
+        const bool tutulan = acikBak() || acikBak();
+        acikBitti(nullptr);
+        bak("a menu is not ended by a button that is held since before", !tutulan);
+        onlarin();
+        denemeIstendi = 0;
+        acikBasla(nullptr);
+        const bool m1 = acikBak();
+        g.fare = g.icinde = true;
+        const bool m2 = acikBak();
+        g.fare = g.icinde = false;
+        acikBak();
+        g.esc = true;
+        const bool m3 = acikBak();
+        g.esc = false;
+        acikBak();
+        g.fare = true;
+        const bool m4 = acikBak();
+        acikBitti(nullptr);
+        bak("a menu: Esc or a press outside ends it, one in it does not, and the keyboard is not asked for", !m1 && !m2 && m3 && m4 && !denemeIstendi && !acikSaat && !haberDurur);
+        for (const bool simge : {true, false})
+          menuDene(simge ? "the timer goes on while the menu of the icon is open" : "and while the menu on the picture is", [&] {
+            onlarin();
+            static bool geckaldi;
+            geckaldi = false;
+            const UINT_PTR s1 = SetTimer(nullptr, 0, 300, [](HWND, UINT, UINT_PTR no, DWORD) {
+              KillTimer(nullptr, no);
+              g.esc = true;
+            });
+            const UINT_PTR s2 = SetTimer(nullptr, 0, 5000, [](HWND, UINT, UINT_PTR no, DWORD) {
+              KillTimer(nullptr, no);
+              geckaldi = true;
+              EndMenu();
+            });
+            menuAc(simge);
+            KillTimer(nullptr, s1);
+            KillTimer(nullptr, s2);
+            return g.esc && !geckaldi && !acikSaat && !haberDurur;
+          });
+        denemeAcik = nullptr;
+        tepsiKapandi = 0;
+        // the program closes: a box can stand there for a while, and the timer goes on
+        temiz();
+        ac();
+        haberVer(3, L"x", L"y");
+        kapat_();
+        const bool bekler2 = haberSira.size() == 1;
+        ileti(WM_DESTROY, 0, 0);
+        while (PeekMessageW(&m, nullptr, WM_QUIT, WM_QUIT, PM_REMOVE)) {}
+        tepsiKoy();
+        haberVer(3, L"x", L"z");
+        haberBak(GetTickCount64() + 60000);
+        bak("no notice comes up once the program closes", bekler2 && !haberVar);
+        haberDurur = 0;
+        temiz();
+      }
+      odaKalan.clear();
+      haberCekilen = 0;
+    }
     // the user went to another program while the room was being entered
     kapa();
     temiz();
@@ -2286,6 +2881,354 @@ static int kendiniDene(const std::wstring& yol) {
     takasYerim.belli = true;
     bak("the desk says why it is closed", yok == D(L"Düğüme ulaşılamadı. JJ ağı bu bilgisayarda çalışıyor mu?") && takasYok(takasYerim) == std::wstring(D(L"Takas şimdilik yalnız deneme ağlarında açık.")));
     takasYerim = e;
+  }
+  { // news of another room inside a room (notices.h)
+    denemeKay = 30000;
+    MSG m;
+    auto kapa = [] {
+      if (sahne) DestroyWindow(sahne);
+      if (ozPencere) DestroyWindow(ozPencere);
+    };
+    auto gir = [&](int r) { // the room is entered and has fully appeared
+      ozellikAc(r);
+      for (const ULONGLONG son = GetTickCount64() + 20000; !(odaHazir && odaYaziBitti) && GetTickCount64() < son; Sleep(2))
+        while (GetTickCount64() < son && PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+      kartSaat();
+    };
+    auto gorunur = [](int i) { return kartPen[i] && IsWindowVisible(kartPen[i]); };
+    auto haber = [&](int n) { // through the same door as kutuDongu
+      yeniKutu[0] = yeniKutu[1] = 1;
+      kutuDendi[0] = kutuDendi[1] = 0;
+      anaIslem(nullptr, WM_APP + 12, n, 0);
+      kartSaat();
+    };
+    auto tikla = [](int i) {
+      SendMessageW(kartPen[i], WM_LBUTTONDOWN, 0, 0);
+      SendMessageW(kartPen[i], WM_LBUTTONUP, 0, 0);
+    };
+    kartSira.clear();
+    std::fill(kartIsik, kartIsik + 4, false);
+    kartT = -1;
+    gir(0);
+    haberSira.clear();
+    haberVar = haberVerildi = false;
+    haber(1);
+    bak("card: a message in the wallet, and no notice of Windows", gorunur(4) && !haberVar && kartSira.size() == 1 && kartSira[0].renk == 1 && kartSira[0].alt == kenarAdi(1));
+    bak("card: it never takes the keyboard", kartPen[4] && (GetWindowLongW(kartPen[4], GWL_EXSTYLE) & WS_EX_NOACTIVATE) && SendMessageW(kartPen[4], WM_MOUSEACTIVATE, 0, 0) == MA_NOACTIVATE);
+    { // its time
+      bak("card: seven seconds", KART_SURE == 7000);
+      auto gecer = [&] { // how much of its time went by in a moment
+        const double once = kartT;
+        Sleep(20);
+        kartSaat();
+        return kartT - once;
+      };
+      const POINT fare = denemeFare;
+      const RECT r = kartYer(0, 1, kartBoy[4].cx, kartBoy[4].cy);
+      const POINT ust{r.left + 5, r.top + 5}, dis{r.left - 5, r.top + 5};
+      double g = gecer();
+      bak("card: its time runs", g > 5 && g <= 100);
+      kartT = KART_GELIS + 1;
+      kartSaat();
+      bak("card: and it is there in full", kartKoyu == 1);
+      denemeFare = ust;
+      bak("card: under a mouse that was moved over it its time stands still", gecer() == 0);
+      denemeFare = dis;
+      bak("card: beside it, it runs on", gecer() > 5);
+      denemeFare = ust;
+      kartTutulan = KART_TUT;
+      bak("card: nor is it held for ever", gecer() > 5);
+      kartTutulan = 0;
+      kartDisi = false;
+      denemeFare.x++;
+      bak("card: a mouse that lay there before it came holds nothing", gecer() > 5);
+      denemeFare = fare;
+      kartT = 1000;
+    }
+    { // a click is a press and a release on the same card
+      const HWND once = ozPencere;
+      SendMessageW(kartPen[4], WM_LBUTTONUP, 0, 0);
+      const bool yalniz = !akisVar() && ozPencere == once && kartSira.size() == 1;
+      SendMessageW(kartPen[4], WM_LBUTTONDOWN, 0, 0);
+      SendMessageW(kartPen[4], WM_LBUTTONUP, 0, MAKELPARAM(-5, 5));
+      const bool yaninda = !akisVar() && kartSira.size() == 1;
+      SendMessageW(kartPen[4], WM_LBUTTONDOWN, 0, 0);
+      kartBasRenk = 2; // another card has taken its place meanwhile
+      SendMessageW(kartPen[4], WM_LBUTTONUP, 0, 0);
+      bak("card: let go over it, pressed elsewhere, or let go beside it: no click", yalniz && yaninda && !akisVar() && kartSira.size() == 1 && ozPencere == once);
+    }
+    { // while a job is waited for
+      MSG t{};
+      t.hwnd = kartPen[4];
+      t.message = WM_LBUTTONDOWN;
+      const Sayan is(beklenen);
+      const HWND once = ozPencere;
+      const bool bir = beklerkenIletisi(t);
+      t.message = WM_LBUTTONUP;
+      const bool iki = beklerkenIletisi(t);
+      bak("card: a click while a job is waited for is answered: the room says where the news is", bir && iki && ozPencere == once && !akisVar() && odaBaska == 2 && odaBaskaYazi().find(OZELLIK[1].baslik) != std::wstring::npos && kartIsik[1]);
+      odaBaska = 0;
+    }
+    haber(1);
+    haber(2);
+    bak("card: one at a time, the next one waits with its light", kartSira.size() == 2 && kartSira[0].renk == 1 && gorunur(2) && !gorunur(1));
+    kartT = KART_SURE + KART_GIDIS;
+    kartSaat();
+    bak("card: after its time it is a light, and the next one comes", gorunur(1) && kartSira.size() == 1 && kartSira[0].renk == 2);
+    kartSaat();
+    bak("card: the next one is shown", gorunur(4));
+    EnableWindow(ozPencere, FALSE);
+    kartSaat();
+    bak("card: nothing over a question", !gorunur(4) && !gorunur(1) && !kartGit(1));
+    EnableWindow(ozPencere, TRUE);
+    kartSaat();
+    bak("card: it comes again after the question", gorunur(4) && gorunur(1) && kartSira[0].renk == 2);
+    denemeArkada = true;
+    kartT = 5000;
+    Sleep(20);
+    kartSaat();
+    bak("card: behind another program its time stands still", kartT == 5000);
+    haber(1);
+    bak("card: behind another program Windows says it", haberVar && haberBu.oda == 1 && kartSira.size() == 1);
+    haberVar = haberVerildi = false;
+    denemeArkada = false;
+    {
+      const HWND ust = CreateWindowExW(WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP, penX + denemeKay, penY, 50, 50, ozPencere, nullptr, ornek, nullptr);
+      SetWindowPos(ust, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+      kartGizle(4);
+      kartSaat();
+      bool altta = false;
+      for (HWND h = ust; h; h = GetWindow(h, GW_HWNDNEXT)) altta |= h == kartPen[4];
+      bool odaAlt = false;
+      for (HWND h = kartPen[4]; h; h = GetWindow(h, GW_HWNDNEXT)) odaAlt |= h == ozPencere;
+      bak("card: above the room, below every other window of the program", gorunur(4) && altta && odaAlt);
+      DestroyWindow(ust);
+    }
+    SetWindowTextW(ozAlan[0], L"ayse.jj");
+    const HWND once = ozPencere;
+    denemeHiz = 6;
+    auto varsin = [&] {
+      for (const ULONGLONG son = GetTickCount64() + 20000; (akisVar() || !odaHazir || !odaYaziBitti) && GetTickCount64() < son; Sleep(2))
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+      kartSaat();
+      return ozPencere && odaHazir && odaYaziBitti;
+    };
+    SetWindowTextW(ozHesap, L"3");
+    tikla(4);
+    const bool yolda = akisVar();
+    bak("card: a click leads there, to the received ones of the first account, and what is written waits", yolda && varsin() && ozRenk == 2 && odaSekme == 1 && !hesapNo() && odaTaslak[0].var && odaTaslak[0].alan[0] == L"ayse.jj" && odaTaslak[0].hesap == 3);
+    odaGec(0);
+    bak("card: and stands there again", varsin() && ozRenk == 0 && alanOku(ozAlan[0]) == "ayse.jj" && ozPencere != once);
+    haber(2);
+    odaIste++; // the way is closed
+    const HWND duran = ozPencere;
+    const bool kaldi = gorunur(4) && !kartGit(2);
+    kartSaat();
+    bak("card: where the way is closed the room stays with its text, says where the news is, and the light stays", kaldi && ozPencere == duran && alanOku(ozAlan[0]) == "ayse.jj" && odaBaska == 4 && kartIsik[2] && gorunur(2) && !gorunur(4));
+    odaIste--;
+    odaBaska = 0;
+    SetWindowTextW(ozAlan[0], L"");
+    SetWindowTextW(ozHesap, L"0");
+    gir(2);
+    bak("card: the light of the room that is visited is out, the other stays", !kartIsik[2] && !gorunur(2) && gorunur(1) && kartSira.empty() && !gorunur(4));
+    kartIsik[0] = false;
+    agKazildi = false;
+    kazilanOku(57, "a");
+    kazilanOku(90, "b"); // another node
+    kazilanOku(0, "b");  // it was started anew
+    kartSaat();
+    bak("card: what a node had found before is no news", !kartIsik[0] && !agKazildi);
+    kazilanOku(1, "b");
+    kartSaat();
+    bak("card: a mined block is only a light", gorunur(0) && !gorunur(4) && !agKazildi);
+    tikla(1);
+    bak("card: a click on a light goes there", varsin() && ozRenk == 1);
+    denemeHiz = 1;
+    gir(1);
+    denemeHaberOnde = true;
+    haber(1);
+    denemeHaberOnde = false;
+    bak("card: nothing about the room one is in", kartSira.empty() && !kartIsik[1] && !haberVar);
+    bak("card: nor what comes from the blocks", kartVer(1) && kartSira.empty() && !kartIsik[1]);
+    odaSonuyor = true; // it is just being left
+    odaHazir = false;
+    kartVer(1);
+    kartSaat();
+    odaSonuyor = false;
+    odaHazir = true;
+    bak("card: what comes while the room is being left keeps its light", kartIsik[1]);
+    kartIsik[1] = false;
+    { // from the blocks
+      const std::string B = std::string(88, 'b'), C = std::string(88, 'c'), Y = std::string(88, 'd');
+      auto tx = [](const std::string& tur, const std::string& gon, const std::string& ek, const std::string& imza) {
+        return "{\"tur\":\"" + tur + "\",\"gon\":\"" + gon + "\"," + ek + ",\"imza\":\"" + imza + "\"}";
+      };
+      const std::string blok = "{\"txler\":[" + tx("para", Y, "\"al\":\"" + B + "\",\"miktar\":200000000", "1") + "," + tx("para", B, "\"al\":\"" + C + "\",\"miktar\":7", "2") + "," +
+                               tx("para", B, "\"al\":\"" + Y + "\",\"miktar\":7", "3") + "," + tx("para", Y, "\"al\":\"" + Y + "\",\"miktar\":7", "4") + "," +
+                               tx("isim", C, "\"isim\":\"defne\"", "5") + "," + tx("isim", C, "\"isim\":\"eski\"", "9") + "," + tx("isim", Y, "\"isim\":\"baska\"", "6") + "," + tx("devir", Y, "\"al\":\"" + B + "\",\"isim\":\"deniz\"", "7") + "," +
+                               tx("para", Y, "\"al\":\"" + B + "\",\"miktar\":-5", "8") + "]}";
+      std::map<std::string, bool> g;
+      ZincirHaber h;
+      const std::vector<std::string> benimdi{"eski"};
+      blokHaberi(blok, {B, C}, &benimdi, g, h);
+      bak("blocks: only what came from others, and no name that is extended", h.para == 200000000 && h.isim == std::vector<std::string>({"defne", "deniz"}));
+      blokHaberi(blok, {B, C}, &benimdi, g, h);
+      bak("blocks: nothing is said twice", h.para == 200000000 && h.isim.size() == 2);
+      {
+        std::map<std::string, bool> g2;
+        ZincirHaber h2;
+        blokHaberi("{\"txler\":[" + tx("isim", C, "\"isim\":\"defne\",\"tuz\":\"ab\"", "1") + "," + tx("isim", C, "\"isim\":\"eski\"", "2") + "," + tx("devir", Y, "\"al\":\"" + B + "\",\"isim\":\"deniz\"", "3") + "]}", {B, C}, nullptr, g2, h2);
+        bak("blocks: our names are not known yet: only a purchase and a hand-over count", h2.isim == std::vector<std::string>({"defne", "deniz"}));
+      }
+      zincirGelen = ZincirHaber{h.para, {"defne"}};
+      anaIslem(nullptr, WM_APP + 15, 0, 0);
+      kartSaat();
+      bak("blocks: JJ in amber, the name in violet", gorunur(4) && kartSira.size() == 2 && kartSira[0].renk == 0 && kartSira[0].ust == yerKoy(D(L"{1} geldi"), jjYaz(200000000)) && kartSira[1].renk == 3 &&
+                                                          kartSira[1].ust == yerKoy(D(L"{1} artık senin"), L"defne.jj"));
+    }
+    { // what comes before the card is over is added to it
+      zincirGelen = ZincirHaber{300000000, {"defne", "deniz"}};
+      anaIslem(nullptr, WM_APP + 15, 0, 0);
+      bak("card: the next amount and the next name are added", kartSira.size() == 2 && kartSira[0].ust == yerKoy(D(L"{1} geldi"), jjYaz(500000000)) && kartSira[1].ust == yerKoy(D(L"{1} isim artık senin"), L"2"));
+      bak("card: less than is written gives no amount", kartYazi(0, 999999, {}) == D(L"JJ geldi") && kartYazi(0, 1000000, {}) == yerKoy(D(L"{1} geldi"), jjYaz(1000000)));
+    }
+    { // notices are off
+      const auto sira = kartSira;
+      const bool acik = haberAcik;
+      kartSira.clear();
+      kartIsik[3] = haberAcik = false;
+      zincirGelen = ZincirHaber{0, {"defne"}};
+      anaIslem(nullptr, WM_APP + 15, 0, 0);
+      bak("card: with the notices off there is only the light", kartSira.empty() && kartIsik[3]);
+      haberAcik = acik;
+      kartSira = sira;
+      const auto isik = std::vector<bool>(kartIsik, kartIsik + 4);
+      menuYap(14, POINT{});
+      bak("card: switched off, those that wait go and their lights stay", kartSira.empty() && !gorunur(4) && !haberAcik && std::equal(isik.begin(), isik.end(), kartIsik));
+      menuYap(14, POINT{});
+      haberAcik = acik;
+      kartVer(0, 5);
+      kartVer(2);
+      kartIsik[3] = true;
+      anaIslem(nullptr, WM_APP + 15, 1, 0);
+      const bool zincir = kartSira.size() == 1 && kartSira[0].renk == 2 && !kartIsik[0] && !kartIsik[3] && kartIsik[2];
+      yeniKutu[0] = yeniKutu[1] = 0;
+      anaIslem(nullptr, WM_APP + 12, 0, 3);
+      bak("card: another wallet: what was said about the old one goes", zincir && kartSira.empty() && !kartIsik[1] && !kartIsik[2]);
+      kartSira = sira;
+    }
+    { // places: every room, every colour, several screens
+      const int w0 = penW, h0 = penH;
+      const float s0 = penS;
+      bool liste = true, form = true, icinde = true, adlar = true, yer = true, sigar = true, isik = true, zit = true;
+      auto kes = [](const RECT& a, const RECT& b) {
+        RECT c;
+        return IntersectRect(&c, &a, &b) != 0;
+      };
+      for (const auto& e : {std::pair<int, int>{1920, 1080}, {2560, 1440}, {3840, 2160}, {1366, 768}, {1280, 1024}, {1024, 768}, {3440, 1440}, {1080, 1920}}) {
+        penW = e.first;
+        penH = e.second;
+        penS = std::clamp(std::min(penW / 1920.f, penH / 1080.f), 0.5f, 2.4f);
+        const int sag = penW - ow(154);
+        const RECT f{sag - ow(894), ow(300), sag, penH}, c{sag - ow(180), ow(54), sag, ow(98)}, ekran{0, 0, penW, penH};
+        const Kart ornekler[] = {{0, yerKoy(D(L"{1} geldi"), jjYaz(123456700000000LL)), kenarAdi(0)},
+                                 {1, D(L"Yeni mesaj"), kenarAdi(1)},
+                                 {3, yerKoy(D(L"{1} artık senin"), L"defne-deniz.jj"), kenarAdi(3)}};
+        for (const Kart& k : ornekler) {
+          const KartOlcu o = kartOlc(k);
+          sigar &= o.sigar;
+          for (int oda = 0; oda < 4; oda++)
+            for (int renk = 0; renk < 4; renk++) {
+              if (oda == renk) continue;
+              const RECT r = kartYer(oda, renk, o.w, o.h);
+              RECT u;
+              form &= !kes(r, f) && !kes(r, c);
+              if (oda == 0 || oda == 1 || renk == (oda == 2 ? 3 : 2)) liste &= !kes(r, RECT{ow(154), ow(398), ow(754), penH - ow(112)}); // below there are only rooms from the two upper ones
+              adlar &= !kes(r, RECT{ow(154), penH - ow(72), penW - ow(154), penH - ow(40)}); // the state of the network
+              int dx, dy;
+              kartYon(oda, renk, dx, dy);
+              const int ox2 = r.left + r.right - penW, oy2 = r.top + r.bottom - penH;
+              yer &= (dx || dy) && (dx < 0 ? KOMSU[oda][SOL] == renk || dy : dx > 0 ? KOMSU[oda][SAG] == renk || dy : KOMSU[oda][dy < 0 ? UST : ALT] == renk);
+              yer &= (dx >= 0 || ox2 < 0) && (dx <= 0 || ox2 > 0) && (dy >= 0 || oy2 < 0) && (dy <= 0 || dx > 0 || oy2 > 0); // lower right it stands above the form
+              icinde &= UnionRect(&u, &r, &ekran) && EqualRect(&u, &ekran);
+              const POINT p = kartIsikYer(oda, renk);
+              const int y = ow(24);
+              const RECT q{p.x - y, p.y - y, p.x + y, p.y + y};
+              isik &= !kes(q, f) && !kes(q, c) && PtInRect(&ekran, p);
+              for (int yon = 0; yon < 4; yon++) { // nor on the name of a room at an edge
+                if (const int k2 = KOMSU[oda][yon]; k2 >= 0) {
+                  RECT ad = kenarYaziYeri(yon);
+                  if (yon == UST || yon == ALT) ad = RECT{penW / 2 - kartAdEni(k2) / 2, ad.top, penW / 2 + kartAdEni(k2) / 2, ad.bottom};
+                  isik &= !kes(q, ad);
+                  adlar &= !kes(r, ad);
+                }
+              }
+            }
+        }
+      }
+      penW = w0;
+      penH = h0;
+      penS = s0;
+      for (int r = 0; r < 4; r++) {
+        const Gdiplus::Color z = kartZemin(r);
+        zit &= 1.05f / (isiklilik(z.GetR(), z.GetG(), z.GetB()) + 0.05f) >= 4.5f;
+      }
+      bak("card: never over the form or the way out", form);
+      bak("card: nor over the name of a room at an edge or the state of the network", adlar);
+      bak("card: on the side of its room", yer);
+      bak("card: nor over the list, but for one from below", liste);
+      bak("card: on the screen", icinde);
+      bak("card: its text stands there to its end", sigar);
+      bak("card: the light neither", isik);
+      bak("card: contrast", zit);
+      int a, b, c, d;
+      kartYon(0, 1, a, b);
+      kartYon(0, 3, c, d);
+      bak("card: from the side of its colour", a == -1 && b == 0 && c == 0 && d == -1);
+    }
+    kapa();
+    kartSira.clear();
+    std::fill(kartIsik, kartIsik + 4, false);
+    gir(3);
+    odaListeSil();
+    kartVer(0, 100000000);
+    kartSaat();
+    bak("card: from below, where the list has no rows", gorunur(4) && kartSira.size() == 1);
+    denemeArkada = true;
+    const bool arkada = kartVer(0, 200000000), yeni = kartVer(1);
+    denemeArkada = false;
+    bak("card: what comes while another program is in front is added to the one that waits", !arkada && !yeni && kartSira.size() == 1 && kartSira[0].ust == yerKoy(D(L"{1} geldi"), jjYaz(300000000)));
+    {
+      const RECT r = kartYer(3, 0, kartBoy[4].cx, kartBoy[4].cy);
+      odaSatirYeri.push_back({RECT{ow(154), r.top + 5, r.left + 5, r.top + 40}, 0});
+      kartSaat();
+      bak("card: a row of the list comes there: only the light", !gorunur(4) && kartSira.empty() && kartIsik[0]);
+      kartVer(0, 100000000);
+      kartSaat();
+      kartSaat();
+      bak("card: nor does one come over a row", !gorunur(4) && kartSira.empty() && gorunur(0));
+      odaSatirYeri.clear();
+    }
+    kapa();
+    std::fill(kartIsik, kartIsik + 4, false);
+    gir(0);
+    kartVer(2);
+    kartSira[0].ust = std::wstring(60, L'm'); // so wide that it ends beside the name of the room above, where the light of that one is
+    kartIsik[3] = kartIsik[1] = true;
+    kartSaat();
+    bak("card: a light never lies on a card, the others stay", gorunur(4) && !gorunur(3) && gorunur(1));
+    kartSil(1 << 2, true);
+    kartSaat();
+    bak("card: that light comes when the card is gone", !gorunur(4) && gorunur(3));
+    kapa();
+    bak("card: gone with the room", !kartPen[4] && !kartPen[0] && !kartPen[1]);
+    kartSira.clear();
+    std::fill(kartIsik, kartIsik + 4, false);
+    yeniKutu[0] = yeniKutu[1] = 0;
+    agKazildi = false;
+    haberVar = haberVerildi = false;
+    kutuDendi[0] = kutuDendi[1] = 0;
+    denemeKay = 0;
   }
   // the last check of a swap: Enter on the button that goes back does not lock
   {
@@ -3042,6 +3985,8 @@ static int kendiniDene(const std::wstring& yol) {
             dene(L"HATA: iki");
             bak("perhaps sent, and the next attempt refused by the wallet: both are said, and once", dur && isSozu(0, 0) == L"HATA: iki\n" + belki && odaDurumYazi == isSozu(0, 0));
             const std::wstring iki = isSozu(0, 0);
+            isVer(0, "send", 0, {L"ayse", L"50"});
+            bak("and both are kept for a room that was left", isBit(0, "send", 1, L"HATA: iki") == iki);
             const auto kalan = odaKalan;
             odaKalan.clear();
             odaDurum(L"");
@@ -3075,7 +4020,11 @@ static int kendiniDene(const std::wstring& yol) {
           isBit(0, "send", 0, L"");
           odaDurum(L"");
           SetWindowTextW(ozParola, L"abc");
+          static bool sorulurken;
+          sorulurken = false;
+          denemeBeklerken = [] { sorulurken = odadaBekler(0); };
           ozCalistir(0);
+          bak("sent, and the same once more is being asked about: its text is one that was not sent", sorulurken);
           bak("sent, and the same once more is refused: the text waits, with that sentence", odadaBekler(0) && !isSozu(0, 0).empty() && isSozu(0, 0) == odaDurumYazi);
           odaIsler[0].clear();
           isVer(0, "send", 0, {L"ayse", L"50"});
@@ -3260,6 +4209,22 @@ static int kendiniDene(const std::wstring& yol) {
       }());
       const std::wstring kur = anaDugmeYazisi();
       agMaden = 1;
+      {
+        const int bekler0 = agBekler, hiz0 = agHiz;
+        agBekler = 1;
+        agHiz = 5;
+        const std::wstring fare = kaziyorNotu();
+        std::map<std::string, std::string> d = jsonAlanlar("{\"mining\":true,\"miningHeld\":5}");
+        madenOku(d);
+        const std::wstring ag = kaziyorNotu();
+        const bool durur = !kazmaKivilcimi();
+        d = jsonAlanlar("{\"mining\":true}");
+        madenOku(d);
+        bak("mining waits for the network: no sparks meanwhile", durur && kazmaKivilcimi());
+        bak("mining waits for the network: said in place of the mouse and of the speed", ag == D(L"Kazma açık, ağı bekliyor: düğüm en yeni bloğa yetişince kazar.") && ag != fare && kaziyorNotu() == fare && fare == D(L"Kazma açık, şu an bekliyor: fare ve klavye bir dakika durunca kazar."));
+        agBekler = bekler0;
+        agHiz = hiz0;
+      }
       bak("no wallet: the button of the mining tab says what it does", kur == D(L"Cüzdan kur") && anaDugmeYazisi() == std::wstring(D(L"Kazmayı durdur")));
       agMaden = 0;
       {

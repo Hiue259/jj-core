@@ -32,6 +32,7 @@ consensus rules, the node, the wallet and the end-to-end tests.
 | `src/pmap.rs` | The map the states of the last blocks are kept in: what they have in common is in memory once. |
 | `src/node.rs` | The node: storage, sync, block and tx relay, finality votes, mining, sites, mail, names, HTTP API, site gateway. |
 | `src/wallet.rs`, `src/wallet_cli.rs` | Keystore (24 words, scrypt + AES-256-GCM), key derivation, encrypted envelopes, the wallet commands. |
+| `src/messages.rs` | Messages between accounts: the sender's copy, where it lies, and what a reader takes for true. |
 | `src/hidden_input.rs` | Turns the terminal echo off while a secret is typed. |
 | `src/services.rs` | Sites, mailboxes, files, work stamps. |
 | `src/bridge.rs` | Reads names on other networks (ENS, Base, Kaia, Unstoppable Domains, Solana Name Service) that their owners bound to JJ. |
@@ -88,6 +89,7 @@ jjnet node --port 7801 --data ./node1 --network devnet-1 --block-time 60
   `MINING WAITS`. This keeps it from staying alone on a chain of its own. Without an answering peer the wait has no end: look for a peer that runs (`--peers`), or, only if the others do not come back, start it with
   `--mine-alone 1`. A node that knows no other node mines at once and does not need that option. To keep it in the folder, stop the node, write `"mine-alone": "1"` under `node` in its `join.json`, and confirm the folder
   again: `jjnet folder --data <dir>` shows the new digest, `jjnet folder-yes <dir> <digest> own` says yes to it. Take it out in the same way.
+- `--offers 0`: the node carries no offers (PROTOCOL.md, "Offers"). It takes blocks with swaps like any other. To keep it in the folder, write `"offers": "0"` as above.
 - `jjnet folder --data <dir>` says what the node in a folder will do when it is started (network, whether it mines, for whom, with whom it speaks, and how many blocks of a chain it brings along), as one line of JSON. It starts nothing. `digest` is of all that decides this; `jjnet folder-yes <dir> <digest>` writes down that somebody was shown it and said yes, and refuses if the folder is another by then. It also refuses a folder with more in it than `rules.json`, `join.json` and `zincir.jsonl`: the other files are a node's own (`more` names them), and a folder from somebody else must not bring them. `own` behind the digest says that it is your own node. A node in a folder of somebody else belongs started with `--check-entry 1`: then the rules and the checkpoint are checked as at a first start, and a checkpoint or `fromGenesis` in the folder's own `join.json` counts for nothing. With this option the node starts only in a folder that is in the list as it is now.
 - `jjnet stop --data <dir>` ends a node. One that `jjnet supervisor` keeps running is ended with `jjnet supervisor stop`.
 - More nodes join with `--peers http://127.0.0.1:7801`, the same `--network`, and the network's rules: either a copy of

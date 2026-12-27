@@ -31,7 +31,7 @@ static const Ozellik OZELLIK_TR[4] = {
       L"Son 3000 blokta gelen, giden ve kazanılan JJ. Bir satıra tıklarsan karşı tarafın adresi kopyalanır.", L"", L""},
      "balance"},
     {L"Turkuaz · mesaj",
-     L"Şifreli kısa mesaj. Yalnız alıcı açabilir; mesajlar bir hafta saklanır.",
+     L"Şifreli kısa mesaj. Yalnız sen ve alıcı açabilir; mesajlar bir hafta saklanır.",
      L"Mesajlar",
      {L"Kime (isim ya da jj1 adres)", L"Mesaj", nullptr},
      -1,
@@ -666,7 +666,8 @@ static const wchar_t* kazmaDugme() { return agMaden == 1 ? D(L"Kazmayı durdur")
 static const wchar_t* kaziyorNotu() {
   static std::wstring y;
   const int hz = agHiz;
-  y = agBekler ? D(L"Kazma açık, şu an bekliyor: fare ve klavye bir dakika durunca kazar.")
+  y = agKazmaBekler ? D(L"Kazma açık, ağı bekliyor: düğüm en yeni bloğa yetişince kazar.") // no other reason counts before this one is over
+      : agBekler ? D(L"Kazma açık, şu an bekliyor: fare ve klavye bir dakika durunca kazar.")
       : hz > 0 ? D(L"Bu bilgisayar şu an kazıyor: saniyede ") + std::to_wstring(hz) + D(L" deneme.")
                : D(L"Bu bilgisayar şu an kazıyor.");
   return y.c_str();

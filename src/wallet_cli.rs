@@ -1,6 +1,6 @@
 //! JJ wallet (Rust). Uses the same keystore file, the same addresses and the same node endpoints as the original JavaScript wallet.
 //! Commands: create · restore [--file <path>] · mnemonic · address [no] [--internal 1] · balance · send <recipient> <JJ>
-//!           name-register <name> [--deposit <JJ>] [--finish] [--new-deposit] · names · names-unfinished [--as json] · name-transfer <name> <to> · mailbox-open · msg-send <recipient> "<message>" · msg-read
+//!           name-register <name> [--deposit <JJ>] [--finish] [--new-deposit] · names · names-unfinished [--as json] · name-transfer <name> <to> · mailbox-open · msg-send <recipient> "<message>" · msg-read · msg-room (for a program)
 //!           mail-send <recipient> "<subject>" "<text>" · mail-read · site-publish <folder or html> · page-write "<title>" "<text>" · mine
 //!           bond --identity <kimlik.json> · unbond --identity <kimlik.json>   (finality membership of a node, rules `bondHeight`)
 //!           swap-ask <JJ> <NIM-test or XRP-test> <amount> · swap-lock "<request>" · swap-pay "<answer>" · swaps [--watch 1]   (a swap with another chain; PROTOCOL.md, "Agreeing on a swap")
@@ -34,8 +34,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 mod names;
 mod net;
+mod post;
 mod shown;
 mod room;
+mod session;
 mod takes;
 
 type Outcome<T> = Result<T, String>;
@@ -135,17 +137,18 @@ impl Input {
     /// The answer wipes itself: it may be a password or the 24 words
     fn ask(&mut self, question: &str, secret: bool) -> zeroize::Zeroizing<String> {
         if self.lines_.is_some() || !std::io::stdin().is_terminal() {
-            if !self.quiet { println!("{}", question); }
+            if !self.quiet { println!("{}", question); }      // nothing on stdout but data (`quiet`)
             if let Some(l) = &mut self.lines_ { return l.pop().unwrap_or_default(); }
             return typed_line();
         }
         // typed at a terminal: the echo is off before the question is shown, and on again when `hidden` is dropped
         let hidden = if secret { HiddenInput::start() } else { None };
         if secret && hidden.is_none() { eprintln!("WARNING: this terminal cannot hide what you type; it will be visible on the screen."); }
-        if self.terminal { print!("{}", question); } else { println!("{}", question); eprint!("{}", question); }      // stdout goes elsewhere: the question is shown on stderr too
+        // stdout goes elsewhere: the question is shown on stderr too, and only there if a program reads stdout
+        if self.quiet { eprint!("{}", question); } else if self.terminal { print!("{}", question); } else { println!("{}", question); eprint!("{}", question); }
         let _ = std::io::stdout().flush();
         let s = typed_line();
-        if hidden.is_some() { if self.terminal { println!(); } else { eprintln!(); } }
+        if hidden.is_some() { if self.terminal && !self.quiet { println!(); } else { eprintln!(); } }
         s
     }
     /// What is typed from now on, without waiting for it. `ask` must not be used after this. None: everything was piped in as one record
@@ -158,9 +161,10 @@ impl Input {
 }
 
 /// The record of a program that calls the wallet (`JJ_INPUT=json`), and what came after its first line. Read past the buffer of `std::io::stdin`, which keeps
-/// what went through it and cannot be wiped. Every buffer here is.
+/// what went through it and cannot be wiped. Every buffer here is, and so is what a record held that is refused (`strict::json`).
 fn record() -> Outcome<(Value, Option<std::sync::mpsc::Receiver<String>>)> {
-    use zeroize::{Zeroize, Zeroizing};
+    use crate::strict::wipe;
+    use zeroize::Zeroizing;
     #[cfg(windows)]
     let handle = std::os::windows::io::AsHandle::as_handle(&std::io::stdin()).try_clone_to_owned();
     #[cfg(unix)]
@@ -170,18 +174,27 @@ fn record() -> Outcome<(Value, Option<std::sync::mpsc::Receiver<String>>)> {
     loop {
         // `swap-room` goes on talking after the record, which is its first line; for everything else the record is all there is
         if let Some(end) = all.iter().position(|b| *b == b'\n') {
-            if let Some(g) = crate::strict::json(&all[..end]).filter(|g| g["kalan"][0] == "swap-room") {
+            let mut g = crate::strict::json(&all[..end]).unwrap_or_default();
+            let command = g["kalan"][0].as_str().unwrap_or("").to_string();
+            if command == "swap-room" {
                 let after = all[end + 1..].to_vec();
                 return Ok((g, Some(room::listen(std::io::Read::chain(std::io::Cursor::new(after), pipe)))));
             }
+            // what comes later is for the process that `msg-room` starts, and is not looked at here
+            if command == "msg-room" && all.len() == end + 1 { return Ok((g, None)); }
+            wipe(&mut g);
+            if command == "msg-room" { return Err("msg-room: nothing may follow the record before the first answer".into()); }
+            // it would wait here for the end of an input that stays open
+            if command.is_empty() && all[..end].windows(10).any(|w| w == b"\"msg-room\"") { return Err("msg-room: the record is not JSON in one line, or a key stands in it twice".into()); }
             break;
         }
         match pipe.read(&mut part[..]).map_err(|e| e.to_string())? { 0 => break, n => all.extend_from_slice(&part[..n]) }
     }
     loop { match pipe.read(&mut part[..]).map_err(|e| e.to_string())? { 0 => break, n => all.extend_from_slice(&part[..n]) } }
-    let g = crate::strict::json(&all).ok_or_else(|| "input is not JSON, or a key stands in it twice".to_string());
-    all.zeroize();
-    g.map(|g| (g, None))
+    let mut g = crate::strict::json(&all).unwrap_or_default();
+    if g["kalan"].is_array() { return Ok((g, None)); }
+    wipe(&mut g);
+    Err("input is not JSON, or a key stands in it twice".into())
 }
 
 // ---------------------------------------------------------------- the network fee
@@ -260,29 +273,45 @@ fn find_address(text: &str, node_: &str) -> Outcome<String> {
     k["sahip"].as_str().filter(|a| is_address(a)).map(String::from).ok_or_else(|| format!("no name {}.jj is registered. Nothing was sent.", name_))
 }
 const NO_SENDER: &str = "(invalid sender)";
+const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
+/// A name is not worth a long wait
+/// Five seconds for one question, and never longer than `until`
+fn ask_name(url: &str, until: Option<std::time::Instant>) -> Option<Value> {
+    let most = std::time::Duration::from_secs(5);
+    let time = until.map_or(Some(most), |u| u.checked_duration_since(std::time::Instant::now()).filter(|d| !d.is_zero()).map(|d| d.min(most)))?;
+    crate::client::get_within(url, time, time, 1_000_000).ok()
+}
 /// The first .jj name of an address. The node is not believed: what is no name is not shown as one, and could hold a line of its own
 fn first_name(node_: &str, address: &str) -> Option<String> {
-    get_json(&format!("{}/names/{}", node_, address)).and_then(|l| l.as_array().and_then(|l| l.first().and_then(|x| x.as_str().filter(|n| is_name(n)).map(String::from))))
+    ask_name(&format!("{}/names/{}", node_, address), None).and_then(|l| l.as_array().and_then(|l| l.first().and_then(|x| x.as_str().filter(|n| is_name(n)).map(String::from))))
+}
+/// The .jj name of an address, else another network's name bound to it. The node is not believed: what is no name is not shown as one
+fn known_name(node_: &str, address: &str, until: std::time::Instant) -> Option<String> {
+    let first_ = |path_: &str| ask_name(&format!("{}/{}/{}", node_, path_, address), Some(until)).and_then(|v| v.as_array().and_then(|l| l.first().and_then(|x| x.as_str().map(String::from))));
+    first_("names").filter(|n| is_name(n)).map(|n| format!("{}.jj", n)).or_else(|| first_("binds-by-address").filter(|d| is_bridge_name(d)))
 }
 /// sender's display name: the .jj name if any, else another network's name bound to JJ, else the short address
-fn sender_name(node_: &str, address: &str, memory: &mut HashMap<String, String>) -> String {
+fn sender_name(address: &str, names: &mut post::Names) -> String {
     if !is_address(address) { return NO_SENDER.into(); }      // written by whoever sent it, so never printed: it could look like a line of the wallet
-    if let Some(a) = memory.get(address) { return a.clone(); }
-    let first_ = |path_: &str| get_json(&format!("{}/{}/{}", node_, path_, address)).and_then(|v| v.as_array().and_then(|l| l.first().and_then(|x| x.as_str().map(String::from))));
-    // the node is not believed: what is no name is not shown as one
-    let name = match first_("names").filter(|n| is_name(n)) { Some(i) => format!("{}.jj ({})", i, short(address)), None => match first_("binds-by-address").filter(|d| is_bridge_name(d)) { Some(d) => format!("{} ({})", d, short(address)), None => short(address) } };
-    memory.insert(address.to_string(), name.clone());
-    name
+    match names.of(address) { Some(n) => format!("{} ({})", n, short(address)), None => short(address) }
 }
-/// the recipient's encrypted mailbox (public key)
 /// the recipient's mailbox as its signed manifest announces it (key and capabilities)
 fn recipient_mailbox(node_: &str, recipient: &str) -> Outcome<RecipientBox> {
-    get_json(&format!("{}/mailbox-of/{}", node_, recipient)).and_then(|b| RecipientBox::from_manifest(&b, recipient))
+    post::published(node_, recipient)?.map(|p| p.to)
         .ok_or_else(|| "the recipient has no mailbox yet (registering a name or reading mail / messages once is enough)".to_string())
 }
 /// A mail or message as data: for the site gateway, and for a program that asks with `as: json`
-fn letter_data(node_: &str, m: &MailItem, memory: &mut HashMap<String, String>) -> Value {
-    json!({ "kimden": m.sender, "kimdenJj": write_address(&m.sender), "kimdenAd": sender_name(node_, &m.sender, memory), "konu": m.subject, "metin": m.text, "zaman": m.time_, "imzaTamam": m.sig_ok })
+fn letter_data(m: &MailItem, names: &mut post::Names) -> Value {
+    json!({ "kimden": m.sender, "kimdenJj": write_address(&m.sender), "kimdenAd": sender_name(&m.sender, names), "konu": m.subject, "metin": m.text, "zaman": m.time_, "imzaTamam": m.sig_ok })
+}
+/// A mail or message for people. Incoming text must not be able to fake a header line: name and subject are folded into one line, every text line starts with two
+/// spaces, and a header line ("time  from name") never starts with a space. The full address stands there too: answers go to it, a name may have changed hands since
+fn letter_text(time_: i64, way: &str, name: &str, address: &str, sig_ok: bool, subject: Option<&str>, text: &str) {
+    let single = |s: &str| s.replace('\r', "").replace('\n', " ");
+    let full = write_address(address).map(|a| format!("  address {}", a)).unwrap_or_default();
+    println!("{}  {} {}{}{}", date_text(time_), way, single(name), full, if sig_ok { "" } else { "  (SIGNATURE INVALID)" });
+    if let Some(s) = subject { println!("  subject: {}", single(s)); }
+    println!("  {}\n", text.replace('\r', "").replace('\n', "\n  "));
 }
 /// Every mail for this account: the daily and constant tags of each held epoch key, and the constant tag of the old mailbox key.
 fn read_mail(node_: &str, ring: &EpochKeyring, old: &(x25519_dalek::StaticSecret, String)) -> Outcome<Vec<MailItem>> {
@@ -396,8 +425,8 @@ fn send_site(node_: &str, h: &Account, mut files: Vec<(String, Vec<u8>)>) -> Out
     let manifest = site_manifest(h, &files, now_());      // the signed list goes with every file: the node keeps the file in a separate (signed) pool, so a pool full of junk cannot block publishing
     // when the signed pool is full the node may drop the oldest pending files: if the list gets "missing-file", the files are uploaded again (at most 3 rounds)
     for kind in 0.. {
-        for (_, inner) in &files {
-            match send_to(&format!("{}/file", node_), &json!({ "icerik": base64_encode(inner), "beyan": manifest })) { Some(v) if v["ozet"].is_string() => {} Some(v) => return Err(format!("node rejected the file: {}", v["hata"])), None => return Err(format!("cannot reach node: {}", node_)) }
+        for (path_, inner) in &files {
+            match send_to(&format!("{}/file", node_), &json!({ "icerik": base64_encode(inner), "beyan": manifest })) { Some(v) if v["ozet"].is_string() => {} Some(v) => return Err(file_refused(files.len(), path_, &v["hata"])), None => return Err(format!("cannot reach node: {}", node_)) }
         }
         match send_to(&format!("{}/site", node_), &json!({ "beyan": manifest })) {
             Some(v) if v["tamam"] == true => return Ok((files.len(), total)),
@@ -407,6 +436,15 @@ fn send_site(node_: &str, h: &Account, mut files: Vec<(String, Vec<u8>)>) -> Out
         }
     }
     unreachable!()
+}
+/// what is said when a node does not take a file of a site: which one it is, if there are several
+fn file_refused(count: usize, path_: &str, why: &Value) -> String {
+    if count == 1 { format!("node rejected the file: {}", why) } else { format!("node rejected the file {}: {}", path_, why) }
+}
+/// what is said about a site that is published: a single file was given as a page, and a folder is a site however few files are in it
+fn site_live(page: bool, count: usize, total: usize, address: &str) -> String {
+    if page { return format!("Your page is live. Address: {}", address); }
+    format!("Your site is live ({} file{}, {} KB). Address: {}", count, if count == 1 { "" } else { "s" }, total.div_ceil(1024), address)
 }
 /// the site's address: http://<name>.jj.localhost:<port>/  (the jj1 address if there is no name)
 fn site_address(node_: &str, address: &str) -> String {
@@ -586,13 +624,22 @@ fn html_escape(m: &str) -> String {
 
 /// Runs a wallet command. `a`: the command line (after the program name).
 pub fn run(a: Vec<String>) -> Outcome<()> {
+    let data = post::Data::default();
+    let r = run_for(a, &data);
+    if let Err(e) = &r { data.failed(e); }
+    r
+}
+/// `as_data`: whether the caller is a program that wants an answer it can read, also when it goes wrong
+fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
+    // before anything else: this one is not a wallet, and has nothing to do with a keystore
+    if let [first, number] = &a[..] { if first == session::ROOM { session::room(number); } }
     // options: --name value; the rest in order. With JJ_INPUT=json everything (password included) is piped in as one record (the desktop app calls it this way)
     let (mut pick, mut remaining): (HashMap<String, String>, Vec<String>) = (HashMap::new(), Vec::new());
     let mut bare: Option<String> = None;            // an option without its value: it has taken the next option for it
     let mut words: Option<zeroize::Zeroizing<String>> = None;          // the 24 words of `create`, from the piped record only: never an option on the command line
     let mut input = Input { lines_: None, terminal: std::io::stdin().is_terminal() && std::io::stdout().is_terminal(), quiet: false, room: None };
     if std::env::var("JJ_INPUT").as_deref() == Ok("json") {
-        let (mut g, room) = record()?;
+        let (mut g, room) = record().map_err(|e| as_data.unread(e))?;
         let text_ = |v: &Value| v.as_str().map(String::from).unwrap_or_else(|| v.to_string());
         remaining = g["kalan"].as_array().map(|l| l.iter().map(text_).collect()).unwrap_or_default();
         if let Some(o) = g["sec"].as_object() { for (k, v) in o { pick.insert(k.clone(), text_(v)); } }
@@ -605,6 +652,7 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
         while i < a.len() { if let Some(flag) = ["finish", "new-deposit"].into_iter().find(|f| a[i].strip_prefix("--") == Some(f)) { pick.insert(flag.into(), "1".into()); } else if let Some(name) = a[i].strip_prefix("--") { if a.get(i + 1).map_or(true, |x| x.starts_with("--")) { bare = Some(name.to_string()); } pick.insert(name.to_string(), a.get(i + 1).cloned().unwrap_or_default()); i += 1; } else { remaining.push(a[i].clone()); } i += 1; }
     }
     let command = remaining.first().cloned().unwrap_or_default();
+    if as_data.expect(&command, pick.get("as").map(|x| x.as_str())) { input.quiet = true; }
     // A purchase pays, so nothing is guessed: a lost value could have taken `--finish` with it, and only a true value is a yes
     if command == "name-register" {
         // an option that is not known could have been meant to keep this command from paying
@@ -624,6 +672,8 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
     let offline = ["", "create", "restore", "words", "mnemonic", "address", "mine"].contains(&command.as_str());
     if !offline { if let Some(w) = plain_http_warning(&node_) { eprintln!("{}", w); } }
     let no: u32 = pick.get("account").and_then(|x| x.parse().ok()).unwrap_or(0);
+    // before the first question to the node
+    if command == "msg-room" && input.lines_.is_some() { session::watch(); }
     let net = Net::new(&node_, pick.get("expect-network"))?;
     if !offline && pick.contains_key("expect-network") { net.name()?; }
     // a keystore that does not belong to the node's network is refused here, before the password is asked
@@ -635,12 +685,12 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
     };
     let unreachable_ = || format!("cannot reach node: {}", node_);
     // opens the keystore with the password: (seed, account). The derived address must match the one in the keystore.
-    let unlock = |input: &mut Input| -> Outcome<([u8; 64], Account)> {
+    let unlock = |input: &mut Input| -> Outcome<(zeroize::Zeroizing<[u8; 64]>, Account)> {
         let k = read_keystore()?;
         let password = input.ask("Keystore password: ", true);
         let mnemonic = zeroize::Zeroizing::new(open_keystore(&k, &password).map_err(String::from)?);
-        let t = seed(&mnemonic, "");
-        let h = account(&t, no);
+        let t = zeroize::Zeroizing::new(seed(&mnemonic, ""));
+        let h = account(&t[..], no);
         if k["adresler"][no as usize].as_str() != Some(h.address.as_str()) { return Err("the derived address does not match the keystore (no such account in the keystore, or the keystore is broken)".into()); }
         Ok((t, h))
     };
@@ -652,16 +702,8 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
         net.identity()?;
         Ok(account_from_seed(crate::services::Identity::from_file(&p)?.seed()))
     };
-    // announces our own encrypted mailbox on the network if it is not announced yet
-    // announces our current epoch mailbox (with its capabilities) if it is not announced yet; returns the epoch keys still within
-    // retention and the old mailbox key (both derived from the seed, see the honest note in wallet.rs)
-    let prepare_mailbox = |t: &[u8], h: &Account| -> (EpochKeyring, (x25519_dalek::StaticSecret, String)) {
-        let ring = EpochKeyring::from_seed(t, h.no, now_(), EPOCH_MS, KEY_RETENTION_MS);
-        let current = ring.current(now_()).map(|c| c.2).expect("the current epoch key is always derived");
-        let up_to_date = get_json(&format!("{}/mailbox-of/{}", node_, h.address)).and_then(|b| RecipientBox::from_manifest(&b, &h.address)).map(|r| r.mailbox == current && OWN_CAPS.iter().all(|c| r.caps.iter().any(|x| x == c))).unwrap_or(false);
-        if !up_to_date { let manifest = mailbox_manifest_caps(h, &current, now_(), &OWN_CAPS); let stamp = prepare_stamp(&format!("kutu|{}", sha(&manifest.to_string())), MAILBOX_BITS); send_to(&format!("{}/mailbox-of", node_), &json!({ "beyan": manifest, "damga": stamp })); }
-        (ring, derive_mailbox(t, h.no))
-    };
+    // announces our current epoch mailbox if the network does not have it yet, and gives the keys to read with
+    let prepare_mailbox = |t: &[u8], h: &Account| post::open_mailbox(&node_, t, h);
 
     match command.as_str() {
         // 24 new words for a window that shows them, has some typed back and then makes the keystore (`create` with these words). They belong to no
@@ -827,15 +869,18 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
             println!("Put the {} there before you pay. Send this text to the seller (valid until {}):\n\n{}", coin.coin, date_text(kept.ask.until), kept.ask.text(&keys.jj));
         }
         // ---- the offer board (`offers`)
-        "offers" if pick.contains_key("data") => println!("{}", json!({ "type": "offers", "offers": room::board(&node_, &net)?.iter().filter_map(|p| room::offer_data(&p.offer).ok()).collect::<Vec<_>>() })),
+        "offers" if pick.contains_key("data") => println!("{}", room::board_data(&node_, &net)?),
         "offers" => {
-            let v = get_json(&format!("{}/offers", node_)).ok_or_else(&unreachable_)?;
-            if v["hata"] == "swaps" { return Err("this JJ network has no swaps yet, so there are no offers.".into()); }
+            let v = takes::ask_board(&node_)?;
             let (network, want) = (net.name()?.unwrap_or(""), remaining.get(1).map(|x| x.as_str()));
             // a node is not believed: signature, work and end are checked here again
             let mut l: Vec<Offer> = v["offers"].as_array().ok_or("the node's answer cannot be read")?.iter().filter_map(|x| Posted::read(x).ok()).map(|p| p.offer).filter(|o| !o.cancels() && o.network == network && o.until > now_() && want.map_or(true, |c| c == o.coin)).collect();
             l.sort_by(crate::offers::best_first);
-            if l.is_empty() { println!("There are no offers{} at the moment.", want.map(|c| format!(" against {}", c)).unwrap_or_default()); return Ok(()); }
+            if l.is_empty() {
+                println!("There are no offers{} at the moment.", want.map(|c| format!(" against {}", c)).unwrap_or_default());
+                if let Some((_, text)) = takes::alone(&v) { println!("{text}"); }
+                return Ok(());
+            }
             for sells in [true, false] {
                 let part: Vec<&Offer> = l.iter().filter(|o| o.sells == sells).collect();
                 if part.is_empty() { continue; }
@@ -864,6 +909,15 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
                 o.until = made + hours * 3_600_000;
                 read_keystore()?;
                 net.for_swaps()?;
+                // before the password, and before the offer that stood in this place stops counting
+                let v = takes::ask_board(&node_).map_err(|e| format!("{e}. Nothing was posted."))?;
+                if let Some((_, text)) = takes::alone(&v) { println!("{text} While that is so, only people who ask this node see your offer."); }
+            } else if matches!(takes::ask_board(&node_), Err(e) if e == takes::NO_OFFERS) {
+                // the cancellation cannot go out here. What this wallet can do by itself it does: the offer counts no more for it, whoever takes it elsewhere
+                o.maker = read_keystore()?["adresler"][no as usize].as_str().ok_or("no such account in the keystore")?.into();
+                o.network = net.signs()?.unwrap_or("").into();
+                takes::remember(&keystore_path, &o)?;
+                return Err(format!("this node carries no offers, so the cancellation did not go out. Other nodes may show the offer in place {slot} until its end; to take it off there, cancel it through a node that carries offers (--node). This wallet does not agree to it any more."));
             }
             let (_, h) = unlock(&mut input)?;
             o.maker = h.address.clone();
@@ -879,7 +933,7 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
             let who = remaining.get(1).ok_or(usage)?;
             let network = net.for_swaps()?;
             let maker = find_address(who, &node_)?;
-            let v = get_json(&format!("{}/offers", node_)).ok_or_else(&unreachable_)?;
+            let v = takes::ask_board(&node_)?;
             let l: Vec<Posted> = v["offers"].as_array().ok_or("the node's answer cannot be read")?.iter().filter_map(|x| Posted::read(x).ok()).filter(|p| p.offer.maker == maker && !p.offer.cancels() && p.offer.network == network && p.offer.until > now_()).collect();
             let slot = match pick.get("slot") { None if l.len() > 1 => return Err(format!("this address has several offers. Say which one: {}", l.iter().map(|p| format!("--slot {} ({} {} JJ for {})", p.offer.slot, if p.offer.sells { "sells" } else { "wants" }, jj(p.offer.jj), p.offer.coin)).collect::<Vec<_>>().join(", "))), None => l.first().map_or(0, |p| p.offer.slot), Some(x) => x.parse().map_err(|_| usage)? };
             let p = l.into_iter().find(|p| p.offer.slot == slot).ok_or("there is no such offer on the board (any more). See what stands there: offers")?;
@@ -1145,8 +1199,9 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
                         _ => { say!("the second step of your purchase of {}.jj is sent: your deposit comes back in the next block if the other registration came after your commitment", name_); belongs(&owner, expiry, free_from) }
                     });
                 }
-                prepare_mailbox(&t, &h);
+                let own = prepare_mailbox(&t[..], &h);
                 say!("step 2/2: {}.jj revealed ({} JJ burned, processed in the next block; if another reveal for it enters a block first, your deposit comes back instead, as long as that registration came after your commitment). Your page: {}/s/{}", name_, jj(name_price(&name_)), node_, name_);
+                post::mailbox_note(&own);
                 return Ok(());
             }
             if finish { return Err("this chain takes no second step for names now. Nothing was sent.".into()); }
@@ -1158,64 +1213,106 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
                 Given::NotSent => return Err(unreachable_()),
                 Given::NotKnown => return Err(NOT_KNOWN.into()),
             }
-            prepare_mailbox(&t, &h);                       // so the name owner can receive mail and messages right away
+            let own = prepare_mailbox(&t[..], &h);                       // so the name owner can receive mail and messages right away
             say!("{}.jj {} ({} JJ burned; processed in the next block). Your page: {}/s/{}", name_, if k["sahip"].is_string() { "extended by one year" } else { "is yours" }, jj(name_price(&name_)), node_, name_);
+            post::mailbox_note(&own);
         }
-        "mailbox-open" => { let (t, h) = unlock(&mut input)?; prepare_mailbox(&t, &h); println!("your mailbox is open. Your mail address: {}", write_address(&h.address).unwrap_or_default()); }
-        "msg-send" | "mail-send" => {
-            let mail = command == "mail-send";
-            let (subject, text) = if mail { (remaining.get(2).cloned().unwrap_or_default(), remaining.get(3..).map(|l| l.join(" ")).unwrap_or_default()) } else { (String::new(), remaining.get(2..).map(|l| l.join(" ")).unwrap_or_default()) };
-            if remaining.get(1).is_none() || text.is_empty() { return Err(if mail { "usage: mail-send <name or jj1... address> \"<subject>\" \"<text>\"".into() } else { "usage: msg-send <name or jj1... address> \"<message>\"".into() }); }
+        "mailbox-open" => { let (t, h) = unlock(&mut input)?; let own = prepare_mailbox(&t[..], &h); match own.state { "yeni" => {} _ if own.clock_off => return Err(format!("{}: your mailbox was not announced. Set the clock and try again.", post::CLOCK)), "bilinmiyor" => return Err(format!("{}. Try again later.", post::NOT_SAID)), _ => return Err(format!("{}: it is not open. Try again later.", post::NOT_OPEN)) } println!("your mailbox is open. Your mail address: {}", write_address(&h.address).unwrap_or_default()); }
+        "msg-send" => {
+            let (whom, text) = (remaining.get(1).map(|x| x.trim()).unwrap_or(""), remaining.get(2..).map(|l| l.join(" ")).unwrap_or_default());
+            if whom.is_empty() || text.is_empty() { return Err(as_data.code("adres", "usage: msg-send <name or jj1... address> \"<message>\"".into())); }
+            if !crate::messages::fits(&text) { return Err(as_data.code("uzun", post::send_error("uzun", &node_, ""))); }
+            let own_address = read_keystore()?["adresler"][no as usize].as_str().map(String::from);
+            let recipient = if input.quiet {        // a program has shown the address to its user: a name could be another one's by now
+                read_address(&whom.to_lowercase()).or_else(|| Some(whom.to_string()).filter(|a| is_address(a))).ok_or_else(|| as_data.code("adres", "the recipient must be a full address here. Nothing was sent.".into()))?
+            } else {
+                let a = find_address(whom, &node_)?;
+                // a name is only what the node says it is: the address is shown in full before the password
+                if !whom.to_lowercase().starts_with("jj1") { println!("{} is {}", whom.to_lowercase(), write_address(&a).ok_or("the node gave an address that is none. Nothing was sent.")?); }
+                a
+            };
+            // the own mailbox is opened below, if there is none yet
+            let to = if own_address.as_deref() == Some(&recipient) { None } else { Some(recipient_mailbox(&node_, &recipient).map_err(|e| if e.starts_with("cannot reach") { e } else { as_data.code("kutu-yok", e) })?) };
+            let (t, h) = unlock(&mut input)?;
+            // the copy is sealed to the own mailbox, and whoever writes can be answered
+            let own = prepare_mailbox(&t[..], &h);
+            let (_, secret, public) = own.ring.current(now_()).ok_or_else(|| as_data.code("saat", post::send_error("saat", &node_, "")))?;
+            drop(t);
+            let to = to.unwrap_or_else(|| RecipientBox { mailbox: public, caps: OWN_CAPS.map(String::from).to_vec() });
+            // padding: always when the recipient announces "pad1"; otherwise off (older wallets cannot open it), --pad 1 turns it on
+            let pads = to.pads() || PADDING_DEFAULT_ON || matches!(pick.get("pad").map(|v| v.as_str()), Some("1") | Some("on"));
+            let web = post::Web::new(&node_);
+            let sent = crate::messages::send(&web, &crate::messages::Signer::account(&h), &secret, &crate::messages::To { address: &recipient, mailbox: &to.mailbox, pads, permits: to.permits() }, &text, &now_).map_err(|c| as_data.code(c, post::send_error(c, &node_, &web.refused.borrow())))?;
+            if input.quiet { println!("{}", post::sent_data(&recipient, &sent, own.state)); return Ok(()); }
+            say!("message sent -> {}", short(&recipient));
+            if !sent.copy && recipient != h.address { post::note(if sent.id.is_some() { "note: the node did not say whether it keeps your copy: msg-read may not show this message" } else { "note: no copy could be kept for you: msg-read will not show this message" }); }
+            post::mailbox_note(&own);
+        }
+        // messages without the password being asked again, for a program with a window: PROTOCOL.md, "A session"
+        "msg-room" => {
+            if input.lines_.is_none() { return Err("msg-room: only for a program that talks to it through a pipe (JJ_INPUT=json)".into()); }
+            let unlocked = unlock(&mut input);
+            for l in input.lines_.iter_mut().flatten() { zeroize::Zeroize::zeroize(l); }
+            let (t, h) = unlocked?;
+            session::open(&node_, net.signs()?.unwrap_or(""), t, h).map_err(|(code, e)| as_data.code(code, e))?;
+        }
+        "msg-read" => {
+            let (t, h) = unlock(&mut input)?;
+            let own = prepare_mailbox(&t[..], &h);
+            drop(t);
+            let web = post::Web::new(&node_);
+            let old_form = pick.get("as").map(String::as_str) == Some("json");       // one line with what came in, for the window of today; `lines` has all
+            let mut r = crate::messages::read(&web, &crate::messages::Reader { address: &h.address, epochs: &own.ring.secrets(), others: std::slice::from_ref(&own.old.0), copies: !old_form, network: net.name()?.unwrap_or("") }, now_(), post::READ_AT_MOST, crate::messages::TIME).ok_or_else(unreachable_)?;
+            // The window of today takes a list for all there is, and marks everything as read. So what broke off is none; only the limits in size and count are a note
+            if old_form && (r.unanswered || own.incomplete) { return Err(unreachable_()); }
+            if old_form && own.clock_off { return Err(format!("{}: messages would be missing. Set the clock and try again.", post::CLOCK)); }
+            // what lies under the keys that the published manifest names, or under the right days, was not asked for
+            if own.incomplete || own.clock_off { r.cut_short(); }
+            if input.quiet { for l in post::reading_lines(r, &h.address, own.state, None, post::Names::new(&node_, MINUTE)) { println!("{}", l); } return Ok(()); }
+            post::mailbox_note(&own);
+            let mut names = post::Names::new(&node_, MINUTE);
+            if old_form {
+                let (list, cut) = post::one_list(&r, &mut names);
+                if r.more || cut { eprintln!("note: there may be more messages than are given"); }
+                println!("{}", list);
+                return Ok(());
+            }
+            if r.copies_missing { eprintln!("note: not all of the messages that you sent could be asked for: some or all of them are missing here"); }
+            if r.more { println!("(there may be more messages than are shown)"); }
+            if r.messages.is_empty() { println!("no messages"); }
+            for m in r.messages.iter().rev() { letter_text(m.time, if m.copy { "to" } else { "from" }, &sender_name(&m.who, &mut names), &m.who, m.valid, None, &m.whole_text()); }
+        }
+        "mail-send" => {
+            let (subject, text) = (remaining.get(2).cloned().unwrap_or_default(), remaining.get(3..).map(|l| l.join(" ")).unwrap_or_default());
+            if remaining.get(1).is_none() || text.is_empty() { return Err("usage: mail-send <name or jj1... address> \"<subject>\" \"<text>\"".into()); }
             read_keystore()?;
             let recipient = find_address(&remaining[1], &node_)?;
             // a name is only what the node says it is: the address is shown in full before the password
             if !input.quiet && !remaining[1].trim().to_lowercase().starts_with("jj1") { println!("{} is {}", remaining[1].trim().to_lowercase(), write_address(&recipient).ok_or("the node gave an address that is none. Nothing was sent.")?); }
             let to = recipient_mailbox(&node_, &recipient)?;
-            let mailbox = to.mailbox.clone();
             let (_, h) = unlock(&mut input)?;
             // padding: always when the recipient announces "pad1"; otherwise off by default until the clients are migrated (older
             // wallets cannot open it), --pad 1 turns it on
-            let kind = if mail { Padding::mail() } else { Padding::message() };      // a message envelope has a lower node limit
-            let padding = to.padding(kind, PADDING_DEFAULT_ON || matches!(pick.get("pad").map(|v| v.as_str()), Some("1") | Some("on")));
-            let envelope = write_mail_padded(&h, &mailbox, &subject, &text, now_(), padding.as_ref()).ok_or("the recipient's mailbox is broken")?;
+            let padding = to.padding(Padding::mail(), PADDING_DEFAULT_ON || matches!(pick.get("pad").map(|v| v.as_str()), Some("1") | Some("on")));
+            let envelope = write_mail_padded(&h, &to.mailbox, &subject, &text, now_(), padding.as_ref()).ok_or("the recipient's mailbox is broken")?;
+            let tag = to.mail_tag(today());
             // work stamp: a short computation against spam
-            let r = if mail { let tag = to.mail_tag(today()); give(&node_, "/mail", &json!({ "etiket": tag, "zarf": envelope, "damga": prepare_stamp(&mail_stamp_text(&tag, &envelope), MAIL_BITS) })) }
-                    else { let tag = message_tag(&mailbox, today()); give(&node_, "/envelope", &json!({ "etiket": tag, "zarf": envelope, "damga": prepare_stamp(&message_stamp_text(&tag, &envelope), MESSAGE_BITS) })) };
-            match r? { v if v["tamam"] == true => println!("{} -> {}", if mail { "mail delivered" } else { "message sent" }, short(&recipient)), v => return Err(format!("node rejected the {}: {}", if mail { "mail" } else { "message" }, v["hata"])) }
+            match give(&node_, "/mail", &json!({ "etiket": tag, "zarf": envelope, "damga": prepare_stamp(&mail_stamp_text(&tag, &envelope), MAIL_BITS) }))? { v if v["tamam"] == true => println!("mail delivered -> {}", short(&recipient)), v => return Err(format!("node rejected the mail: {}", v["hata"])) }
         }
-        "msg-read" | "mail-read" => {
-            let mail = command == "mail-read";
+        "mail-read" => {
             let (t, h) = unlock(&mut input)?;
-            let (ring, old) = prepare_mailbox(&t, &h);
-            let mut opened: Vec<MailItem> = Vec::new();
-            if mail {
-                opened = read_mail(&node_, &ring, &old)?;
-            } else {
-                let keys: Vec<x25519_dalek::StaticSecret> = ring.secrets().into_iter().map(|(_, s)| s).chain([old.0.clone()]).collect();
-                for g in (today() - 7..=today()).rev() {            // the last week's messages, under each key still held
-                    for secret in &keys {
-                        for z in get_json(&format!("{}/envelope/{}", node_, message_tag(&mailbox_public_of(secret), g))).ok_or_else(unreachable_)?.as_array().cloned().unwrap_or_default() { if let Some(m) = open_mail(&z, secret) { opened.push(m); } }
-                    }
-                }
-            }
+            let own = prepare_mailbox(&t[..], &h);
+            drop(t);
+            let mut opened = read_mail(&node_, &own.ring, &own.old)?;
             opened.sort_by_key(|m| m.time_);
+            let mut names = post::Names::new(&node_, MINUTE);
+            post::mailbox_note(&own);
             if pick.get("as").map(String::as_str) == Some("json") {      // one line, for a program: nothing in a text can be taken for something else
-                let mut memory = HashMap::new();
-                println!("{}", Value::Array(opened.iter().map(|m| letter_data(&node_, m, &mut memory)).collect()));
+                println!("{}", Value::Array(opened.iter().map(|m| letter_data(m, &mut names)).collect()));
                 return Ok(());
             }
-            if opened.is_empty() { println!("{}", if mail { "no mail in the mailbox" } else { "no messages" }); }
-            let mut memory = HashMap::new();
-            for m in opened {
-                let clock = date_text(m.time_);
-                // Incoming text must not be able to fake a header line: sender and subject are folded into one line, every text line starts with two spaces.
-                // A header line ("time  from name") never starts with a space; the reader (the desktop app) splits records this way.
-                let single = |s: &str| s.replace('\r', "").replace('\n', " ");
-                let full = write_address(&m.sender).map(|a| format!("  address {}", a)).unwrap_or_default();      // the sender's full address: replies go to it (the name may have changed hands since)
-                println!("{}  from {}{}{}", clock, single(&sender_name(&node_, &m.sender, &mut memory)), full, if m.sig_ok { "" } else { "  (SIGNATURE INVALID)" });
-                if mail { println!("  subject: {}", single(&m.subject)); }
-                println!("  {}\n", m.text.replace('\r', "").replace('\n', "\n  "));
-            }
+            if opened.is_empty() { println!("no mail in the mailbox"); }
+            for m in opened { letter_text(m.time_, "from", &sender_name(&m.sender, &mut names), &m.sender, m.sig_ok, Some(&m.subject), &m.text); }
         }
         // SITE JOB: a job a site requests through the wallet gateway. The wallet window (desktop app) calls this after the user approves:
         // remaining[1] = request (JSON text), password piped in as usual. Output: one line of JSON. The key never leaves this program.
@@ -1241,11 +1338,12 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
                 }
                 "mail-oku" => {
                     let (t, h) = unlock(&mut input)?;
-                    let (ring, old) = prepare_mailbox(&t, &h);
-                    let mut opened: Vec<MailItem> = read_mail(&node_, &ring, &old)?;
+                    let own = prepare_mailbox(&t[..], &h);
+                    post::mailbox_note(&own);
+                    let mut opened: Vec<MailItem> = read_mail(&node_, &own.ring, &own.old)?;
                     opened.sort_by_key(|m| -m.time_);
-                    let mut memory = HashMap::new();
-                    let list: Vec<Value> = opened.iter().map(|m| letter_data(&node_, m, &mut memory)).collect();
+                    let mut names = post::Names::new(&node_, MINUTE);
+                    let list: Vec<Value> = opened.iter().map(|m| letter_data(m, &mut names)).collect();
                     json!({ "adres": h.address, "mailler": list })
                 }
                 "mail-gonder" => {
@@ -1359,7 +1457,7 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
             let files = if path_.is_dir() { read_dir_(&path_)? } else { vec![("index.html".to_string(), std::fs::read(&path_).map_err(|e| e.to_string())?)] };
             let (_, h) = unlock(&mut input)?;
             let (number, total) = send_site(&node_, &h, files)?;
-            println!("Your site is live ({} files, {} KB). Address: {}", number, total.div_ceil(1024), site_address(&node_, &h.address));
+            println!("{}", site_live(!path_.is_dir(), number, total, &site_address(&node_, &h.address)));
         }
         "page-write" => {            // a page without knowing html: give a title and text, the wallet builds and publishes the page
             let (header, text_) = (remaining.get(1).cloned().unwrap_or_default(), remaining.get(2..).map(|l| l.join(" ")).unwrap_or_default());
@@ -1395,6 +1493,14 @@ pub fn run(a: Vec<String>) -> Outcome<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_is_said_about_a_site() {
+        assert_eq!(site_live(false, 1, 2049, "http://a.jj/"), "Your site is live (1 file, 3 KB). Address: http://a.jj/");
+        assert_eq!(site_live(false, 2, 1024, "http://a.jj/"), "Your site is live (2 files, 1 KB). Address: http://a.jj/");
+        assert_eq!(site_live(true, 1, 1024, "http://a.jj/"), "Your page is live. Address: http://a.jj/");
+        assert_eq!(file_refused(1, "index.html", &json!("size")), "node rejected the file: \"size\"");
+        assert_eq!(file_refused(3, "img/a.png", &json!("size")), "node rejected the file img/a.png: \"size\"");
+    }
     /// 24 words, and the same words row by row as a sheet with four columns has them; taken as they stand in rows they are no valid words
     /// the words in rows of `n`, written down the columns
     fn columns(w: &[&str], n: usize) -> Vec<Vec<String>> { let rows = 24 / n; (0..rows).map(|r| (0..n).map(|c| w[c * rows + r].to_string()).collect()).collect() }

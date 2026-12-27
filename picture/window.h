@@ -399,8 +399,12 @@ static void kutuHaber(int ne);
 enum { HB_MESAJ = 1, HB_MAIL = 2, HB_SONUC = 4, HB_SORU = 8, HB_TAKAS = 16 }; // news.h: a message, a mail, work that has ended, a question of the swap desk, anything else of that desk
 static void haberVer(int oda, const wchar_t* ust, const std::wstring& y, int kutu = 0);
 static bool haberGeri(int kutu, int oda = -1);
+static void acikBasla(HWND pencere, bool resimde = false), acikBitti(HWND pencere); // tray.h: a menu (nullptr; resimde: the one on the picture) or the window of the icon opens · it is closed
+static std::wstring odaYeni(int renk, const wchar_t* ara = L"\t"); // room.h: what a row that leads to this room says of it; in a menu a tab is no more than a space (menuYazi)
 static void haberGeldi();
 static void odaSec(int renk);
+static void zincirKart(bool baska);
+static void kartSil(int odalar, bool isikDa);
 static bool haberTiklandi(UINT ne);
 enum { PAROLA_SAAT = 3 }; // timer of the main window: watch.h
 static void parolaBekci(ULONGLONG simdi, bool ayrildi);
@@ -438,6 +442,7 @@ static void dilKur();
 static bool pencereAcik();
 static void isimBitti();
 static void kalanSoyle();
+static void haberKapan();
 static bool izleniyor();
 static void izleBirak();
 static void izleYeniden();
@@ -508,10 +513,10 @@ static HMENU menuKur() {
   else wcscpy(s, D(L"Ağın durumu…"));
   menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 8, s);
   menuEkle(m, MF_SEPARATOR, 0, nullptr);
-  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 20, D(L"Kehribar: cüzdan ve kazma…"));
-  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 21, D(L"Turkuaz: mesaj…"));
-  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 22, D(L"Yeşil: mail…"));
-  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 23, D(L"Menekşe: site ve isim…"));
+  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 20, (D(L"Kehribar: cüzdan ve kazma…") + odaYeni(0, L" \u00B7 ")).c_str());
+  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 21, (D(L"Turkuaz: mesaj…") + odaYeni(1, L" \u00B7 ")).c_str());
+  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 22, (D(L"Yeşil: mail…") + odaYeni(2, L" \u00B7 ")).c_str());
+  menuEkle(m, MF_STRING | (mesgul ? MF_GRAYED : 0), 23, (D(L"Menekşe: site ve isim…") + odaYeni(3, L" \u00B7 ")).c_str());
   menuEkle(m, MF_SEPARATOR, 0, nullptr);
   menuEkle(m, MF_STRING, 4, D(L"Büyüt"));
   menuEkle(m, MF_STRING, 5, D(L"Küçült"));
@@ -538,8 +543,10 @@ static void menuAc(bool simge) { // simge: opened at the icon next to the clock,
 #endif
   const Sayan secim(secimSuruyor); // while it stands open too
   const HMENU m = menuKur();
-  SetForegroundWindow(ana);
+  acikBasla(nullptr, !simge);
+  SetForegroundWindow(ana); // refused while a notice of Windows has the keyboard: the menu opens without it then (acikBak)
   int c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, ana, nullptr);
+  acikBitti(nullptr);
   DestroyMenu(m);
   if (simge) p = POINT{merkezX, merkezY}; // the mouse is beside the clock: the picture grows where it stands and does not wander towards that corner
   menuYap(c, p);
@@ -551,7 +558,10 @@ static void menuYap(int c, POINT p) { // the right-click menu and the window of 
   if (c == 2) ustte = !ustte;
   if (c == 14) {
     haberAcik = !haberAcik;
-    if (!haberAcik) haberGeri(HB_MESAJ | HB_MAIL);
+    if (!haberAcik) {
+      haberGeri(HB_MESAJ | HB_MAIL);
+      kartSil(15, false);
+    }
   }
   if (c == 7) {
     dalga = !dalga;
@@ -635,11 +645,15 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
   case WM_APP + 4: kapiPenceresiAc(); return 0;
   case WM_APP + 6: kendiSor(); return 0; // the node that belongs to the picture is in a folder that has to be asked about first (kendiDugumum)
   case WM_APP + 12: // a message or mail has come (w), or was read, or another wallet is looked at (l): said by kutuDongu and kutuOkundu
-    if (l & 3) haberGeri((int)l & 3);
+    if (l & 3) {
+      haberGeri((int)l & 3);
+      kartSil(((int)l & 3) << 1, true);
+    }
     kutuHaber((int)w);
     return 0;
   case WM_APP + 13: isimBitti(); return 0; // the purchase of a name has ended
   case WM_APP + 14: haberGeldi(); return 0; // a notice from another thread
+  case WM_APP + 15: zincirKart(w != 0); return 0; // JJ or a name has come (said by zincirHaber)
   case WM_APP + 7:
     if (haberTiklandi(LOWORD(l))) return 0;
     if (LOWORD(l) == WM_RBUTTONUP) menuAc(true);
@@ -751,6 +765,7 @@ static LRESULT CALLBACK anaIslem(HWND h, UINT m, WPARAM w, LPARAM l) { // grab a
     }
     return 0;
   case WM_DESTROY:
+    haberKapan();
     kalanSoyle();
     if (tepsiVar) {
       tepsiGonder(NIM_DELETE, &tepsi);
