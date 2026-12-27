@@ -252,7 +252,16 @@ jobs:
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
           call "%VS%\VC\Auxiliary\Build\vcvars64.bat" 10.0.26100.0 -vcvars_ver=14.44 || exit /b 1
-          "C:\Program Files\Git\usr\bin\bash.exe" scripts/repro-build.sh --commit %OLDER% --work "%RUNNER_TEMP%\repro" --out older
+          "C:\Program Files\Git\usr\bin\bash.exe" scripts/repro-build.sh --commit %OLDER% --work "%RUNNER_TEMP%\repro" --out older --differ "%RUNNER_TEMP%\differ"
+
+      # as in `file`
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: differing-builds-older
+          path: ${{ runner.temp }}/differ
+          if-no-files-found: ignore
+          retention-days: 30
 
       # as in `swap`: the folder has an open swap in it
       - name: The real node of the other chain cannot be reached
