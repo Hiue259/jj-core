@@ -232,7 +232,7 @@ fn at_the_height_the_prober_starts_over_and_does_not_go_back() {
 #[test]
 fn one_wrong_height_stops_the_prober_for_a_while_only() {
     let (p, mut out) = (acct(1), Outbox::default());
-    let mut look = |out: &mut Outbox, v: View| { let mut n = 0; let notes = out.step(&p, &v, Some("box"), |_| { n += 1; Answer::Taken }); (n, notes) };
+    let look = |out: &mut Outbox, v: View| { let mut n = 0; let notes = out.step(&p, &v, Some("box"), |_| { n += 1; Answer::Taken }); (n, notes) };
     out.push(rounds(1).remove(0));
     // says that everything is in the chain, at a height that no chain has
     assert_eq!(look(&mut out, seen(1 << 50, true, 1 << 50, 0)), (1, vec![]));

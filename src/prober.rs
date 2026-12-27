@@ -52,7 +52,7 @@ const LOOK: f64 = 5.0;
 /// all (0). It is the node's own word (`/status`), so it can only take itself out. That another node is higher takes nobody out: anybody can say a height.
 /// None: up to date, or the network's blocks carry no time
 fn out_of_date(status: &Value) -> Option<i64> {
-    if status["yukseklik"].as_i64() == Some(0) { return Some(0); }
+    if crate::chain::height_of(status) == Some(0) { return Some(0); }
     let age = status["agSaati"].as_i64()?.saturating_sub(status["sonZaman"].as_i64()?);
     (age as f64 > OLD * status["kural"]["blockTime"].as_f64().filter(|x| *x > 0.0).unwrap_or(crate::chain::BLOCK_TIME)).then_some(age / 60_000)
 }
