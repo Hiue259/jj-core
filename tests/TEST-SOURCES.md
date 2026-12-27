@@ -17,7 +17,8 @@ test and wrote JJ's own tests from scratch. No test code was copied. The only co
 
 ## Known gaps
 
-These tests are marked `#[ignore = "known defect: ..."]`. Each one fails under `cargo test -- --ignored` until its issue is fixed.
+Tests of a known defect are marked `#[ignore = "known defect: ..."]` and listed in `tests/known_defects.py`, which CI runs. It is red if a marked test fails that is not in its list, or if one
+of the list does not fail. Today these are three tests of `finality_rules.rs` about the old finality rule, which finality v2 replaces.
 
 - **No commit–reveal for names.** A miner who sees a name registration in the queue can register the same name first.
 - **No consensus limit on transactions per block.** The honest miner stops at 200, but a block with more is accepted.
@@ -143,11 +144,11 @@ tests; the timewarp bounds come from the same simulation model the test runs (me
 lag/jump lowest 0.349, highest long-run block rate 1.0014 of the target).
 
 
-- `block_rules.rs` `fractional_difficulty_should_not_inflate_chain_work` (the unnamed first chain only; consensus: fork choice, untimed rule): `zorluk` may be
+- `strict_block.rs` `without_strict_block_height_the_old_forms_are_still_accepted` (the unnamed first chain only; consensus: fork choice, untimed rule): `zorluk` may be
   fractional; the proof is checked with `zorluk as i64` zero bits but the block is credited `2^zorluk` work. A block claiming 1.99 with a
   1-bit proof weighs 3.97 instead of 2 and displaces the first seen block at the same height. Up to ~2x weight per block for the same
   proof. Not reachable on a chain well past `timedHeight` (+ `stateDepth`); a named network has `timedHeight` 1.
-- `block_rules.rs` `fields_outside_the_hash_should_not_be_accepted` (the unnamed first chain only; malleability, no state effect): top-level fields outside the
+- The same test (the unnamed first chain only; malleability, no state effect): top-level fields outside the
   hash preimage and a non-array `txler` are accepted and stored under the original block id; the node re-broadcasts the block as received.
 
 
