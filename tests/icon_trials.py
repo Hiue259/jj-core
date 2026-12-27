@@ -6,22 +6,24 @@ What it proves, with the finished file and the mouse:
 - "Always on top" does so, is kept, and is taken back; and each window that a line opens then, see KNOWN;
 - "Open the log" and "Open the node's log" open the file in Notepad, and what stands there is what the program wrote;
 - "Network status" says the block of the node, and the version of the program as `jjnet --version` does; without a node it says that none can be reached.
-KNOWN is a fault of the program that this trial found on 27.12.2026: with "Always on top" the picture comes to lie over the program's own windows. Each line of the icon and of the menu ends with
-putting the picture on top again (window.h, menuYap), also above the window that the line has just opened. On the runners' screen of 1024x768, the same in both languages:
+KNOWN is a fault of the program that this trial found on 27.12.2026: with "Always on top" the picture comes to lie over the program's own windows. Each line of the icon
+and of the menu but "Close" and "Start with Windows" ends with putting the picture on top again (window.h, menuYap), also above the window that the line has just opened; and so does a menu that is
+closed without a choice. On the runners' screen of 1024x768, the same in both languages:
   window                                   lies            what the mouse does not meet                                 a click on its free ground    Esc
   of the icon, a setting pressed           UNDER           6 of 15 lines: wallet, messages, mail, start with Windows,   does not lift it              closes it
                                                            open the log, close
   of the network, from the icon or menu    UNDER           "OK"                                                         lifts it above the picture    closes it
   for a new wallet, from the icon          UNDER           "New wallet" and "I have 24 words"                           lifts it                      closes it
   desk for swaps, from the icon            UNDER           "My swaps", now and then: the picture moves                  lifts it                      closes it
+  of the network, a menu closed beside it  UNDER           "OK"                                                         lifts it                      closes it
   of the network, by a click on the JJ     above           nothing: it meets all                                        -                             closes it
   the question before closing              above           nothing                                                      -                             closes it
   a room, from the icon                    above           nothing: the picture is hidden                               -                             not tried
 A second click on the icon closes the icon's window, a third opens it above the picture. What is under the picture is a warning beside each run and not red; any other window there is. When one of them is
-no longer under it the run says "mended", and it has to be taken out of KNOWN. Which buttons are met is written into the log and decides nothing for these: it depends on the screen, for the window of
+no longer under it the run says "mended", and it has to be taken out of KNOWN. Esc has to close each of them, also those under the picture: it is the way out. Which buttons are met is written into the log and decides nothing for these: it depends on the screen, for the window of
 the icon stands where the mouse is and the picture in the middle.
 What it does not prove:
-- the same with the lines of the menu, but for the network; and with the box that says that Windows refuses the start with it;
+- the same with the lines of the menu, but for the network;
 - the largest size (5.0): it is made larger until it is above 1, no further;
 - that the picture is drawn well at another size, or lies exactly on a shape in a wallpaper: the runners have none of ours;
 - the wheel of the mouse on the picture, which changes its size too;
@@ -109,13 +111,20 @@ def sizes():
     line(p, FIT, 'fit to the wallpaper')
     x, y, first = by_itself()
     is_there(p, (x, y, first), 'it has the place and the size of a first start')
-    now, wide = first, [rect(p)[2] - rect(p)[0]]
+    now, seen = first, []
+
+    def look():
+        time.sleep(0.5)
+        left, top, right, bottom = rect(p)
+        seen.append((now, right - left))
+        if right - left < user.GetSystemMetrics(0):  # a larger one is cut at the screen. It is not quite the same on both sides
+            c.said(max(abs((left + right) // 2 - x), abs((top + bottom) // 2 - y)) <= 4 + 0.03 * (right - left), '  its window has the same middle', f'{left},{top},{right},{bottom}')
+    look()
     for n in range(2):
         line(p, SMALLER, 'smaller')
         now = max(LEAST, now / STEP)
         is_there(p, (x, y, round(now)), 'it is smaller by one step, and its middle has stayed')
-        wide.append(rect(p)[2] - rect(p)[0])
-    c.said(wide[0] > wide[-1], 'on the screen too', f'{wide}')
+        look()
     while now > LEAST:
         line(p, SMALLER, 'smaller')
         now = max(LEAST, now / STEP)
@@ -124,14 +133,15 @@ def sizes():
     time.sleep(3)
     c.said(near(kept(), (x, y, LEAST)), 'it stays at the smallest size', f'{kept()}')
     t.answers(p, 'and goes on')
-    wide.append(rect(p)[2] - rect(p)[0])
+    look()
     while now <= 1000:
         line(p, LARGER, 'larger')
         now *= STEP
         is_there(p, (x, y, round(now)), 'it is larger by one step, and its middle has stayed')
-        wide.append(rect(p)[2] - rect(p)[0])
-    c.said(wide[-1] > min(wide), 'on the screen too', f'{wide}')
-    print(f'    so wide was its window: {wide}', flush=True)
+        look()
+    pairs = [(a, b) for a, b in zip(seen, seen[1:]) if max(a[1], b[1]) < user.GetSystemMetrics(0)]
+    c.said(len(pairs) >= 6 and all(abs(b[1] - a[1] * b[0] / a[0]) <= 4 for a, b in pairs), 'its window on the screen has changed by the same steps', f'{seen}')
+    print('    size and width of its window:', [(round(n), wide) for n, wide in seen], flush=True)
     t.answers(p, 'above its own size it goes on')
     line(p, FIT, 'fit to the wallpaper')
     is_there(p, (x, y, first), 'it is as at a first start again')
@@ -160,17 +170,19 @@ def place():
     line(p, FIT, 'fit to the wallpaper')
     x, y, first = by_itself()
     is_there(p, (x, y, first), 'it has the place of a first start')
+    line(p, SMALLER, 'smaller')  # at its first size its window can reach the edge of the screen, and is cut there
+    size = round(first / STEP)
+    is_there(p, (x, y, size), 'it is smaller')
     t.key(0x1B)
     t.gone(p, 'JJTepsi')
-    dx, dy = -150, 60
+    time.sleep(1)
+    dx, dy, was = -150, 60, rect(p)
     drags(p, dx, dy)
-    is_there(p, (x + dx, y + dy, first), 'it has gone with the mouse, and its place is kept')
+    is_there(p, (x + dx, y + dy, size), 'it has gone with the mouse, and its place is kept')
     c.said(c.NETWORK not in c.windows(p.pid) and t.ROOM not in c.windows(p.pid), 'and that was no click: nothing has opened')
-    line(p, SMALLER, 'smaller')
-    size = round(first / STEP)
-    is_there(p, (x + dx, y + dy, size), 'it is smaller, at its new place')
     time.sleep(1)
     before = rect(p)
+    c.said(all(abs(b - a - d) <= 4 for a, b, d in zip(was, before, (dx, dy, dx, dy))), 'its window has gone as far as the mouse', f'{was}, now {before}')
     closes(p)
     p = t.picture('--ag', t.free_port())
     time.sleep(2)
@@ -182,7 +194,8 @@ def place():
 
 
 # "always on top" and the program's own windows. {what is said of it: is it in KNOWN}
-KNOWN = {'the window of the icon, once a line for a setting is pressed', 'the network, from the icon', 'the network, from the menu', 'a new wallet, from the icon', 'the desk for swaps, from the icon'}
+KNOWN = {'the window of the icon, once a line for a setting is pressed', 'the network, from the icon', 'the network, from the menu', 'the network, a menu closed beside it',
+         'a new wallet, from the icon', 'the desk for swaps, from the icon'}
 met, mended = [], []
 
 
@@ -215,6 +228,8 @@ def beside_the_picture(p, h, name, what, esc=True):
     """is it above the picture, which of its buttons does the mouse meet, does a click on its ground lift it, does Esc close it. What is in KNOWN may lie below the picture, nothing else"""
     time.sleep(1)
     under, all_ = under_the_picture(p, h), buttons(h)
+    if not c.said(bool(user.IsWindow(h) and user.IsWindowVisible(h) and all_), f'{what}: it stands there, with its buttons', f'{len(all_)} buttons; {list(c.windows(p.pid))}'):
+        raise t.Red
     hits = dict.fromkeys(all_, 0)
     for _ in range(10):  # the picture moves
         for d in all_:
@@ -227,17 +242,22 @@ def beside_the_picture(p, h, name, what, esc=True):
         (met if under else mended).append(what)
     else:
         c.said(not under and len(always) == len(all_) > 0, f'{what}: it is above the picture, and the mouse meets each button', f'NEW: under it: {under}; not met: {[t.text(d) for d in all_ if d not in always]}')
+    lifted = False
     if under and (at := ground(h)):
         t.press_at(*at)
         time.sleep(0.7)
-        print(f'TABLE {what}: a click on its ground {"does not lift it" if under_the_picture(p, h) else "lifts it above the picture"}', flush=True)
+        lifted = not under_the_picture(p, h)
+        print(f'TABLE {what}: a click on its ground {"lifts it above the picture" if lifted else "does not lift it"}', flush=True)
     if esc:
         t.key(0x1B)
         shut = bool(c.until(p, lambda: name not in c.windows(p.pid), 5))
         print(f'TABLE {what}: Esc {"closes" if shut else "does NOT close"} it', flush=True)
-        if not shut:
+        c.said(shut, f'{what}: Esc closes it', f'{list(c.windows(p.pid))}')
+        if not shut:  # what comes after it finds a clean screen
             user.PostMessageW(h, 0x10, 0, 0)  # WM_CLOSE: as from the taskbar
         t.gone(p, name)
+    elif under:
+        c.said(lifted, f'{what}: there is a way out of it, although it is under the picture')
 
 
 def by_a_line(p, no, name, what, esc=True):
@@ -247,6 +267,21 @@ def by_a_line(p, no, name, what, esc=True):
     h = t.window(p, name)
     beside_the_picture(p, h, name, what, esc)
     return h
+
+
+def beside_other_windows(p):
+    """a click with the right button on the picture where no window lies over it. clicks.py would put such a window out of the way"""
+    h = t.body(p)
+    left, top, right, bottom = rect(p)
+    for y in range(bottom - 20, top, -5):
+        for x in range(max(left, 0) + 5, right, 5):
+            if user.WindowFromPoint(w.POINT(x, y)) == h:
+                user.SetCursorPos(x, y)
+                time.sleep(0.15)
+                for flag in (0x8, 0x10):
+                    user.mouse_event(flag, 0, 0, 0, None)
+                    time.sleep(0.1)
+                return
 
 
 def is_on_top(p):
@@ -278,6 +313,11 @@ def on_top():
     m, lines = t.menu(p)
     t.choose(m, next(n for n, x in enumerate(lines) if x.startswith({'tr': 'Ağın durumu', 'en': 'Network status'}[t.language])))
     beside_the_picture(p, t.window(p, c.NETWORK), c.NETWORK, 'the network, from the menu')
+    s = t.clicked(p, lambda: c.click(t.body(p), False, True), c.NETWORK)
+    t.clicked(p, lambda: beside_other_windows(p), c.MENU)
+    t.key(0x1B)
+    t.gone(p, c.MENU)
+    beside_the_picture(p, s, c.NETWORK, 'the network, a menu closed beside it')
     s = t.clicked(p, lambda: c.click(t.body(p), False, True), c.NETWORK)
     beside_the_picture(p, s, c.NETWORK, 'the network, by a click on the JJ of the picture')
     closes(p)
@@ -442,7 +482,7 @@ def without_a_node():
 
 
 def all_trials():
-    threading.Thread(target=t.watch, daemon=True).start()
+    threading.Thread(target=t.watch, args=(8,), daemon=True).start()  # its step has 10 minutes
     t.language_of_the_program()
     t.close_all()
     words, aside = t.work / 'mine.txt', t.work / 'mine.json'
