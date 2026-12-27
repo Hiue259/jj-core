@@ -4494,6 +4494,7 @@ static int kendiniDene(const std::wstring& yol) {
       }
       SetWindowTextW(ozAlan[0], genis(kendi).c_str());
       SetWindowTextW(ozAlan[1], L"yeni");
+      SetWindowTextW(ozParola, L"abc");
       odaYenile();
     }
     // a password does not wait for somebody else
