@@ -2184,14 +2184,22 @@ sys.exit(0 if second else {code})
     # what the wallet got, of two people who are written to in turn. Rows: 0 the one at here, 1 the one at other, 2 those whose signature does not hold; whoever was written to last stands on top
     def steps(what, script, letters, *more, then=sent, options=(), opening=shut):
         said, asked, log = run(answer(two), 0, *options, '--sira', script, then=then, opening=opening)
-        got = [(*x['kalan'][1:], str(x['sec'].get('account', 0))) for x in asked if 'kalan' in x and x['kalan'][0] == 'msg-send'] + [('open', x['metin']) for x in asked if x.get('is') == 'gonder']
+        got, whose = [], None
+        for x in asked:
+            if 'kalan' not in x:
+                got += [('open', x['metin'], whose)] * (x.get('is') == 'gonder')
+            elif x['kalan'][0] == 'msg-room':
+                whose = str(x['sec'].get('account', 0))
+            elif x['kalan'][0] == 'msg-send':
+                got.append((*x['kalan'][1:], str(x['sec'].get('account', 0))))
         check(f'talk: {what}', got == [(*x, '0')[:3] for x in letters] and all(x in said + log for x in more), f'{got} {said} {log[-900:]}')
 
     steps('a draft for one, a letter to the other, and the draft goes to whom it was written for', 'row:0;text:for the first;row:1;text:for the second;press:1;row:1;press:1', [(other, 'for the second'), (here, 'for the first')], 'step row: room 1, account 0, conversation 1, 13 letters')
     steps('and after a reading and another room', 'row:0;text:for the first;row:1;text:for the second;row:-1;read:1;row:0;room:2;room:1;read:1;press:1;row:-1;row:1;press:1', [(here, 'for the first'), (other, 'for the second')], '2 drafts in the list')
     steps('the form of the list keeps to its own recipient', f'to:{third};text:for the third;row:1;text:for the second;press:1;row:-1;press:1', [(other, 'for the second'), (third, 'for the third')], then={k: v for k, v in sent.items() if k != 'id'})
     steps('what was written with one account does not go out from another', 'row:0;text:from the main one;account:2;press:1;read:1;row:0;text:from the second;press:1;account:0;press:1', [(here, 'from the second', '2'), (here, 'from the main one')], 'step account: room 1, account 2, conversation -1, 0 letters, 0 drafts in the list', 'step account: room 1, account 0, conversation 0, 17 letters')
-    steps('open, and another account is chosen: neither goes out through what stays open for the first one', 'row:0;text:from the main one;account:2;press:1;read:1;row:0;text:from the second;press:1;account:0;press:1', [(here, 'from the second', '2'), (here, 'from the main one')], 'step account: room 1, account 2, conversation -1, 0 letters, 0 drafts in the list', opening=begin)
+    steps('open, and another account is chosen: neither goes out through what stays open for the first one', f'row:0;text:from the main one;account:2;to:{here};text:from the second;press:1;account:0;row:0;press:1', [(here, 'from the second', '2'), (here, 'from the main one')], 'step account: room 1, account 2, conversation -1, 0 letters, 0 drafts in the list', opening=begin)
+    steps('open for another account after a reading with it: what is written there goes that way, and the draft of the first one does not', 'row:0;text:from the main one;account:2;press:1;read:1;row:0;text:from the second;press:1;account:0;press:1', [('open', 'from the second', '2'), (here, 'from the main one')], opening=begin)
     steps('nobody can answer those whose signature does not hold', 'row:2;press:1', [], 'These messages cannot be answered: it is not known who wrote them.')
     steps('an address in capitals, with a blank behind it: its conversation is open then', f'to:{third.upper()} ;text:hello there;press:1', [(third, 'hello there')], 'step press: room 1, account 0, conversation 0, 0 letters', then={**sent, 'alici': 'ef' * 44, 'id': 'ffff'})
     for k in ('eski', 'yok', 'bilinmiyor'):

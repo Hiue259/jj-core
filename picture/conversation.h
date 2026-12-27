@@ -205,6 +205,7 @@ static RECT balonYeri(const Balon& b) {
   return RECT{giden ? odaCiktiYeri.right - b.en : odaCiktiYeri.left, y, giden ? odaCiktiYeri.right : odaCiktiYeri.left + b.en, y + b.boy};
 }
 static std::wstring mesajBosNeden; // why nothing that was read stands here: the messages were closed, or a reading that nobody asked for has failed. Until one succeeds
+static void moSaat(ULONGLONG simdi);
 static void mesajBosTemiz() { mesajBosNeden.clear(); }
 static std::wstring baskaHesapSozu() { // a text that was written with another account is not seen here
   std::wstring y;
@@ -403,6 +404,7 @@ static void formHesapGec() { // another account stands in the box: what was writ
   mesajSatirlari();
   mesajBosGoster();
   mesajYenidenAc(form);
+  moSaat(GetTickCount64()); // what is open for the one before ends now: chosen again, it would stand there open and with nothing in it
   odaYenile();
 }
 static std::string mesajAcikKim() { return konusmaAcik() ? mesajKisi[odaAcikSatir].kisi : std::string(); }
