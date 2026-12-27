@@ -4812,6 +4812,7 @@ static int kendiniDene(const std::wstring& yol) {
         SetWindowTextW(ozHesap, L"1");
         SetWindowTextW(ozAlan[0], genis(kendi).c_str());
         SetWindowTextW(ozAlan[1], L"taslak");
+        odaEksikBak(); // a field of several lines does not say by itself that its text was set
         bak("open messages: another account needs its password", odaParolaAcik && odaEksikYazi == D(L"Kasa parolas\u0131"));
         denemeBeklerken = [&] { oturumKapat(); };
         c = oturumIsi({"msg-send", kendi, "taslak"}, kod, simdikiKasa());
