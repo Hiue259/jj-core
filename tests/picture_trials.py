@@ -1752,6 +1752,53 @@ def owner(node, name):
     return ask(node.port, '/name/' + name).get('sahip')
 
 
+# what stands on the page of a purchase while it goes on: its steps, each in the words for "still to come", "at work" or "done", and below the one that is at work how far it is
+WAITS, PASSES, WRITES = {'tr': (('Ön kayıt gönderildi', 'Bir bloğa girmesi bekleniyor', 'İsim ağa açıklanıyor', 'Ağ ismi sana yazıyor'),
+                                ('Ön kayıt gönderildi', '{} / 3 blok geçti, ismin bu sırada gizli', 'İsim ağa açıklanıyor', 'Ağ ismi sana yazıyor'),
+                                ('Ön kayıt gönderildi', 'Ağ ön kaydı bekletti', 'İsim ağa açıklandı', 'Bir sonraki blokta görünür')),
+                         'en': (('First step sent', 'Waiting for it to get into a block', 'The name is told to the network', 'The network writes the name to you'),
+                                ('First step sent', '{} of 3 blocks have passed; your name stays hidden meanwhile', 'The name is told to the network', 'The network writes the name to you'),
+                                ('First step sent', 'The first step has waited long enough', 'The name was told to the network', 'It shows with the next block'))}[language]
+
+
+def stands(p, what, name, lines):
+    """the page of a purchase, as it can be read on the screen. Its lines are drawn anew all the time and are in the memory only for that moment, so that is not looked at. The node mines nothing meanwhile: it stands still"""
+    whole, seen = '\n'.join(({'tr': '{} alınıyor', 'en': 'Buying {}'}[language].format(name + '.jj'), *lines)), []
+    step(p, what, lambda: readable(whole, seen) or time.sleep(0.5), 60)
+
+
+def one_block(node, most=1):
+    """lets the node find a block, and stops it again. It can find more before it hears that: how many came"""
+    before = node.height()
+    node.mines(True)
+    try:
+        assert wait(lambda: node.height() >= before + most, 90), 'the node finds no block'
+    finally:
+        node.mines(False)
+    return node.height() - before
+
+
+def buy_step_by_step(p, o, node, name):
+    """every step that waits for the network is held there until it was read: the node mines only from one to the next. The two others, sending the first step and telling the name, wait for nothing; they are seen as done in the next one"""
+    node.mines(False)
+    try:
+        buy(p, o, name)
+        stands(p, 'the first step is sent, and waits for a block', name, WAITS)
+        passed = one_block(node)
+        if passed < 3:  # with the third the name is told
+            stands(p, f'{passed} of 3 blocks have passed', name, [x.format(passed) for x in PASSES])
+            one_block(node, 3 - passed)
+        else:
+            print(f'    {passed} blocks came at once: the waiting was over before it could be read', flush=True)
+        if owner(node, name):
+            print('    the name was in a block before that step could be read', flush=True)
+        else:
+            stands(p, 'the name is told, and waits for the next block', name, WRITES)
+            c.said(not owner(node, name) and purchases(0) == 0, 'until then it is not ours, and the purchase goes on', f'{owner(node, name)}, {purchases(0)}')
+    finally:
+        node.mines(True)
+
+
 def buy(p, o, name):
     fill(p, o, FIELD, name, 'name')
     fill(p, o, PASS, PASSWORD, 'password')
@@ -1770,7 +1817,8 @@ def bought(p, node, name, count):
 
 
 def told(p, name):
-    says(p, 'the room says so', *{'tr': (f'{name}.jj için kayıt gönderildi',), 'en': (f'The registration of {name}.jj was sent',)}[language])
+    says(p, 'the room says so', {'tr': f'{name}.jj artık senin. Bir yıl boyunca cüzdanının, mesajının, mailinin ve sayfanın adresi bu. Birkaç blok sonra kesinleşir.',
+                                 'en': f'{name}.jj is yours now. For one year it is the address of your wallet, your messages, your mail and your page. That is final after a few blocks.'}[language])
 
 
 def bought_meanwhile(p, node, mine):
@@ -1803,6 +1851,8 @@ def bought_meanwhile(p, node, mine):
     c.said(owner(node, MEANWHILE) == raw[mine], 'the name belongs to who bought it', f'{owner(node, MEANWHILE)}')
     o = room(p, 3)
     told(p, MEANWHILE)
+    press(p, o, MAIN, 'OK')
+    control(p, o, FIELD, 'the field for a name, there again')
     list_has_lines(p, o, 'its list has lines')
     leave(p, o)
 
@@ -1817,6 +1867,7 @@ def breaks_down(p, node):
     node.mines(False)
     try:
         buy(p, o, 'trial-three')
+        stands(p, 'its first step is sent', 'trial-three', WAITS)
 
         def ours():
             return {x['ProcessId'] for x in processes() if x['ParentProcessId'] == p.pid and x['ExecutablePath'] and os.path.normcase(os.path.realpath(x['ExecutablePath'])) == os.path.normcase(exe)}
@@ -1834,6 +1885,9 @@ def breaks_down(p, node):
         step(p, 'the log says that it did not end by itself', lambda: re.search(rf'(?:kendi bitmedi, cikis kodu|did not end by itself, exit code) 0x{BROKEN:08x}\b', written()))
         step(p, 'and that the purchase ended so', lambda: purchases(BROKEN) == 1)
         answers(p, 'after that')
+        says(p, 'the room says that the deposit is locked, and how the purchase is finished', {
+            'tr': 'İsim için ayırdığın depozito kilitli duruyor. Aynı ismi yeniden al: ikinci bir depozito olmadan biter.',
+            'en': 'The deposit you set aside for the name is locked. Register the same name again: it is finished without a second deposit.'}[language])
         c.said(not owner(node, 'trial-three'), 'the name is not bought')
     finally:
         node.mines(True)
@@ -1911,11 +1965,13 @@ def violet(p, node, mine, other):
     name = NAME
     main_button(p, o, 'a name, with nothing typed')
     c.said(not lines_there(o), 'there is no name yet')
-    buy(p, o, name)
+    buy_step_by_step(p, o, node, name)
     bought(p, node, name, 1)
     first = owner(node, name)
     told(p, name)
     list_has_lines(p, o, 'the name comes into the list by itself')
+    press(p, o, MAIN, 'OK')
+    control(p, o, FIELD, 'the field for a name, there again')
     by_name, by_address = (f'{x}.localhost:{node.port + 10}' for x in (f'{name}.jj', mine))
     # a folder is a site, with the number of its files; a page that was typed (None) is called a page
     online = lambda files: says(p, 'and the program that published it ended well', {  # noqa: E731
