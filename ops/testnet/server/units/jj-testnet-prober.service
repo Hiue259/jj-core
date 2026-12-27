@@ -14,7 +14,8 @@ ExecStart=/opt/jj-testnet/current/jjnet prober --nodes ${PROBE_NODES} --own ${PR
 Restart=always
 RestartSec=10
 MemoryMax=512M
-TasksMax=64
+# it asks up to 64 entries at once, and each can wait for the lookup of a name in a thread of its own
+TasksMax=200
 LimitCORE=0
 UMask=0077
 StateDirectory=jj-testnet

@@ -1,11 +1,12 @@
-//! What the prober asks a node. An answer is read as it comes, and only the fields that are named here are kept: one that is long costs no memory, whatever it holds. Every request
-//! has its time and its size, and every entry of `--nodes` one time for all its requests in a round, in which its name is looked up too.
+//! What the prober asks a node. An answer is read as it comes, and only the fields that are named here are kept. Reading costs memory for one text at a time and for open brackets, and
+//! both have a limit (`Lean`): so an answer costs the same memory however long it is. Every request has its whole time and its size, whatever was asked before it.
 use serde_core::de::{DeserializeSeed, Deserializer, Error, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::{json, Map, Value};
-use std::cell::RefCell;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// Why there is no answer that can be used
@@ -15,7 +16,7 @@ pub enum No {
     Bad,
     /// nothing came in the time that the request has
     Silent,
-    /// longer in bytes or in time than an answer may be, or the entry has used up its time for this round
+    /// it began, and was longer in bytes or in time than an answer may be
     Cut,
 }
 impl No {
@@ -118,41 +119,67 @@ impl Read for Coming {
         Ok(n)
     }
 }
+/// The longest text that is needed is a mail. What is longer is read to its end, and only its beginning goes on to the parser: somebody else can have left it at an honest node
+const TEXT_MOST: usize = 2 * crate::wallet::MAIL_ENVELOPE_MAX;
+/// A node reads what it is given with serde_json, which refuses more than 128 brackets in each other. So nothing that others left there is this deep
+const DEEP_MOST: usize = 1000;
+/// JSON on its way to the parser, which holds a text until it ends, and a byte for each open bracket
+struct Lean<'a, R> { r: R, text: bool, escaped: u8, long: usize, past: bool, deep: usize, over: &'a Cell<bool> }
+impl<'a, R: Read> Lean<'a, R> { fn new(r: R, over: &'a Cell<bool>) -> Self { Lean { r, text: false, escaped: 0, long: 0, past: false, deep: 0, over } } }
+impl<R: Read> Read for Lean<'_, R> {
+    fn read(&mut self, part: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            let n = self.r.read(part)?;
+            let mut kept = 0;
+            for i in 0..n {
+                let c = part[i];
+                if self.text {
+                    let ends = self.escaped == 0 && c == b'"';
+                    self.long += 1;
+                    // not in the middle of a letter or of an escaped one
+                    if self.long > TEXT_MOST + 1 && self.escaped == 0 && c & 0xC0 != 0x80 { self.past = true; }
+                    self.escaped = match self.escaped { 0 => u8::from(c == b'\\'), 1 if c == b'u' => 4, x => x - 1 };
+                    if ends { (self.text, self.past) = (false, false); }
+                    if self.past { continue; }
+                } else {
+                    match c { b'"' => (self.text, self.long) = (true, 0), b'[' | b'{' => self.deep += 1, b']' | b'}' => self.deep = self.deep.saturating_sub(1), _ => {} }
+                    if self.deep > DEEP_MOST { self.over.set(true); return Err(ErrorKind::Other.into()); }
+                }
+                part[kept] = c;
+                kept += 1;
+            }
+            if kept > 0 || n == 0 { return Ok(kept); }
+        }
+    }
+}
 /// The ends of a request: the answer has to begin within `first`, and be there within `all`, and has so many bytes at most
 #[derive(Clone, Copy)]
 pub struct Ends { pub first: Duration, pub all: Duration, pub most: usize }
-/// What an entry has left of its time in this round, and where its name leads
-struct Entry { left: Duration, at: Option<SocketAddr> }
-/// The requests of a round
+/// The requests of a round, also of several at once. A name is looked up once in it
 #[derive(Default)]
-pub struct Asks { entries: RefCell<HashMap<String, Entry>> }
+pub struct Asks { at: Mutex<HashMap<String, SocketAddr>> }
 impl Asks {
-    /// A new round for this entry
-    pub fn begin(&self, url: &str, time: Duration) { self.entries.borrow_mut().insert(url.into(), Entry { left: time, at: None }); }
-    /// a GET, or a POST with a body; the answer's status and what follows go to `read`
-    fn ask<T>(&self, url: &str, path_: &str, body: Option<&Value>, ends: Ends, read: impl FnOnce(u16, &mut BufReader<&mut Coming>) -> Option<T>) -> Result<T, No> {
+    /// Where the names led in the round before is forgotten
+    pub fn anew(&self) { self.at.lock().unwrap().clear(); }
+    /// a GET, or a POST with a body; the answer's status and the JSON that follows go to `read`
+    fn ask<T>(&self, url: &str, path_: &str, body: Option<&Value>, ends: Ends, read: impl FnOnce(u16, Lean<&mut BufReader<&mut Coming>>) -> Option<T>) -> Result<T, No> {
+        let over = Cell::new(false);
+        self.bytes_of(url, path_, body, ends, |code_, r| read(code_, Lean::new(r, &over))).map_err(|no| if over.get() { No::Cut } else { no })
+    }
+    fn bytes_of<T>(&self, url: &str, path_: &str, body: Option<&Value>, ends: Ends, read: impl FnOnce(u16, &mut BufReader<&mut Coming>) -> Option<T>) -> Result<T, No> {
         let begin = Instant::now();
-        let (left, at) = match self.entries.borrow().get(url) { Some(e) => (e.left, e.at), None => (ends.all, None) };
-        if left.is_zero() { return Err(No::Cut); }
-        let first = ends.first.min(left);
-        // no answer in a time that was shortened is none in the time that a request has
-        let nothing = if first < ends.first { No::Cut } else { No::Silent };
-        let done = (|| {
-            let server = url.strip_prefix("http://").ok_or(No::Bad)?.trim_end_matches('/');
-            let at = match at { Some(a) => a, None => look_up(server, first).map_err(|late| if late { nothing } else { No::Silent })? };
-            if let Some(e) = self.entries.borrow_mut().get_mut(url) { e.at = Some(at); }
-            let time = first.saturating_sub(begin.elapsed()).max(Duration::from_millis(1));
-            let late = |e: std::io::Error| if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) { nothing } else { No::Silent };
-            let mut b = TcpStream::connect_timeout(&at, time).map_err(late)?;
-            b.set_write_timeout(Some(time)).map_err(late)?;
-            let g = body.map(|g| g.to_string()).unwrap_or_default();
-            b.write_all(format!("{} {} HTTP/1.0\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", if body.is_some() { "POST" } else { "GET" }, path_, server, g.len(), g).as_bytes()).map_err(late)?;
-            let mut c = Coming { b, begin: Instant::now(), first, end: begin + ends.all.min(left), seen: 0, most: ends.most, cut: false, late: false };
-            let answer = { let mut r = BufReader::with_capacity(16384, &mut c); head(&mut r).and_then(|code_| read(code_, &mut r)) };
-            answer.ok_or(if c.cut || c.late && c.seen > 0 { No::Cut } else if c.late { nothing } else if c.seen == 0 { No::Silent } else { No::Bad })
-        })();
-        if let Some(e) = self.entries.borrow_mut().get_mut(url) { e.left = e.left.saturating_sub(begin.elapsed()); }
-        done
+        let server = url.strip_prefix("http://").ok_or(No::Bad)?.trim_end_matches('/');
+        let known = self.at.lock().unwrap().get(url).copied();
+        let at = match known { Some(a) => a, None => look_up(server, ends.first).ok_or(No::Silent)? };
+        self.at.lock().unwrap().insert(url.into(), at);
+        let time = ends.first.saturating_sub(begin.elapsed()).max(Duration::from_millis(1));
+        let mut b = TcpStream::connect_timeout(&at, time).map_err(|_| No::Silent)?;
+        b.set_write_timeout(Some(time)).map_err(|_| No::Silent)?;
+        let g = body.map(|g| g.to_string()).unwrap_or_default();
+        b.write_all(format!("{} {} HTTP/1.0\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", if body.is_some() { "POST" } else { "GET" }, path_, server, g.len(), g).as_bytes()).map_err(|_| No::Silent)?;
+        let mut c = Coming { b, begin: Instant::now(), first: ends.first, end: begin + ends.all, seen: 0, most: ends.most, cut: false, late: false };
+        let answer = { let mut r = BufReader::with_capacity(16384, &mut c); head(&mut r).and_then(|code_| read(code_, &mut r)) };
+        answer.ok_or(if c.cut || c.late && c.seen > 0 { No::Cut } else if c.seen == 0 { No::Silent } else { No::Bad })
     }
     /// What `keep` names of the JSON at this path
     pub fn get(&self, url: &str, path_: &str, ends: Ends, keep: &'static Keep) -> Result<Value, No> { self.ask(url, path_, None, ends, |code_, r| if (200..300).contains(&code_) { whole(r, keep) } else { None }) }
@@ -177,7 +204,7 @@ impl Asks {
         })
     }
     /// The bytes at this path
-    pub fn bytes(&self, url: &str, path_: &str, ends: Ends) -> Result<Vec<u8>, No> { self.ask(url, path_, None, ends, |code_, r| { let mut all = Vec::new(); (code_ == 200 && r.read_to_end(&mut all).is_ok()).then_some(all) }) }
+    pub fn bytes(&self, url: &str, path_: &str, ends: Ends) -> Result<Vec<u8>, No> { self.bytes_of(url, path_, None, ends, |code_, r| { let mut all = Vec::new(); (code_ == 200 && r.read_to_end(&mut all).is_ok()).then_some(all) }) }
 }
 fn whole(r: impl Read, keep: &Keep) -> Option<Value> {
     let mut d = serde_json::Deserializer::from_reader(r);
@@ -196,13 +223,13 @@ fn head(r: &mut impl BufRead) -> Option<u16> {
         else if line == b"\r\n" { return code_; }
     }
 }
-/// Where a name leads. The system asks for it as long as it likes, so somebody else waits for that. Err(true): not within this time
-fn look_up(server: &str, time: Duration) -> Result<SocketAddr, bool> {
-    if let Ok(a) = server.parse() { return Ok(a); }
+/// Where a name leads. The system asks for it as long as it likes, so somebody else waits for that. None: nowhere, or not within this time
+fn look_up(server: &str, time: Duration) -> Option<SocketAddr> {
+    if let Ok(a) = server.parse() { return Some(a); }
     let (say, hear) = std::sync::mpsc::channel();
     let server = server.to_string();
     std::thread::spawn(move || { let _ = say.send(server.to_socket_addrs().ok().and_then(|mut l| l.next())); });
-    match hear.recv_timeout(time) { Ok(a) => a.ok_or(false), Err(_) => Err(true) }
+    hear.recv_timeout(time).ok().flatten()
 }
 
 #[cfg(test)]
@@ -233,6 +260,19 @@ mod tests {
         });
         url
     }
+    /// Of a long text only the beginning is held, and more open brackets than a node can have are cut
+    #[test]
+    fn what_the_parser_holds_has_a_limit() {
+        let over = |text: String| { let over = Cell::new(false); let v = whole(Lean::new(text.as_bytes(), &over), &Keep::Of(&[("a", Keep::One(TEXT_MOST))])); (v, over.get()) };
+        let (long, deep) = ("x".repeat(TEXT_MOST), |n: usize| format!("{{\"b\":{}{}}}", "[".repeat(n), "]".repeat(n)));
+        assert_eq!(over(format!("{{\"b\":[\"{long}\",\"{long}\"],\"a\":\"{long}\"}}")), (Some(json!({ "a": long })), false));
+        assert_eq!(over(deep(DEEP_MOST - 1)), (Some(json!({})), false));
+        // no end of a text: an escaped quotation mark. No bracket: one in a text
+        assert_eq!(over(format!("{{\"b\":\"{}\",\"a\":1}}", "[".repeat(2 * DEEP_MOST))), (Some(json!({ "a": 1 })), false));
+        assert_eq!(over(deep(DEEP_MOST)), (None, true));
+        // a longer text is no cut, whatever is in it, and what comes after it is there
+        for x in ["x", "\\\"", "\\u0001", "\\\\", "\u{20ac}", "["] { assert_eq!(over(format!("{{\"b\":\"{0}\",\"{0}\":1,\"a\":\"y\"}}", x.repeat(TEXT_MOST))), (Some(json!({ "a": "y" })), false), "{x}"); }
+    }
     #[test]
     fn how_an_answer_ends() {
         let s = Duration::from_secs;
@@ -260,7 +300,7 @@ mod tests {
         let first = |x: &'static str| Asks::default().first(&node(x, "", 0), "/x", ends(5, 5), "adres");
         assert_eq!([first("HTTP/1.1 200 OK\r\n\r\n{\"ad\":1}"), first("HTTP/1.1 200 OK\r\n\r\n{\"adres\":[1]}"), first("HTTP/1.1 200 OK\r\n\r\n[1]"), first("HTTP/1.1 503 x\r\n\r\n{\"adres\":1}")], [Ok(Value::Null), Ok(json!([])), Err(No::Bad), Err(No::Bad)]);
         // a name is looked up within the time too
-        assert_eq!(look_up("a-name.invalid:1", Duration::ZERO), Err(true));
-        assert!(look_up("localhost:1", s(30)).is_ok_and(|a| a.port() == 1));
+        assert_eq!(look_up("a-name.invalid:1", Duration::ZERO), None);
+        assert!(look_up("localhost:1", s(30)).is_some_and(|a| a.port() == 1));
     }
 }

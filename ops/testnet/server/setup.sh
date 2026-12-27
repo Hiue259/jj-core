@@ -120,8 +120,13 @@ install)
     [ -f "$DATA/rules.json" ] || run install -o "$USER_NAME" -g "$USER_NAME" -m 600 "$rules" "$DATA/rules.json"
   fi
   store_program "$program" "$sha"
-  if [ -L "$PROGRAMS/current" ] && [ "$(readlink "$PROGRAMS/current")" != "releases/$sha" ]; then die "another program is installed: use update.sh, which makes a backup and can go back"; fi
-  [ -L "$PROGRAMS/current" ] || switch_program "$sha" current
+  now=$(readlink "$PROGRAMS/current" 2>/dev/null || true)
+  # a prober has no chain to back up: here its program is changed too. The one before stays, as "previous"
+  if [ -n "$now" ] && [ "$now" != "releases/$sha" ]; then
+    [ "$ROLE" = prober ] || die "another program is installed: use update.sh, which makes a backup and can go back"
+    switch_program "${now#releases/}" previous
+  fi
+  [ "$now" = "releases/$sha" ] || switch_program "$sha" current
 
   say "Services (installed, not started)"
   units=(jj-testnet-firewall.service)
@@ -134,6 +139,7 @@ install)
     note "made on this machine if it is not there; only the address is shown. It goes into the rules file"
     as_user sh -c 'umask 077; exec "$0" prober --key /var/lib/jj-testnet/deneyici.json --address' "$PROGRAMS/current/jjnet"
   fi
+  if [ "$ROLE" = prober ] && [ -n "$now" ]; then say "If the prober runs already: sudo systemctl restart jj-testnet-prober.service. The first line of its log says (--own N)"; fi
   say "Next: setup.sh firewall"
   ;;
 

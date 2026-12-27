@@ -26,7 +26,7 @@ const run = (program, args) => { const p = spawn(program, args, { stdio: ['ignor
 // the proxy: one round of the prober asks /status once, leaves an envelope and asks for it back. `expected`: the message result of each round
 const expected = [], PATTERN = [true, true, false, true, false, false, true, true, true, false, true];
 // it is not one of the prober's own nodes, so nobody asks it for these
-const OWN_ONLY = /^\/(probe-list|seq|sites|name-list|rules|tx|site|mail)(\/|$)/, asked = [];
+const OWN_ONLY = /^\/(probe-list|seq|sites|name-list|rules|tx|site|mail|file)(\/|$)/, asked = [];
 const proxy = createServer((q, a) => {
   if (OWN_ONLY.test(q.url) && !(q.method === 'GET' && q.url.startsWith('/mail/'))) asked.push(`${q.method} ${q.url}`);
   const parts = [];
