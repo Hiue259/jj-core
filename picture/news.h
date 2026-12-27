@@ -38,9 +38,8 @@ static bool haberGonder(const std::wstring& ust, const std::wstring& y) {
 }
 static bool odaOnde();
 static void kutuKart(int& ne);
-static int haberBakis = 0;       // 1: looked for on the screen, for it was taken back · 2: it stood there all the same, and the icon was put there anew
+static int haberBakis = 0;         // 1: looked for on the screen, for it was taken back · 2: it stood there all the same, and the icon was put there anew
 static bool haberBakildi = false;  // it was looked at least once: a busy thread must not let the time pass unseen
-static bool haberKorBos = false;   // it was taken back before Windows had shown it: it can still come up
 static ULONGLONG haberCekAn = 0;   // since when
 static UINT_PTR haberSaat = 0;     // the timer that looks
 static void haberIleri() { // the next one, if none is on the screen
@@ -55,12 +54,12 @@ static void haberIleri() { // the next one, if none is on the screen
   haberSira.erase(haberSira.begin());
   haberAn = GetTickCount64();
   haberGoruldu = false;
-  haberKorBos = false; // haberBakis stays: accepted is not shown, and until then the one before it can be what stands there (haberTiklandi, haberKaldir). Which of two Windows shows it does not say: the next to come is taken for this one
+  // haberBakis stays: accepted is not shown, and until then the one before it can be what stands there (haberTiklandi, haberKaldir). Which of two Windows shows it does not say: the next to come is taken for this one
   haberVar = haberVerildi = true;
 }
 static bool takasMi(const Haber& h) { return h.kutu & (HB_SORU | HB_TAKAS); }
-static void haberYeniden() { // the icon was put there again: what stood on the screen is gone with the old one. One of the swap desk is given again, for the desk says it only once
-  if (haberVerildi && haberVar && takasMi(haberBu)) {
+static void haberYeniden() { // the icon was put there again: what stood on the screen is gone with the old one, and what Windows still held back too. One that nobody has seen is given again; of the others only one of the swap desk, for the desk says it only once
+  if (haberVar && (!haberGoruldu || (haberVerildi && takasMi(haberBu)))) {
     haberSira.insert(haberSira.begin(), haberBu);
     haberVar = false;
   }
@@ -86,7 +85,6 @@ static bool haberGec = false;    // Windows has not shown it yet: taken back bef
 static void haberKaldir(ULONGLONG simdi);
 static void haberBosalt() {
   haberGec = false;
-  haberKorBos = !haberGoruldu;
   haberBakildi = false;
   haberBakis = 1; // whatever it was taken back for: one that stays lies over everything that opens later, and over the next program
   haberCekAn = GetTickCount64();
@@ -100,7 +98,7 @@ static void haberBosalt() {
   kayit("bildirim geri alindi: %d ms sonra, Windows gostermisti %d, kabul %d", (int)(GetTickCount64() - haberAn), (int)haberGoruldu, (int)oldu);
 }
 static bool bildirimVar();
-static bool haberBitmis() { return haberGoruldu && !haberVerildi && !bildirimVar(); } // it was shown and has left the screen, perhaps long ago: one that comes up from now on is somebody else's
+static bool haberBitmis() { return haberGoruldu && !haberVerildi && !bildirimVar(); } // it was shown and has left the screen, perhaps long ago: one that comes up from now on is somebody else's. If somebody else's stands there at this moment, it is taken for ours, and the icon is put there anew once for nothing: that Windows 10 calls one of ours over is no proof that it left the screen
 static void haberCek(bool resimde) { // resimde: the menu on the picture. Whoever opens the icon's own window or menu has found what the notice of the first start is about
   haberDurur++;
   auto ilk = [](const Haber& h) { return !h.kutu && h.oda < 0; };
@@ -327,8 +325,8 @@ static bool haberTiklandi(UINT ne) { // true: a room or the swap desk was opened
   if (ne == NIN_BALLOONSHOW || ne == NIN_BALLOONHIDE || ne == NIN_BALLOONTIMEOUT) kayit("bildirim: Windows dedi %d, %d ms sonra", (int)(ne - NIN_BALLOONSHOW), (int)(GetTickCount64() - haberAn)); // 0 shown, 1 gone, 2 its time was over
   if (ne == NIN_BALLOONSHOW) {
     haberGoruldu = true;
-    if (haberGec || haberKorBos) haberBosalt(); // it comes up only now
-    else if (haberVar) haberBakis = 0;          // what stands there from now on is this one
+    if (!haberVar) haberBosalt(); // it comes up only now, however long ago it was taken back. The empty one is not said to be shown, so this does not go in a circle
+    else haberBakis = 0;          // what stands there from now on is this one
   }
   if ((ne == NIN_BALLOONTIMEOUT || ne == NIN_BALLOONHIDE) && haberGoruldu) { // one that was not shown yet is not over: this is said about the one before it
     haberVerildi = false;

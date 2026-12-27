@@ -1811,11 +1811,16 @@ def bought_meanwhile(p, node, mine):
     if not NOT_TRIED:  # taken back as the room opened. One that stays lies over the window of the icon in every trial after this one (Server 2022, five runs)
         step(p, 'the notice about it has gone', lambda: not notices_there(), 8)
     list_has_lines(p, o, 'its list has lines')
-    since = shown()
+    since = len(written())
     leave(p, o)
     if not NOT_TRIED:  # a room fills the screen, and Windows may have held it back until now
-        time.sleep(2)
-        step(p, 'and does not come back when the room is left', lambda: not notices_there() or shown() > since, 8)
+        time.sleep(6)
+        others, sentence = [], {'tr': f'Cüzdandan haber var: {TITLES[3]} odası.', 'en': f'News from the wallet: the {TITLES[3]} room.'}[language]
+        there = notices_on_the_screen(sentence, others)
+        c.said(there is None, 'and it does not stand there when the room was left', f'{there and whose(there)}')
+        after = re.split(r'(?:bildirim: Windows dedi|notice: Windows said) 0\b', written()[since:])
+        c.said(len(after) == 1 or re.search('bildirim geri alindi|notice taken back', after[-1]), 'one that came up after that was taken back', after[-1][-600:])
+        print(f'    {len(after) - 1} came up after it; other notices there: {others}', flush=True)
         print('    its log: ' + ' / '.join([x for x in written().splitlines() if re.search('bildirim|notice|tray icon', x)][-6:]), flush=True)
 
 

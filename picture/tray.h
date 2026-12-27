@@ -139,6 +139,10 @@ static bool bildirimMi(HWND h) { // a notice of Windows, ours or another one. It
   const wchar_t* const ad = wcsrchr(yol, L'\\');
   return ad && !_wcsicmp(ad + 1, L"ShellExperienceHost.exe");
 }
+static bool gorunurMu(const RECT& r, const RECT& ekran) { // so much of it lies on the screen that it can be a notice. An empty one can stay beside it
+  RECT o;
+  return IntersectRect(&o, &r, &ekran) && o.right - o.left >= 50 && o.bottom - o.top >= 50;
+}
 static bool bildirimVar() { // one is on the screen
 #ifdef JJ_DENETIM
   if (denemeKay) return denemeVar;
@@ -149,9 +153,9 @@ static bool bildirimVar() { // one is on the screen
   for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, L"Windows.UI.Core.CoreWindow", nullptr)) != nullptr;) {
     DWORD gizli = 0;
     if (!IsWindowVisible(h) || !sor || sor(h, 14 /* DWMWA_CLOAKED: there, but not on the screen */, &gizli, sizeof gizli) || gizli) continue;
-    RECT r, gorunen;
+    RECT r;
     MONITORINFO mi{sizeof mi};
-    if (!GetWindowRect(h, &r) || !GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &mi) || !IntersectRect(&gorunen, &r, &mi.rcMonitor) || gorunen.right - gorunen.left < 50 || gorunen.bottom - gorunen.top < 50) continue; // an empty one can stay beside the screen
+    if (!GetWindowRect(h, &r) || !GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &mi) || !gorunurMu(r, mi.rcMonitor)) continue;
     if (bildirimMi(h)) return true;
   }
   return false;
