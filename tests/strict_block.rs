@@ -91,11 +91,15 @@ fn field_types_are_exact() {
 fn without_strict_block_height_the_old_forms_are_still_accepted() {
     let mut z = chain(json!({}));
     let mut b = plain(&z);
+    // both lie on the root
+    let f = block(&z, |b| { b["zorluk"] = json!(1.99) });
     b["ek"] = json!("outside the hash");
     assert_eq!(z.add_block(&b, i64::MAX), Ok(()), "no rule: unchanged behaviour");
-    let f = block(&z, |b| { b["zorluk"] = json!(1.99) });
+    assert_eq!(z.block(b["hash"].as_str().unwrap()).unwrap()["ek"], b["ek"], "kept under the block's own hash");
+    assert_eq!((&json!(z.tip), z.work_at(&z.tip)), (&b["hash"], 2.0));
     assert_eq!(z.add_block(&f, i64::MAX), Ok(()), "no rule: unchanged behaviour (the gap is #22)");
-    assert!((z.work_at(&z.tip) - 2.0 - 2f64.powf(1.99)).abs() < 1e-9, "2 for the first block, 2^1.99 for one that proves 2: {}", z.work_at(&z.tip));
+    assert_eq!(json!(z.tip), f["hash"], "it takes the place of the block that was there first");
+    assert!((z.work_at(&z.tip) - 2f64.powf(1.99)).abs() < 1e-9, "2^1.99 for one that proves 2: {}", z.work_at(&z.tip));
 }
 
 #[test]
@@ -115,7 +119,7 @@ fn a_network_with_a_name_takes_none_of_the_old_forms() {
     assert_eq!(z.add_block(&made(|b| b["txler"] = json!({ "blob": "x" })), i64::MAX), Err("format"), "txler that is no list");
     let mut untimed = json!({ "yukseklik": 1, "onceki": z.root, "kazan": good["kazan"], "zorluk": 1, "txler": [], "odeme": good["odeme"], "nonce": 0 });
     find_work(&mut untimed, None, DIFF, 0, u64::MAX).expect("pow");
-    assert!(z.add_block(&untimed, i64::MAX).is_err(), "a block without a time");
+    assert_eq!(z.add_block(&untimed, i64::MAX), Err("rules"), "a block without a time");
     assert_eq!(z.add_block(&made(|_| ()), i64::MAX), Ok(()), "the block as it was made");
 }
 

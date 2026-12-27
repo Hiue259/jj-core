@@ -3,7 +3,7 @@
 // (block validation, alt chains, timestamps) and bitcoin/bitcoin pow tests (difficulty clamps, timewarp); no code copied.
 // All chains are in memory with SHA-256 proof of work at difficulty 1 or a tiny `is` value; no RandomX hash is computed.
 // The difficulty formula is checked on synthetic blocks (Block structs inserted directly: next_work reads only height, time and work).
-// Run: cargo test --release --test block_rules            known defects: cargo test --release --test block_rules -- --ignored
+// Run: cargo test --release --test block_rules
 use jj_core::headers::Id;
 use jj_core::chain::{block_hash, payouts_sorted, tx_fee, work_enough, work_enough_bytes, work_ok, Block, Chain, Config, State, FUTURE_LIMIT, FUTURE_TIGHT, MIN_FEE, UNIT};
 use jj_core::wallet::{account_from_seed, transfer_tx_, Account};
