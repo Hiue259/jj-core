@@ -1140,7 +1140,7 @@ elif False:""", 1).replace("    time.sleep(0 if job[0] in", f"""    if job[0] ==
         for what, lines_ in (('no answer to the registration', lost), ('no word after it', STEPS[:3])):
             code, log, pages = go('isim:abcde;bekle:9000', lines_, ours, code=1, wait=0, handed=True)
             check(f'{what}, and the name is ours: said', code == 0 and pages[-1]['hal'] == '2' and pages[-1]['soz'].startswith(mine), f'{code} {pages[-1:]} {log[-900:]}')
-        code, log, pages = go('isim:abcde;bekle:22000', lost, None, code=1, wait=0)
+        code, log, pages = go('isim:abcde;bekle:22000', lost, None, code=1, wait=0, handed=True)
         check('no answer to the registration, and the node names nobody: not called sent, and the list is to be looked at first', code == 0 and pages[-1]['hal'] == '2' and pages[-1]['soz'].startswith('HATA') and 'bilinmiyor' in pages[-1]['soz'] and pages[-1]['soz'].index('soldaki listeye bak') < pages[-1]['soz'].index('yeniden al') and len(looks) == 6, f'{code} {looks} {pages[-1:]} {log[-900:]}')
         # the second step of an earlier purchase was sent, and the name is somebody else's: no refusal
         code, log, pages = go('isim:abcde;bekle:5000;isimsayfa', ['asking the chain for the earlier commitment for abcde.jj', 'the second step of your purchase of abcde.jj is sent: your deposit comes back in the next block if the other registration came after your commitment', 'ERROR: abcde.jj belongs to jj1x until block 9; it is free from block 10'], None, code=1, wait=0)
