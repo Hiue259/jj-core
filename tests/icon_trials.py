@@ -18,6 +18,7 @@ import ctypes
 import ctypes.wintypes as w
 import json
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -64,6 +65,14 @@ def line(p, no, what):
 def closes(p):
     line(p, t.ICON + 9, 'close')
     t.ended(p, 'it closes')
+
+
+def tidy(before=t.tidy):
+    """t.tidy(), on every way out of a trial that began (t.watch has one of its own): first the Notepads that are left"""
+    try:
+        no_notepad(at_first)
+    finally:
+        before()
 
 
 # ---- the trials
@@ -181,17 +190,32 @@ def shown_in(h):
     return out
 
 
+def no_notepad(but=()):
+    """closes each that was not there before: as a user does, and if it does not go, its program is ended. One that comes late is waited for. True: they went by themselves"""
+    time.sleep(1)
+    new = lambda: [h for h in notepads() if h not in but]  # noqa: E731
+    for h in new():
+        user.PostMessageW(h, 0x10, 0, 0)  # WM_CLOSE
+    if t.wait(lambda: not new(), 15):
+        return True
+    for h in new():
+        pid = w.DWORD()
+        user.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        subprocess.run(['taskkill', '/f', '/pid', str(pid.value)], capture_output=True, timeout=30)
+    t.wait(lambda: not new(), 10)
+    return False
+
+
 def opens_the_log(p, no, file, what):
     before = notepads()
     first = next(x for x in file.read_text(encoding='utf-8', errors='replace').splitlines() if x.strip())[:200]
-    line(p, no, what)
-    new = lambda: next((h for h, title in notepads().items() if h not in before and file.stem in title), None)  # noqa: E731
-    h = t.step(p, f'Notepad opens {file.name}', new, 40)
     try:
+        line(p, no, what)
+        new = lambda: next((h for h, title in notepads().items() if h not in before and file.stem in title), None)  # noqa: E731
+        h = t.step(p, f'Notepad opens {file.name}', new, 40)
         t.step(p, 'and shows what the program wrote', lambda: any(first in x for x in shown_in(h)), 20)
-    finally:
-        user.PostMessageW(h, 0x10, 0, 0)  # WM_CLOSE
-        c.said(bool(t.wait(lambda: h not in notepads(), 15)), 'Notepad closes without a question')
+    finally:  # what comes after this in the same job has to find no foreign window in front
+        c.said(no_notepad(before), 'Notepad closes without a question')
     t.answers(p, 'the picture goes on')
 
 
@@ -273,7 +297,7 @@ def all_trials():
 
 
 if __name__ == '__main__':
-    begun = time.time()
+    begun, at_first, t.tidy = time.time(), notepads(), tidy
     print("This shows: the icon's lines for size, place, always on top, the two logs and the state of the network do what they say. It does not show: the largest size, how the picture is drawn at\n"
           'another size, the wheel, the line for notices, the warnings of a node, a log that cannot be opened.', flush=True)
     try:
