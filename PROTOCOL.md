@@ -131,7 +131,18 @@ because a second one cannot enter the same block. A node reads `POST /tx` bodies
 | `nodesMax` | `proberNodesMax` |
 | `nodes` | the prober's list, by number |
 
-The prober does not have to trust this answer: a record for a wrong list is refused by the chain.
+**Whose word a prober takes** (behaviour of the program, not a rule of the chain). A prober has nodes of its own: the first entry of `--nodes`, or as many as `--own` says. Only they tell it what is in the
+chain, get its rounds, and say what the others are measured by (which page, which name and which mail are asked for, and who owns the name). The other entries are measured and nothing more: what one of them answers
+decides about the results of the identity that it gives (`adres`) and about no others. The program asks the first own node that is up to date by its own word (`/status`: its newest block is not older than 30 block times; no answer is no yes) and that gives the identity as which it is measured. If there is none,
+the rounds wait, and no page, no name and no mail is asked for. Own nodes that are up to date and do not say the same about a page or an owner: no result of that kind in that round. The mail is left at an
+own node. **A failure is written only when an own node passed the very same question in the same round:** `/status` for an entry that gives none or another identity, else the request of the kind; for `mail`, with two or more own nodes, one at which it was not left has to have it.
+
+An entry of `--nodes` has one identity, also after a restart: the first `adres` that it gives, if it has the form of an identity. In a round in which it gives another one or none, everything of it counts
+as failed, if an own node is up to date. Two entries with one identity are one node and have one result. Every answer has a time and a size. What was cut is not measured, and neither is `mesaj` of a node whose store is `full`. A kind that goes on being cut or `full` while the own node in use can be measured counts as failed.
+A run of the program has one network, that of the first own node that it can use.
+
+A result is signed under one sequence number and under no other one, whatever a node answers. `mined` below a value seen before is believed after 60 looks only (five minutes), and `compact` has to fit `height`
+and the rules. A record for a wrong list is refused by the chain. What a wrong word of an own node can still do is in [`docs/PROBERS.md`](docs/PROBERS.md), "Its own nodes".
 
 ## Signed, hashed and derivation texts
 
@@ -940,6 +951,8 @@ gets 400 `{ "hata": "address" }`. The answer is below 400 bytes whatever the num
 
 `kesin` can be above `bakiye` (JJ spent since). Once finality v2 has started, `kilitYuksekligi` in `/status` stays at the last v1 final.
 
+In `/status` the node's identity, `adres`, stands before all lists: a prober reads the answer of a node that it only measures up to there and no further.
+
 `/status` and `/confirmed` still list the balances of all addresses (`bakiye`), about 100 bytes each. **A later release takes this list out
 of both on the public port.** Programs that read the balance of known addresses should use `/balance/<address>` now; older nodes answer 404
 (403 on their public port).
@@ -950,6 +963,29 @@ is the list of everybody and ends after 500. Older nodes answer 404 (403 on thei
 With every change of its tip a node takes out of its queue what has a sequence number that is used on the new chain, whether that very transaction is in a block or another one with its number. So neither
 list shows it, and `/seq/<address>` does not count it. Older nodes keep the second kind until a transaction is handed in. A transaction in the lists can still fail for another reason, such as a balance that
 is no longer enough. Such a one also counts in `/seq` and in `sira` of `/balance` until the next transaction is handed in; so after the answer `seq` to a number that was just read, read the number again.
+
+## Reads of names, sites, mailboxes and mail
+
+Network: the HTTP API.
+
+All of these are answered on the main and the public port. `<address>` is the 88-digit hex form. Where the table says 404, the answer is `{ "hata": "none" }`. An address, hash or tag that does not have the right form gets the same answer; `/name/` checks only that the name has 1 to 32 characters from `a` to `z`, `0` to `9` and `-`.
+
+| Request | Answer |
+|---|---|
+| `GET /name/<name>` | For a taken name: `isim` (name), `sahip` (owner), `adres` (the `jj1...` form of the owner's address), `bitis` (expiry), and `ekSureSonu` (last height of the grace period) if the name has a grace period, also before it expires. The name is in grace when the height of the tip is above `bitis`. For a free name: `isim`, `bos` (free) true and `fiyat` (price). |
+| `GET /names/<address>` | Array of the taken names that this address owns. |
+| `GET /name-list` | Array of taken names, at most 500. |
+| `GET /bind/<name>` | A name of another network: `isim` (name), `zaman` (time), `sahip` (owner), `durum` (state: `dogrulandi` verified, `dogrulanamiyor` re-check failing but still resolved, `askida` suspended, `denetlenmedi` unchecked), `dogrulama` (time of the last successful verification in ms, null if not verified since the node started), `basarisiz` (failures). If usable, also `adres` (address) and `jj` (the `jj1...` form). Otherwise, 503 with `hata` (`suspended` or `unchecked`) and no address. 404 if the node does not have the name. |
+| `GET /binds` | Array of signed records of bound names, at most 1000, including those that cannot be used now. With `?full=1`, each entry is an object with `bag` (record) and `sahip` (owner). |
+| `GET /binds-by-address/<address>` | Array of the usable bound names that lead to this address. |
+| `GET /site/<address>` | `beyan` (the signed manifest of the site); 404 if there is none. |
+| `GET /sites` | Array, one entry for each site: `askida` (suspended), `sahip` (owner), `adres` (the `jj1...` form of the owner's address), `surum` (version), `boy` (size of all files together), `dosya` (number of files), `ozetler` (hashes of at most 40 files). |
+| `GET /site-proof/<hash>?salt=<hex>` | `kanit` (the SHA-256 of the salt's bytes followed by the file). The salt has 16 to 64 lower-case hex digits, an even number. 404 if the node does not have the file or the salt does not fit. |
+| `GET /file/<hash>` | The bytes of the file, not JSON; the hash has 64 hex digits. 404 if the node does not have the file. |
+| `GET /mailbox-of/<address>` | The signed mailbox manifest itself, without an object around it; 404 if there is none. |
+| `GET /mailboxes` | Array of all mailbox manifests. |
+| `GET /mail/<tag>` | Array of the mails under this tag, each with `zarf` (envelope) and `zaman` (time); empty if there are none. The tag has 24 hex digits. |
+| `GET /envelope/<tag>` | Array of the message envelopes under this tag; empty if there are none. The tag has 24 hex digits. |
 
 ## Locks of swaps
 
