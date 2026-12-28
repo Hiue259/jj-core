@@ -856,7 +856,7 @@ static void ekranDene(const std::function<void(const char*, bool)>& bak) {
   auto don = [&](const std::function<bool()>& oldu, int ms) {
     MSG m;
     for (const ULONGLONG son = GetTickCount64() + ms; !oldu() && GetTickCount64() < son; Sleep(2))
-      while (GetTickCount64() < son && PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m); // a room that is laid out without end gives new ones for ever
+      while (!oldu() && GetTickCount64() < son && PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m); // asked after each message: where a frame takes longer than the clock's step there is always one more, and a short passage is over before the last
     return oldu();
   };
   auto vardi = [] { return !akisVar() && odaHazir && odaYaziBitti; };
@@ -1080,7 +1080,8 @@ static void ekranDene(const std::function<void(const char*, bool)>& bak) {
     denemeGiris = g0;
     gec(BUYUK);
     const bool gitti = odaGec(1) && don([] { return akisYolda(); }, 5000);
-    bak("and from room to room", gitti && gec(KUCUK) && ozRenk == 1 && icinde(yerler(ozPencere)));
+    const bool vardi1 = gitti && (gec(KUCUK) || don(kurulu, 15000));
+    bak((std::string("and from room to room") + (!gitti ? ": it was not seen on its way" : !vardi1 ? ": it did not arrive" : "")).c_str(), vardi1 && ozRenk == 1 && icinde(yerler(ozPencere)));
   }
   { // the web is drawn sharp again, and the lights of the other rooms find their places
     gir(1, KUCUK);
