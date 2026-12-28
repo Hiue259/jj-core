@@ -1834,9 +1834,11 @@ impl Chain {
         self.drop_used();
     }
     /// After every change of the tip: a transaction whose sequence number is used on this chain leaves the queue, whether it is the one in the block or another one
-    /// took its number. So `/pending` shows none that can never go, and `/seq` counts none. What else keeps one out of the next block, `check_queue` finds
-    /// before the queue is used the next time; that costs a copy of the state and is not done here.
+    /// took its number. So `/pending` shows none whose number is gone, and `/seq` counts none. What else keeps one out of the next block, `check_queue` finds
+    /// when the next transaction is handed in; that costs a copy of the state and is not done here.
     fn drop_used(&mut self) {
+        // the tip can come back to an earlier one with another transaction in the place of one: same tip, same count, another state
+        self.queue = None;
         let Some(d) = self.states.get(&self.tip) else { return };
         let next = |a: &str| d.seq.get(a).copied().unwrap_or(0);
         self.pending.retain(|t| full(t.get("sira")).zip(text(t.get("gon"))).map_or(false, |(n, a)| n >= next(a)));

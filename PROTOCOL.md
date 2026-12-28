@@ -949,7 +949,7 @@ is the list of everybody and ends after 500. Older nodes answer 404 (403 on thei
 
 With every change of its tip a node takes out of its queue what has a sequence number that is used on the new chain, whether that very transaction is in a block or another one with its number. So neither
 list shows it, and `/seq/<address>` does not count it. Older nodes keep the second kind until a transaction is handed in. A transaction in the lists can still fail for another reason, such as a balance that
-is no longer enough.
+is no longer enough. Such a one also counts in `/seq` and in `sira` of `/balance` until the next transaction is handed in; so after the answer `seq` to a number that was just read, read the number again.
 
 ## Locks of swaps
 

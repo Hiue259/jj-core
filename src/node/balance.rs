@@ -73,25 +73,52 @@ mod tests {
         }
         assert_eq!(get(&mut d, &format!("/balance/{}?x=1", a.address)).0, 200);
     }
+    /// The block after `parent` with these transactions, built by a node that has nothing else
+    fn block(d: &Node, parent: &str, list: &[Value]) -> Value {
+        let mut z = Chain::new_(d.z.config.clone());
+        let mut path_ = Vec::new();
+        let mut h = parent.to_string();
+        while h != d.z.root { let b = d.z.block(&h).unwrap(); h = b["onceki"].as_str().unwrap().into(); path_.push(b); }
+        for b in path_.iter().rev() { z.add_block(b, i64::MAX).unwrap(); }
+        for t in list { assert_eq!(z.add_tx(t), None); }
+        let (mut b, work) = z.candidate(&"0".repeat(88), 200, local_time());
+        find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
+        b
+    }
+    /// The votes of the members bring the tip back to a block that was left for a heavier branch, and another transaction has come into the place of the waiting one: what is handed in
+    /// next is held against the state after that one, not against the one of before
+    #[test]
+    fn a_tip_that_comes_back_does_not_bring_back_what_was_counted() {
+        let mut d = test_node(mpsc::channel().0);
+        let (a, b, m) = (crate::wallet::account_from_seed([1; 32]), Identity::new_(), Identity::new_());
+        d.z.config.finality_members = vec![m.address.clone()];
+        let pay = |amount: i64, seq: i64| a.signed(vec![("tur", json!("para")), ("gon", json!(a.address)), ("al", json!(b.address)), ("miktar", json!(amount)), ("ucret", json!(MIN_FEE)), ("sira", json!(seq))]);
+        for _ in 0..2 { mine(&mut d, &a.address); }
+        let (fork, has) = (d.z.tip.clone(), d.z.state().balance[&a.address]);
+        let first = block(&d, &fork, &[]);
+        d.z.add_block(&first, i64::MAX).unwrap();
+        let (small, large) = (pay(1, 0), pay(has - 10 * MIN_FEE, 0));
+        assert_eq!(d.z.add_tx(&small), None);
+        let mut top = fork;
+        for list in [vec![large.clone()], vec![]] {
+            let x = block(&d, &top, &list);
+            d.z.add_block(&x, i64::MAX).unwrap();
+            top = x["hash"].as_str().unwrap().into();
+        }
+        assert_eq!((&d.z.tip, d.z.pending.len()), (&top, 0));
+        let h = first["hash"].as_str().unwrap();
+        assert!(d.z.finality(h, &json!([{ "adres": m.address, "imza": m.sign_(format!("kilit|{}", h).as_bytes()) }])));
+        assert_eq!((d.z.tip.as_str(), &d.z.pending), (h, &vec![large]));
+        assert_eq!(d.z.add_tx(&pay(20 * MIN_FEE, 1)), Some("balance"));
+        assert_eq!(d.z.add_tx(&pay(MIN_FEE, 1)), None);
+    }
     /// Another transaction takes the number of a waiting one, in a block on the tip and in a heavier branch: at once, without anything new being handed in, the waiting
     /// one is in no list and does not count for the next number
     #[test]
     fn a_waiting_transaction_whose_number_is_used_is_gone_with_the_block() {
         let mut d = test_node(mpsc::channel().0);
-        let (a, b, m) = (crate::wallet::account_from_seed([1; 32]), Identity::new_(), "0".repeat(88));
+        let (a, b) = (crate::wallet::account_from_seed([1; 32]), Identity::new_());
         let pay = |amount: i64, seq: i64| a.signed(vec![("tur", json!("para")), ("gon", json!(a.address)), ("al", json!(b.address)), ("miktar", json!(amount)), ("ucret", json!(MIN_FEE)), ("sira", json!(seq))]);
-        // the block after `parent` with these transactions, built by a node that has nothing else
-        let block = |d: &Node, parent: &str, list: &[Value]| {
-            let mut z = Chain::new_(d.z.config.clone());
-            let mut path_ = Vec::new();
-            let mut h = parent.to_string();
-            while h != d.z.root { let b = d.z.block(&h).unwrap(); h = b["onceki"].as_str().unwrap().into(); path_.push(b); }
-            for b in path_.iter().rev() { z.add_block(b, i64::MAX).unwrap(); }
-            for t in list { assert_eq!(z.add_tx(t), None); }
-            let (mut b, work) = z.candidate(&m, 200, local_time());
-            find_work(&mut b, work, 1, 0, u64::MAX).unwrap();
-            b
-        };
         let shows = |d: &mut Node| {
             let (all, own, seq) = (get(d, "/pending").1, get(d, &format!("/pending/{}", a.address)).1, get(d, &format!("/seq/{}", a.address)).1["sira"].as_i64().unwrap());
             assert_eq!(all, own);
