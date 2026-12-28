@@ -58,15 +58,6 @@ def newest(o, right=40):
     return ''
 
 
-def main_window(p):
-    """also while a room is open: then it is hidden"""
-    h, pid = None, t.w.DWORD()
-    while h := t.user.FindWindowExW(None, h, c.main, None):
-        t.user.GetWindowThreadProcessId(h, t.ctypes.byref(pid))
-        if pid.value == p.pid:
-            return h
-
-
 def reply(o):
     t.line_of_the_list(o, t.talk_end(o) + 26, 250)
 
@@ -312,7 +303,7 @@ def without_the_password(p, node, mine, sender, who):
     nothing_but_the_draft()
     read(p, o)
     c.said((now := newest(o)) == further_down, 'read again, the texts are there', now)
-    c.said(t.user.PostMessageW(main_window(p), 0x2B1, 7, 0), 'the picture hears that the computer was locked')  # WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK
+    c.said(t.user.PostMessageW(t.main_window(p), 0x2B1, 7, 0), 'the picture hears that the computer was locked')  # WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK
     closed(p, o)
     stands(p, SAYS['left'])
     nothing_but_the_draft()
