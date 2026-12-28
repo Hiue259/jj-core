@@ -1461,8 +1461,32 @@ static int takasAdimlar(const std::wstring& adimlar) {
     if (a.empty()) continue;
     const size_t k = a.find(L':');
     const std::wstring ne = a.substr(0, k), v = k == std::wstring::npos ? L"" : a.substr(k + 1);
-    gunluk("takas-dene: %s", ne == L"yaz" ? "yaz" : dar(a).c_str());
+    gunluk("takas-dene: %s", ne == L"yaz" || ne == L"oturumac" || ne == L"oturumyaz" ? dar(ne).c_str() : dar(a).c_str());
     if (ne == L"kapat") PostMessageW(ana, WM_APP + 11, 0, 0);
+    else if (ne != L"oturum" && ne.rfind(L"oturum", 0) == 0) { // the messages that stay open: oturumac:<password>, oturumoku, oturumyaz:<text>, oturumbekle:<what is to happen>, oturumkilit (Windows is locked), oturumkapat
+      static std::vector<int> olanlar;
+      denemeOturum = true;
+      auto al = [] {
+        for (MoHaber h; moAl(h);) {
+          olanlar.push_back(h.olan);
+          gunluk("oturum olay %d, is %d, neden %d, kod [%s], mesaj %d, atlanan %d, eksik %d%d, zaman %d, kopya [%s] %d", h.olan, h.no, h.neden, h.kod.c_str(), (int)h.mesaj.size(), (int)h.atlanan.size(), h.gidenEksik,
+                 h.dahaVar, h.zaman > 0, h.id.c_str(), h.kopyaBelli);
+        }
+      };
+      const ULONGLONG simdi = GetTickCount64();
+      if (ne == L"oturumac") moAc(dar(v), simdikiKasa());
+      else if (ne == L"oturumoku") moOku(true, simdi);
+      else if (ne == L"oturumyaz") moGonder(std::string(88, 'a'), dar(v), simdi);
+      else if (ne == L"oturumkapat") moKapat(MO_ISTEK);
+      else if (ne == L"oturumkilit") SendMessageW(ana, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, 0);
+      else
+        for (int n = 0; n < 300 && std::find(olanlar.begin(), olanlar.end(), _wtoi(v.c_str())) == olanlar.end(); n++) {
+          don(100);
+          al();
+        }
+      al();
+      if (ne == L"oturumbekle") olanlar.clear();
+    }
     else if (ne == L"agdegis") {
       if (!takasSuren()) return 6;
       AgSecenek b{};
@@ -1531,15 +1555,16 @@ static int takasAdimlar(const std::wstring& adimlar) {
       if (!isimSuruyor) return 9;
       odaEksikBak();
       gunluk("takas-dene: isim, eksik: %s.", dar(odaEksikYazi).c_str());
-    } else if (ne == L"gonder" || ne == L"mesaj") {
+    } else if (ne == L"gonder" || ne == L"mesaj" || ne == L"posta") {
       static bool mesaj;
       static DWORD mesajBas;
-      mesaj = ne == L"mesaj";
-      ozellikAc(mesaj ? 1 : 0);
+      mesaj = ne != L"gonder"; // or a mail
+      ozellikAc(ne == L"posta" ? 2 : mesaj ? 1 : 0);
       don(1500);
       if (!ozPencere || !ozAna) return 8;
       SetWindowTextW(ozAlan[0], v.c_str());
       SetWindowTextW(ozAlan[1], L"1.5");
+      if (ozAlan[2]) SetWindowTextW(ozAlan[2], L"x");
       SetWindowTextW(ozParola, denemeParola.c_str());
       gonderKalan = i <= adimlar.size() ? adimlar.substr(i) : L"";
       const size_t sonra = gonderKalan.find(L";sonra;");

@@ -101,14 +101,14 @@ ROOM, WALLET_WINDOW, YES, CLOSING, DESK, DIALOG = 'JJOda', 'JJKasa', 'JJOnay', '
 TITLES = {'tr': ['Kehribar', 'Turkuaz', 'Yeşil', 'Menekşe'], 'en': ['Amber', 'Turquoise', 'Green', 'Violet']}[language]
 
 
-def watch():
+def watch(minutes=33):
     """a program that takes no message any more also stops this one, inside of Windows: that is red too, and not for the runner's time limit to find"""
     begun = time.time()
-    while time.time() - watch.last < 400 and time.time() - begun < 33 * 60:  # the job has 40 minutes: past them the screens and the logs of this run would be lost
+    while time.time() - watch.last < 400 and time.time() - begun < minutes * 60:  # less than its step or job has (windows.yml): cut off there, the screens and the logs of this run would be lost
         time.sleep(5)
     try:
-        if time.time() - begun >= 33 * 60:
-            c.said(False, 'it is done within 33 minutes', f'the time is over in "{trial.now}"')
+        if time.time() - begun >= minutes * 60:
+            c.said(False, f'it is done within {minutes} minutes', f'the time is over in "{trial.now}"')
         else:
             c.said(False, 'something goes on', f'nothing for 400 s in "{trial.now}": a window of the program takes no messages')
         shot()
@@ -320,6 +320,12 @@ def clipboard():
         c.kernel.GlobalUnlock(d)
         return t
     finally:
+        user.CloseClipboard()
+
+
+def empty_clipboard():
+    if user.OpenClipboard(None):
+        user.EmptyClipboard()
         user.CloseClipboard()
 
 
@@ -766,7 +772,7 @@ def arrived(p, o, n):
     control(p, o, MAIN, 'its main button')
     time.sleep(1.2)
     # the room of messages opens at the inbox as long as one is unread
-    tab.at = 1 if n == 1 and text(user.GetDlgItem(o, MAIN)) == {'tr': 'Gelenleri oku', 'en': 'Read received'}[language] else 0
+    tab.at = 1 if n == 1 and text(user.GetDlgItem(o, MAIN)) == {'tr': 'Mesajları oku', 'en': 'Read messages'}[language] else 0
     return o
 
 
@@ -990,12 +996,12 @@ def beside_a_node(p, node, address, watched):
     gone(p, c.NETWORK)
 
 
-def line_of_the_list(o, down):
-    """the lines are drawn, they are no windows: a click so far below the beginning of the list"""
+def line_of_the_list(o, down, right=80):
+    """the lines are drawn, they are no windows: a click so far below the beginning of the list, and right of it"""
     r = w.RECT()
     user.GetWindowRect(o, ctypes.byref(r))
     s = min((r.right - r.left) / 1920, (r.bottom - r.top) / 1080)
-    press_at(r.left + int((154 + 80) * s), r.top + int((448 + down) * s))
+    press_at(r.left + int((154 + right) * s), r.top + int((448 + down) * s))
 
 
 def copies(p, o, what, lines, address):
@@ -1122,11 +1128,32 @@ def swaps(p, node, mine):
     gone(p, DESK)
 
 
+def password(p, o):
+    """typed where it is asked for: not in the room of messages while they are open"""
+    if user.IsWindowVisible(user.GetDlgItem(o, PASS)):
+        fill(p, o, PASS, PASSWORD, 'password')
+
+
+def stays_open(p, o):
+    step(p, 'the messages stay open: no password is asked for any more', lambda: not user.IsWindowVisible(user.GetDlgItem(o, PASS)), 90)
+    p.stays_open = True  # another picture has nothing open
+
+
+def still_open(p, o, what):
+    c.said(not user.IsWindowVisible(user.GetDlgItem(o, PASS)), f'the messages are still open: {what}')
+
+
 def read_box(p, o):
     tab(p, o, 1, 'inbox')
-    fill(p, o, PASS, PASSWORD, 'password')
-    press(p, o, MAIN, 'read')
     d = user.GetDlgItem(o, PASS)
+    if not user.IsWindowVisible(d):  # the messages are open. The room takes no click until they are read
+        done = lambda: written().count({'tr': 'mesajlar yeniden okundu', 'en': 'messages stay open: read again'}[language])  # noqa: E731
+        before = done()
+        press(p, o, MAIN, 'read')
+        step(p, 'the open messages are read again', lambda: done() > before, 90)
+        return answers(p, 'the inbox')
+    password(p, o)
+    press(p, o, MAIN, 'read')
     step(p, 'the inbox is read, and the password is gone from its field', lambda: text_of(d, 0xE, 0, None) == 0, 90)
     answers(p, 'the inbox')
 
@@ -1138,6 +1165,57 @@ def opened_letter(p, o, what):
     answers(p, 'opening it')
 
 
+def talk_end(o):
+    """how far down, for line_of_the_list, the texts of a conversation go: on a screen of 4:3 much further than on a wide one, and when there are many the newest stands there"""
+    r = w.RECT()
+    user.GetWindowRect(o, ctypes.byref(r))
+    return int((r.bottom - r.top) / min((r.right - r.left) / 1920, (r.bottom - r.top) / 1080)) - 604
+
+
+def texts_of(p, o, right):
+    """the texts of the open conversation on one side, from the top: a click on one copies it, and between two there is a gap where a click copies nothing"""
+    seen, last = [''], 0
+    for down in range(88, talk_end(o), 10):
+        empty_clipboard()
+        line_of_the_list(o, down, right)
+        c.until(p, clipboard, 0.2)
+        if (t := clipboard()) != seen[-1]:
+            seen.append(t)
+        if t:
+            last = down
+        elif last and down - last > 300:
+            break  # below the last one
+    return [t for t in seen if t]
+
+
+def stands_once(p, o, what, t):
+    """a text stands in the open conversation, whoever wrote it, and only there"""
+    def times():
+        seen[:] = texts_of(p, o, 40) + texts_of(p, o, 560)
+        return seen.count(t) == 1
+    seen = []
+    if not c.said(times() or times(), what, str(seen)):
+        raise Red
+
+
+def back_to_list(p, o):
+    for _ in range(5):  # a click while the wallet's program works for the room is lost
+        line_of_the_list(o, talk_end(o) + 26)
+        if c.until(p, lambda: not text(user.GetDlgItem(o, FIELD)), 4):
+            break
+    step(p, 'back in the list the form is not that of the conversation', lambda: not text(user.GetDlgItem(o, FIELD)))
+
+
+def opened_talk(p, o, who, what):
+    """a person in the list of messages is clicked: the form beside the conversation becomes the answer, and the text is drawn"""
+    line_of_the_list(o, 22)
+    step(p, 'opened, the form is the answer to that person', lambda: text(user.GetDlgItem(o, FIELD)) == who)
+    says(p, 'and what was written stands there', what)
+    empty_clipboard()
+    c.said(any(line_of_the_list(o, down, right) or c.until(p, lambda: clipboard() == what, 0.3) for right in (40, 560) for down in range(88, talk_end(o), 30)), 'a click on it copies it', clipboard())
+    answers(p, 'opening it')
+
+
 def letters(p, node, n, mine, count, fields):
     """messages (1) and mail (2): the box is read first, so that the network knows it; then something is sent to oneself and read"""
     o = room(p, n)
@@ -1146,6 +1224,8 @@ def letters(p, node, n, mine, count, fields):
     tab(p, o, 1, 'inbox')
     main_button(p, o, 'the inbox, without the password')
     read_box(p, o)
+    if n == 1:
+        stays_open(p, o)
     before = node.status()[count]
     # the picture counts every eight seconds, and what it has not counted when the box is read stays unread
     counted = lambda: len(re.findall({1: r'(?:okunmamis|inbox:) [1-9]', 2: r'(?:okunmamis|inbox:) .*, [1-9]\d* (?:unread )?mail'}[n], written()))  # noqa: E731
@@ -1153,15 +1233,32 @@ def letters(p, node, n, mine, count, fields):
     tab(p, o, 0, 'write')
     for i, t in enumerate([mine, *fields]):
         fill(p, o, FIELD + i, t, f'field {i + 1}')
-    fill(p, o, PASS, PASSWORD, 'password')
+    if n == 1:
+        still_open(p, o, 'the message goes without the password')
+    password(p, o)
     press(p, o, MAIN, 'send')
     step(p, 'the node has it', lambda: node.status().get(count, 0) > before, 90)
     answers(p, 'after sending')
     step(p, 'the picture has counted it', lambda: counted() > counts, 60)
     read_box(p, o)
+    if n == 1:  # the conversation of the one who was written to has opened by itself
+        c.said(text(user.GetDlgItem(o, FIELD)) == mine and not text(user.GetDlgItem(o, FIELD + 1)), 'the conversation is open, with an empty form')
+        back_to_list(p, o)
     list_has_lines(p, o, 'something stands in the inbox')
-    opened_letter(p, o, fields[-1])
+    if n == 1:
+        opened_talk(p, o, mine, fields[-1])
+    else:
+        opened_letter(p, o, fields[-1])
     leave(p, o)
+
+
+def address_of(sender):
+    return jjnet(record={'parola': '', 'kalan': ['address', '0'], 'sec': {'keystore': str(sender)}}).strip()
+
+
+def room_processes():
+    """what stays open of the wallet program, on this whole computer"""
+    return [x['ProcessId'] for x in processes() if 'msg-room-process' in (x['CommandLine'] or '')]
 
 
 def comes_in(p, node, mine, sender):
@@ -1173,9 +1270,36 @@ def comes_in(p, node, mine, sender):
     step(p, 'one message is unread', lambda: count() == {'tr': '1 yeni', 'en': '1 new'}[language], 60)
     press(p, icon(p), line, 'the line for messages')
     o = arrived(p, window(p, ROOM), 1)
+    if getattr(p, 'stays_open', False):
+        still_open(p, o, 'the room reads by itself')  # a notice would lead to whoever wrote, the icon to the list
+    else:  # the trial that opened them was red, and this picture was started after it
+        read_box(p, o)
+        stays_open(p, o)
+    list_has_lines(p, o, 'it stands in the list')
+    opened_talk(p, o, address_of(sender), 'from outside')
+    fill(p, o, FIELD + 1, 'a draft', 'a draft for that person')
+    back_to_list(p, o)
+    line_of_the_list(o, 126)
+    step(p, 'the next person has a form of their own', lambda: text(user.GetDlgItem(o, FIELD)) == mine and not text(user.GetDlgItem(o, FIELD + 1)))
+    back_to_list(p, o)
+    line_of_the_list(o, 22)
+    step(p, 'and the draft still stands where it was written', lambda: text(user.GetDlgItem(o, FIELD)) == address_of(sender) and text(user.GetDlgItem(o, FIELD + 1)) == 'a draft')
+    box = {'parola': PASSWORD, 'kalan': ['msg-read'], 'sec': {'keystore': str(sender), 'node': f'http://127.0.0.1:{node.port}', 'as': 'lines'}}
+    jjnet(record=box)  # the network knows the mailbox of the other one
+    still_open(p, o, 'the draft goes without the password')
+    press(p, o, MAIN, 'send')  # the draft itself, as it has waited
+    step(p, 'it has gone, and the form is still the answer to that person', lambda: not text(user.GetDlgItem(o, FIELD + 1)) and text(user.GetDlgItem(o, FIELD)) == address_of(sender), 90)
+    c.said('a draft' in jjnet(record=box), 'the other one can read it')
+    stands_once(p, o, 'what was sent stands in the conversation at once', 'a draft')
     read_box(p, o)
-    list_has_lines(p, o, 'something stands in the inbox')
-    opened_letter(p, o, 'from outside')
+    stands_once(p, o, 'read again: its copy is there, and it stands there once', 'a draft')
+    back_to_list(p, o)
+    still_open(p, o, 'before they are closed')
+    c.said(room_processes(), 'a process of the wallet program holds them open')
+    line_of_the_list(o, -24, 580)
+    step(p, 'they are closed with a click: the password is asked for', lambda: user.IsWindowVisible(user.GetDlgItem(o, PASS)))
+    step(p, 'and that process is gone', lambda: not room_processes(), 30)
+    c.said(not lines_there(o), 'and nothing that was read stands there')
     leave(p, o)
     step(p, 'nothing is unread any more', lambda: not count(), 60)
     if 'JJTepsi' in c.windows(p.pid):  # count() opened it; while it is open the program gives no notice, and the next trial waits for one
@@ -1363,7 +1487,7 @@ def notice(p, node, mine, sender):
     press_the_notice(p, h, send, sentence)
     o = arrived(p, window(p, ROOM), 1)
     read_box(p, o)
-    opened_letter(p, o, 'with a notice')
+    opened_talk(p, o, address_of(sender), 'with a notice')
     leave(p, o)
 
 
@@ -1523,8 +1647,18 @@ def while_it_is_open(p, node, mine, sender):
     o = arrived(p, window(p, ROOM), 1)
     c.said(bool(c.until(p, lambda: not there(), 5)), 'and the notice that was clicked is gone')
     read_box(p, o)
-    opened_letter(p, o, 'while it is open')
+    opened_talk(p, o, address_of(sender), 'while it is open')
     leave(p, o)
+
+
+def long_after_the_last(p):
+    """eight seconds after one of ours was shown Windows Server 2025 says that its time is over, also when it was taken back long before that, and takes away with it one that has just come (seen
+    twice, 31 ms after that one). While the messages stay open the room is read and left faster than that.
+    A user can lose a notice in this way too: the wait goes out again when the program is mended"""
+    def ago():
+        shown = re.findall(r'(?m)^(\S+ \S+) (?:bildirim: Windows dedi|notice: Windows said) 0', written())
+        return not shown or time.time() - time.mktime(time.strptime(shown[-1], '%Y-%m-%d %H:%M:%S')) > 12
+    step(p, 'the last notice is over for Windows too', ago, 20)
 
 
 def beside_a_notice(p, node, mine, sender, name, age=0):
@@ -1535,6 +1669,7 @@ def beside_a_notice(p, node, mine, sender, name, age=0):
 
     def comes():
         step(p, 'no notice is on the screen', lambda: not there(), 40)
+        long_after_the_last(p)
         from_outside(sender, node, mine, name)
         step(p, 'a notice has come', there, 90)
         now = time.time()
@@ -1866,6 +2001,13 @@ def breaks_down(p, node):
     leave(p, o)
 
 
+def own_form(p, o):
+    """the form of the list. While the messages are open the room can have led to the newest one that is not read"""
+    tab(p, o, 0, 'write')
+    if user.GetWindowLongW(user.GetDlgItem(o, FIELD), -16) & 0x800:  # GWL_STYLE, ES_READONLY
+        back_to_list(p, o)
+
+
 def to_a_name(p, node, mine, other):
     """money to a name that somebody else has by now; a message to one of our own: the first press shows whose it is and sends nothing"""
     o = room(p, 0)
@@ -1882,21 +2024,21 @@ def to_a_name(p, node, mine, other):
     leave(p, o)
     o, count = room(p, 1), lambda: node.status().get('zarf')
     before = count()
-    tab(p, o, 0, 'write')
+    own_form(p, o)
     for i, t in enumerate((MEANWHILE, 'to a name')):
         fill(p, o, FIELD + i, t, f'field {i + 1}')
-    fill(p, o, PASS, PASSWORD, 'password')
+    password(p, o)
     press(p, o, MAIN, 'send')
     says(p, 'it shows whose name that is', {'tr': f'{MEANWHILE} şu adres:\n', 'en': f'{MEANWHILE} is this address:\n'}[language] + mine)
     step(p, 'and asks for the password again', lambda: text_of(user.GetDlgItem(o, PASS), 0xE, 0, None) == 0)
     time.sleep(4)
     c.said(count() == before, 'nothing was sent yet', f'{before} {count()}')
-    fill(p, o, PASS, PASSWORD, 'password')
+    password(p, o)
     press(p, o, MAIN, 'send')
     step(p, 'the node has it', lambda: (count() or 0) > before, 90)
     read_box(p, o)
     list_has_lines(p, o, 'something stands in the inbox')
-    opened_letter(p, o, 'to a name')
+    opened_talk(p, o, mine, 'to a name')
     c.said(count() == before + 1, 'exactly one message was sent', f'{before} {count()}')
     leave(p, o)
 
@@ -2155,6 +2297,34 @@ def closing(node, keystore):
         if runs():
             jjnet('stop', '--data', own, '--port', port, good=False)
         setting('baslattigim', None)
+
+
+def closing_beside_a_notice(node, mine, sender):
+    """a program that ends while its notice stands there takes it along. On Server 2025 it stayed, over the menu of every program that came after, and none of them could take it away"""
+    if NOT_TRIED:  # this Windows shows none
+        return
+    for n, age in enumerate((None, None, 0, 0, 0.3, 2)):  # None: the program has only just given it to Windows, and it is not on the screen yet
+        p = picture('--ag', node.port)
+        step(p, 'no notice is on the screen', lambda: not notices_there(), 40)
+        holds_nothing_back(p)
+        before = unread_said()
+        from_outside(sender, node, mine, f'and then it closes {n}')
+        if age is None:
+            end = time.time() + 90
+            while unread_said() == before and time.time() < end:
+                time.sleep(0.005)
+            c.said(unread_said() > before, 'the program has asked for a notice')
+        else:
+            step(p, 'a notice has come', notices_there, 90)
+            time.sleep(age)
+        there = bool(notices_there())
+        user.PostMessageW(main_window(p), 0x10, 0, 0)  # WM_CLOSE, as taskkill sends it: the menu and the window of the icon would take the notice back before
+        ended(p, 'told to close as the notice was given' if age is None else f'told to close {age} s after the notice came')
+        print(f'    a notice was on the screen when it was told: {there}; its log: {" / ".join(written().splitlines()[-5:])}', flush=True)
+        c.said(wait(lambda: not notices_there(), 1) and not wait(notices_there, 2), 'and its notice has gone with it', f'windows of Windows: {core_windows()}')
+        if notices_there():
+            shot()
+            clear_the_screen()
 
 
 class Gate:
@@ -2661,7 +2831,7 @@ def all_trials():
             assert time.time() < end, 'the node finds no blocks'
             time.sleep(0.3)
         node.mines(True, mine)
-        for what, f, *more in (('the rooms', rooms, words, keystore, mine, other, sender, watched), ('another network', another_network), ('closing', closing, keystore),
+        for what, f, *more in (('the rooms', rooms, words, keystore, mine, other, sender, watched), ('another network', another_network), ('closing', closing, keystore), ('closing beside a notice', closing_beside_a_notice, mine, sender),
                               ('closing during a payment', closing_while_paying, other), ('an offer is taken', offer_taken, mine, other, sender), ('start with Windows', with_windows)):
             went = trial(what, f, node, *more)
             close_all()

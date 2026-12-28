@@ -236,6 +236,7 @@ static DWORD enCokSure(const std::string& girdi) {
   return 600000;
 }
 static std::string calistirIs(const Komut& komut, const std::string& girdi, DWORD& kod);
+static thread_local const std::atomic<bool>* isVazgec = nullptr; // of a job behind the windows that nobody waits for: once it is true its program is ended with everything that it has started, and nothing of what it said stays. So it is too when the picture ends
 // The program ends with 0 to 3 by itself; anything else is a crash, or somebody ended it. The user reads the sentence of the job, the log says what it was
 static void cikisYaz(const std::string& is, DWORD kod) {
   if (kod == STILL_ACTIVE) kayit("cuzdan: %s: cikti bitti, ama program hala calisiyor", is.c_str());
@@ -248,7 +249,13 @@ static std::string isAdi(const Komut& komut, const std::string& girdi) { // the 
 }
 static std::string calistir(const Komut& komut, const std::string& girdi, DWORD& kod) {
   std::string c;
-  arkada([&] { c = calistirIs(komut, girdi, kod); });
+  const auto v = std::exchange(isVazgec, nullptr); // of this job alone: while it is waited for, the thread of the windows does other things
+  arkada([&] {
+    isVazgec = v;
+    c = calistirIs(komut, girdi, kod);
+    isVazgec = nullptr;
+  });
+  isVazgec = v;
   return c;
 }
 static std::string calistirIs(const Komut& komut, const std::string& girdi, DWORD& kod) { // girdi: the record of JSON, or empty for a command line
@@ -266,11 +273,22 @@ static std::string calistirIs(const Komut& komut, const std::string& girdi, DWOR
     return D("HATA: Cüzdan programıyla bağlantı kurulamadı; yeniden dene.");
   }
   PROCESS_INFORMATION pi{};
-  const bool oldu = surecAc(komut, !girdi.empty(), gOku, cYaz, cYaz, 0, pi);
+  const HANDLE grup = isVazgec ? CreateJobObjectW(nullptr, nullptr) : nullptr;
+  if (grup) {
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION sinir{};
+    sinir.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    SetInformationJobObject(grup, JobObjectExtendedLimitInformation, &sinir, sizeof sinir);
+  }
+  const bool oldu = surecAc(komut, !girdi.empty(), gOku, cYaz, cYaz, grup ? CREATE_SUSPENDED : 0, pi);
+  if (oldu && grup) { // it belongs to the job before it has done anything
+    AssignProcessToJobObject(grup, pi.hProcess);
+    ResumeThread(pi.hThread);
+  }
   if (!oldu) baslamadi();
   CloseHandle(gOku);
   CloseHandle(cYaz);
   if (!oldu) {
+    if (grup) CloseHandle(grup);
     CloseHandle(gYaz);
     CloseHandle(cOku);
     return D("HATA: Cüzdan programı açılamadı. Bu programın yanında jjnet.exe var mı?");
@@ -290,6 +308,12 @@ static std::string calistirIs(const Komut& komut, const std::string& girdi, DWOR
       cikti.append(t, n);
     } else if (bitti) break;
     else bitti = WaitForSingleObject(pi.hProcess, 15) == WAIT_OBJECT_0; // once more round the loop: what it wrote last
+    if (isVazgec && *isVazgec) {
+      if (grup) TerminateJobObject(grup, 998);
+      TerminateProcess(pi.hProcess, 998);
+      sil(cikti);
+      break;
+    }
     if (GetTickCount64() > bit || cikti.size() > EN_COK_CEVAP) {
       durduruldu = true;
       TerminateProcess(pi.hProcess, 998);
@@ -302,6 +326,12 @@ static std::string calistirIs(const Komut& komut, const std::string& girdi, DWOR
   GetExitCodeProcess(pi.hProcess, &kod);
   CloseHandle(pi.hProcess);
   CloseHandle(pi.hThread);
+  if (grup) CloseHandle(grup);
+  if (isVazgec && *isVazgec) {
+    sil(cikti);
+    kod = 998;
+    return "";
+  }
   if (durduruldu) {
     kod = 998;
     kayit("cuzdan: %s: program cevap vermedi, durduruldu", isAdi(komut, girdi).c_str());
