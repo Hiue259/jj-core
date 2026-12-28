@@ -93,8 +93,8 @@ fn address_text(a: &str) -> String { write_address(a).unwrap_or_default() }
 /// A sentence for people. A program that reads data (`room`) gets none
 macro_rules! out { ($desk:expr, $($x:tt)*) => { if !$desk.data { println!($($x)*) } } }
 
-/// Everything that a swap of this wallet needs. `first`: hands over the payments that the node has lost (`handed.rs`), so that a step does not take the number of one. `data`: what is said goes to a program (`room`)
-pub(super) struct Desk<'a> { pub keystore: &'a Path, pub node_: &'a str, pub net: &'a Net, pub pick: &'a HashMap<String, String>, pub seed: &'a [u8; 64], pub no: u32, pub keys: &'a Keys, pub first: &'a dyn Fn(), pub data: bool }
+/// Everything that a swap of this wallet needs. `first`: hands over the payments that the node has lost (`handed.rs`), so that a step does not take the number of one; `begin`: the same before the JJ of a new swap are locked, and it can stop that. `data`: what is said goes to a program (`room`)
+pub(super) struct Desk<'a> { pub keystore: &'a Path, pub node_: &'a str, pub net: &'a Net, pub pick: &'a HashMap<String, String>, pub seed: &'a [u8; 64], pub no: u32, pub keys: &'a Keys, pub first: &'a dyn Fn(), pub begin: &'a dyn Fn() -> Outcome<()>, pub data: bool }
 pub(super) enum Step { Request, Lock(Ask), Pay(Box<(Kept, Deal)>) }
 pub(super) struct Question { number: usize, pub key: String, pub take: Option<Take>, pub step: Step, /// what locking the JJ costs, as it stood in the terms
     pub fee: Option<i64> }
@@ -412,7 +412,7 @@ impl Desk<'_> {
             (Step::Lock(a), Some(t)) => {
                 let chain = self.chain(&a.coin)?;
                 chain.check()?;
-                (self.first)();
+                (self.begin)()?;
                 let have = get_json(&format!("{}/balance/{}", self.node_, self.me())).and_then(|v| full(v.get("bakiye"))).ok_or("Your JJ node does not answer. Nothing was done.")?;
                 let fee = fee.ok_or("Nothing was done: the fee was not part of the terms.")?;
                 if have < a.jj.saturating_add(fee) { return Err(format!("Nothing was done: there are {} JJ at your address, and the swap needs {} and a fee of {}.", jj(have), jj(a.jj), jj(fee))); }

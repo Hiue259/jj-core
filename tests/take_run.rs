@@ -201,6 +201,13 @@ fn a_swap_goes_on_through_a_node_that_carries_no_offers() {
     taker.see("Type yes to take the offer", 30);
     taker.type_("yes");
     maker.see("type: yes 1", 90);
+    // to lock is to send: not while the file of kept payments cannot be read. The question stays
+    let file = s.maker.dir.join("handed-over.json");
+    std::fs::write(&file, "{").unwrap();
+    maker.type_("yes 1");
+    maker.see("UNREADABLE FILE", 30);
+    assert_eq!(get_json(&format!("{}/swaps/{}", s.url(0), s.maker.address)).unwrap()["locks"], json!([]));
+    std::fs::remove_file(&file).unwrap();
     maker.type_("yes 1");
     taker.see("type: yes 1", 150);
     let _ = s.nodes[1].kill();

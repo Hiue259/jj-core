@@ -275,17 +275,30 @@ fn find_address(text: &str, node_: &str) -> Outcome<String> {
     let k = get_json(&format!("{}/name/{}", node_, name_)).ok_or_else(|| format!("cannot reach node: {}", node_))?;
     k["sahip"].as_str().filter(|a| is_address(a)).map(String::from).ok_or_else(|| format!("no name {}.jj is registered. Nothing was sent.", name_))
 }
-/// An equal payment that is in no block yet: is this one meant, or was the first one taken for lost? -> the ones that the user was told of
-fn second_payment(input: &mut Input, pick: &HashMap<String, String>, kept: &[(handed::Entry, handed::State)], from: &str, to: &str, amount: i64) -> Outcome<Vec<String>> {
+/// An equal payment that is in no block yet: is this one meant, or was the first one taken for lost? What can come of two is said as the numbers have it. -> the ones that the user was
+/// asked about
+fn second_payment(input: &mut Input, pick: &HashMap<String, String>, kept: &[handed::Seen], from: &str, to: &str, amount: i64) -> Outcome<Vec<String>> {
+    use handed::State;
     let l = handed::Handed::equal(kept, from, to, amount);
-    let Some((e, state)) = l.last() else { return Ok(Vec::new()) };
-    let ids = l.iter().map(|x| x.0.id()).collect();
-    if pick.contains_key("second-payment") { return Ok(ids); }
-    let away = *state == handed::State::Away;
-    let told = if away { format!("you have made the same payment before, and it has not gone: {}. The node does not have it now. A new one takes its number, so only one of the two can be paid", e.what()) }
-        else { format!("the same payment waits already: {}. It is in no block yet", e.what()) };
-    if !input.terminal { return Err(format!("{}. Nothing was sent now. {}", told, if away { format!("To hand over the first one: send-again {}. To make a new one: add --second-payment", e.id()) } else { "It does not have to be sent again. If you want to pay a second time, add --second-payment".into() })); }
-    if input.ask(&format!("WARNING: {}.\nType yes to {}: ", told, if away { "make a new one" } else { "pay a second time" }), false).trim().eq_ignore_ascii_case("yes") { Ok(ids) } else { Err("no second payment was made. Nothing was sent now.".into()) }
+    // of several the one that says most about what a new one would do
+    let Some(x) = l.iter().max_by_key(|x| match x.s { State::Away if x.next == Some(x.e.number()) => 3, State::Away => 2, State::May(_) => 1, _ => 0 }) else { return Ok(Vec::new()) };
+    let ids = l.iter().map(|x| x.e.id()).collect();
+    let (what, again) = (x.e.what(), "To pay a second time all the same: add --second-payment");
+    let (told, todo) = match x.s {
+        State::Away if x.next == Some(x.e.number()) => (format!("you have made the same payment before, and it has not gone: {}. The node does not have it now. A new one takes its number, so only one of the two can be paid", what), format!("To hand over the first one: send-again {}. To make a new one: add --second-payment", x.e.id())),
+        State::Away => {
+            let earlier = kept.iter().find(|y| y.e.from() == from && y.s == State::Away && x.next == Some(y.e.number()));
+            (format!("you have made the same payment before, and it has not gone: {}. The node does not have it now. An earlier transaction of this account is missing there: {}. The payment waits behind it and can go once that number is used. A new one would use it, and then BOTH can be paid", what, earlier.map_or("one that this wallet does not keep".into(), |y| y.e.what())),
+                format!("{}{}", earlier.map_or(String::new(), |y| format!("To hand over the earlier one: send-again {}. ", y.e.id())), again))
+        }
+        State::May(h) => (format!("the same payment may not go: {}. Block {} has another transaction of this account with its number, and that block can still be left. Then the payment can go after all, and BOTH can be paid", what, h), format!("Wait until that block stays: the history says then that the payment did not go. {}", again)),
+        State::Waits => (format!("the same payment waits already: {}. It is in no block yet", what), "It does not have to be sent again. If you want to pay a second time, add --second-payment".into()),
+        _ => (format!("the same payment waits already: {}. This node does not say now what became of it", what), "Look at the history. If you want to pay a second time, add --second-payment".into()),
+    };
+    // who asks for a second payment hears all the same what that means, if it is not simply one more
+    if pick.contains_key("second-payment") { if matches!(x.s, State::Away | State::May(_)) { eprintln!("WARNING: {}.", told); } return Ok(ids); }
+    if !input.terminal { return Err(format!("{}. Nothing was sent now. {}", told, todo)); }
+    if input.ask(&format!("WARNING: {}.\nType yes to {}: ", told, if x.s == State::Away && x.next == Some(x.e.number()) { "make a new one" } else { "pay a second time" }), false).trim().eq_ignore_ascii_case("yes") { Ok(ids) } else { Err("no second payment was made. Nothing was sent now.".into()) }
 }
 const NO_SENDER: &str = "(invalid sender)";
 const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
@@ -802,9 +815,16 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
     // payments that were handed over and are in no block for good (`handed.rs`), beside the key that signed them. Before anything else a command that sends hands over what is
     // kept, so that a new transaction does not take the number of one that the node has lost
     let handed = handed::Handed::beside(pick.get("identity").filter(|p| !p.is_empty()).map(PathBuf::from).as_ref().unwrap_or(&keystore_path));
-    let hand_over_kept = |chosen: Option<&str>| -> Outcome<Vec<(handed::Entry, handed::State)>> {
+    let hand_over_kept = |chosen: Option<&str>| -> Outcome<Vec<handed::Seen>> {
         let own = if pick.contains_key("identity") { vec![node_identity()?.address] } else { accounts_of(&read_keystore()?).into_iter().map(String::from).collect() };
         handed.go_on(&node_, net.rules()?, net.name()?.unwrap_or(""), &own.iter().map(|a| a.as_str()).collect::<Vec<_>>(), true, chosen)
+    };
+    // and it does not begin with a node that would give out a number again which is in a block already
+    let hand_over_first = || -> Outcome<Vec<handed::Seen>> {
+        let kept = hand_over_kept(None)?;
+        let from = if pick.contains_key("identity") { node_identity()?.address } else { read_keystore()?["adresler"][no as usize].as_str().unwrap_or("").to_string() };
+        handed::Handed::not_behind(&kept, &from)?;
+        Ok(kept)
     };
     // the same for a command that only shows: whatever is wrong with the file is said, and the command goes on
     let hand_over_and_show = |k: &Value| {
@@ -816,6 +836,8 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
         let r = read_keystore().and_then(|k| handed.go_on(&node_, net.rules()?, net.name()?.unwrap_or(""), &accounts_of(&k), false, None));
         if let Err(e) = r { handed.once(format!("WARNING: {e} The swaps go on without it.")); }
     };
+    // to begin a swap is to send: nothing is locked yet, and no time runs
+    let begin = || hand_over_first().map(|_| ());
     // announces our current epoch mailbox if the network does not have it yet, and gives the keys to read with
     let prepare_mailbox = |t: &[u8], h: &Account| post::open_mailbox(&node_, t, h);
 
@@ -919,19 +941,21 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             blocks.truncate(most);
             let waiting = get_json(&format!("{}/pending", node_)).and_then(|v| v.as_array().cloned()).unwrap_or_default();
             let last_final = get_json(&format!("{}/confirmed", node_)).as_ref().and_then(crate::chain::height_of).unwrap_or(0);
-            let mut l = crate::history::entries(&blocks, &waiting, &addresses, |t| date_text(t)[..10].to_string(), is_name);
-            // payments of this wallet that cannot go any more: in no block, so not among the entries. They stand where they were signed. A kind of its own: no JJ moved
-            for (e, s) in &kept {
-                let handed::State::Closed(h) = s else { continue };
-                let (time, from, amount, other) = e.row();
-                let at = l.iter().position(|x| x.height.is_some() && x.time <= time).unwrap_or(l.len());
-                l.insert(at, crate::history::Entry { height: Some(*h), time, account: addresses.iter().position(|a| *a == from).unwrap_or(0), kind: "did-not-go", amount: Some(amount.unwrap_or(0)), fee: 0, other, blocks: (0, 0) });
+            let l = crate::history::entries(&blocks, &waiting, &addresses, |t| date_text(t)[..10].to_string(), is_name);
+            let mut l: Vec<(crate::history::Entry, Option<&str>)> = l.into_iter().map(|e| (e, None)).collect();
+            // payments of this wallet that cannot go any more, or may not: in no block, so not among the entries. They stand where they were signed. What did not go has a kind of its own: no JJ moved
+            for x in &kept {
+                let (h, state) = match x.s { handed::State::Closed(h) => (h, "did not go"), handed::State::May(h) => (h, "may not go"), _ => continue };
+                let (time, kind, amount, fee, other) = x.e.row();
+                let (kind, amount, fee) = if state == "did not go" { ("did-not-go", amount, 0) } else { (kind, -amount, fee) };
+                let at = l.iter().position(|(y, _)| y.height.is_some() && y.time <= time).unwrap_or(l.len());
+                l.insert(at, (crate::history::Entry { height: Some(h), time, account: addresses.iter().position(|a| *a == x.e.from()).unwrap_or(0), kind, amount: Some(amount), fee, other, blocks: (0, 0) }, Some(state)));
             }
-            for e in l.iter().take(SHOWN) {
+            for (e, state) in l.iter().take(SHOWN) {
                 let when = match e.height { None => "waiting".to_string(), Some(_) if e.kind == "earned" => date_text(e.time)[..10].to_string(), Some(_) => date_text(e.time) };
                 let amount = e.amount.map_or("?".to_string(), |x| format!("{}{} JJ", if x > 0 && e.kind != "did-not-go" { "+" } else { "" }, jj(x)));
                 let detail = if e.kind == "earned" { format!("{} blocks, {} found", e.blocks.0, e.blocks.1) } else if e.other.is_empty() { "-".to_string() } else { e.other.clone() };
-                let state = match e.height { _ if e.kind == "did-not-go" => "did not go", None => "in no block yet", Some(h) if h <= last_final => "final", Some(_) => "not final" };
+                let state = match e.height { _ if state.is_some() => state.unwrap_or(""), None => "in no block yet", Some(h) if h <= last_final => "final", Some(_) => "not final" };
                 println!("{}  {}  {}  {}  fee {} JJ  account {}  {}", when, e.kind, amount, detail, jj(e.fee), e.account, state);
             }
             let from = blocks.last().and_then(crate::chain::height_of).unwrap_or(0);
@@ -942,7 +966,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let amount = remaining.get(2).and_then(|x| units(x, UNIT)).unwrap_or(0);
             if remaining.get(1).is_none() || amount <= 0 { return Err("usage: send <name or jj1... address> <JJ amount> [--account 0]".into()); }
             let recipient = find_address(&remaining[1], &node_)?;
-            let kept = hand_over_kept(None)?;
+            let kept = hand_over_first()?;
             let from = if pick.contains_key("identity") { node_identity()?.address } else { read_keystore()?["adresler"][no as usize].as_str().unwrap_or("").to_string() };
             let known = second_payment(&mut input, &pick, &kept, &from, &recipient, amount)?;
             let h = if pick.contains_key("identity") { node_identity()? } else { unlock(&mut input)?.1 };
@@ -950,13 +974,13 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             // on a network with the fee rule every transfer pays a small fee (it goes to the block's miner); --fee <JJ> pays more, to get ahead when the network is busy
             let fee = network_fee(&mut input, &pick, rules_transfer_fee(rules_r))?;
             let network = net.signs()?;
-            let r = handed.send(&node_, network.unwrap_or(""), &h.address, &known, |seq| transfer_tx_(&h, &recipient, amount, fee, seq, network))?;
+            let r = handed.send(&node_, network.unwrap_or(""), &h.address, &kept, &known, |seq| transfer_tx_(&h, &recipient, amount, fee, seq, network))?;
             if !r["sonuc"].is_null() { return Err(format!("node rejected the transaction: {}", if r["sonuc"] == "balance" { format!("insufficient balance (amount + {} JJ fee needed)", jj(fee)) } else { r["sonuc"].to_string() })); }
             println!("sent: {} JJ -> {}{}  (processed in the next block)", jj(amount), short(&recipient), if fee != 0 { format!("  (fee {} JJ)", jj(fee)) } else { String::new() });
         }
         "raise" => {
             let wanted = match remaining.get(1) { None => None, Some(x) => Some(x.parse::<i64>().map_err(|_| "usage: raise [sequence number] [--fee <JJ>] [--account 0]")?) };
-            hand_over_kept(None)?;
+            hand_over_first()?;
             let h = if pick.contains_key("identity") { node_identity()? } else { unlock(&mut input)?.1 };
             let list = get_json(&format!("{}/pending", node_)).ok_or_else(unreachable_)?;
             let network = net.signs()?;         // one of another network, signed with the same words there, is not signed again here
@@ -981,14 +1005,15 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
         // shows what is kept, or hands one of them over although it is more than a day old. No password: it is signed already
         "send-again" => {
             let kept = hand_over_kept(remaining.get(1).map(|x| x.as_str()))?;
-            let state = |s: &handed::State| match s { handed::State::Waits => "waits at the node".to_string(), handed::State::Block(h) => format!("in block {}, kept until that block stays", h), handed::State::Away => "NOT at the node".into(), handed::State::Unknown => "this node does not show what became of it".into(), handed::State::Closed(h) => format!("DID NOT GO, and cannot go any more: block {} has another transaction of this account with its number", h) };
+            let state = |s: handed::State| match s { handed::State::Waits => "waits at the node".to_string(), handed::State::Block(h) => format!("in block {}, kept until that block stays", h), handed::State::Away => "NOT at the node".into(), handed::State::Unknown => "this node does not show what became of it".into(), handed::State::Closed(h) => format!("DID NOT GO, and cannot go any more: block {} has another transaction of this account with its number", h),
+                handed::State::May(h) => format!("may not go: block {} has another transaction of this account with its number, and can still be left", h), handed::State::Lost => "not known what became of it: its number was used, and this node does not show by what".into() };
             if let Some(id) = remaining.get(1) {
-                let (e, s) = kept.iter().find(|x| x.0.id() == *id).ok_or_else(|| format!("no payment {} is kept for this wallet (send-again without a number shows them). Nothing was sent.", id))?;
-                if let handed::State::Closed(_) = s { return Err(format!("{}: {}. Nothing was sent.", e.what(), state(s))); }
-                if *s == handed::State::Away { return Err("the payment was not taken. It is still kept.".into()); }
+                let (e, s) = kept.iter().find(|x| x.e.id() == *id).map(|x| (&x.e, x.s)).ok_or_else(|| format!("no payment {} is kept for this wallet (send-again without a number shows them). Nothing was sent.", id))?;
+                if let handed::State::Closed(_) | handed::State::May(_) | handed::State::Lost = s { return Err(format!("{}: {}. Nothing was sent.", e.what(), state(s))); }
+                if s == handed::State::Away { return Err("the payment was not taken. It is still kept.".into()); }
                 println!("{}: {}", e.what(), state(s));
             } else {
-                for (e, s) in &kept { println!("{}  {}: {}", e.id(), e.what(), state(s)); }
+                for x in &kept { println!("{}  {}: {}", x.e.id(), x.e.what(), state(x.s)); }
                 if kept.is_empty() { println!("no payment is kept: none was made, or all of them are in blocks that stay"); }
             }
         }
@@ -1073,9 +1098,9 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let usage = "usage: offer-take <address of the maker> [<JJ amount>] [--slot 0] [--account 0]   (what there is: offers)";
             let who = remaining.get(1).ok_or(usage)?;
             let network = net.for_swaps()?;
-            first();
             let maker = find_address(who, &node_)?;
             let v = takes::ask_board(&node_)?;
+            hand_over_first()?;
             let l: Vec<Posted> = v["offers"].as_array().ok_or("the node's answer cannot be read")?.iter().filter_map(|x| Posted::read(x).ok()).filter(|p| p.offer.maker == maker && !p.offer.cancels() && p.offer.network == network && p.offer.until > now_()).collect();
             let slot = match pick.get("slot") { None if l.len() > 1 => return Err(format!("this address has several offers. Say which one: {}", l.iter().map(|p| format!("--slot {} ({} {} JJ for {})", p.offer.slot, if p.offer.sells { "sells" } else { "wants" }, jj(p.offer.jj), p.offer.coin)).collect::<Vec<_>>().join(", "))), None => l.first().map_or(0, |p| p.offer.slot), Some(x) => x.parse().map_err(|_| usage)? };
             let p = l.into_iter().find(|p| p.offer.slot == slot).ok_or("there is no such offer on the board (any more). See what stands there: offers")?;
@@ -1089,7 +1114,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let (t, h) = unlock(&mut input)?;
             if h.address == maker { return Err("this is your own offer.".into()); }
             let keys = swap_run::Keys::from_seed(&t, h);
-            let desk = takes::Desk { keystore: &keystore_path, node_: &node_, net: &net, pick: &pick, seed: &t, no, keys: &keys, first: &first, data: false };
+            let desk = takes::Desk { keystore: &keystore_path, node_: &node_, net: &net, pick: &pick, seed: &t, no, keys: &keys, first: &first, begin: &begin, data: false };
             desk.take(&mut input, p.clone(), amount)?;
             desk.watch(&mut input, true)?;
         }
@@ -1098,7 +1123,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let coin = open_coin(&a.coin)?;
             read_keystore()?;
             net.for_swaps()?;
-            hand_over_kept(None)?;
+            hand_over_first()?;
             let fee = swap_run::fee_now(&NodeAt(&node_), net.signs()?.unwrap_or(""), chosen_fee(&pick)?)?;
             println!("You give:  {} JJ, to {}\nYou pay:   {} JJ network fee\nYou get:   {} {}", jj(a.jj), write_address(&a.buyer).unwrap_or_default(), jj(fee), amount_text(a.other, coin.unit), a.coin);
             if coin.fee > 0 { println!("{}", other_fee(coin)); }
@@ -1136,7 +1161,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             for l in input.lines_.iter_mut().flatten() { zeroize::Zeroize::zeroize(l); }
             let (mut t, h) = unlocked?;
             let keys = swap_run::Keys::from_seed(&t, h);
-            let r = room::run(takes::Desk { keystore: &keystore_path, node_: &node_, net: &net, pick: &pick, seed: &t, no, keys: &keys, first: &first, data: true }, lines);
+            let r = room::run(takes::Desk { keystore: &keystore_path, node_: &node_, net: &net, pick: &pick, seed: &t, no, keys: &keys, first: &first, begin: &begin, data: true }, lines);
             zeroize::Zeroize::zeroize(&mut t);
             drop(keys);
             r?;
@@ -1153,7 +1178,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             }
             let (t, h) = unlock(&mut input)?;
             let keys = swap_run::Keys::from_seed(&t, h);
-            takes::Desk { keystore: &keystore_path, node_: &node_, net: &net, pick: &pick, seed: &t, no, keys: &keys, first: &first, data: false }.watch(&mut input, watch)?;
+            takes::Desk { keystore: &keystore_path, node_: &node_, net: &net, pick: &pick, seed: &t, no, keys: &keys, first: &first, begin: &begin, data: false }.watch(&mut input, watch)?;
         }
         "name-register" => {
             let raw_ = remaining.get(1).map(|x| x.trim().to_lowercase()).unwrap_or_default();
@@ -1163,7 +1188,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             if pick.contains_key("finish") && ["new-deposit", "deposit"].iter().any(|k| pick.contains_key(*k)) { return Err("--finish locks no deposit. Nothing was sent.".into()); }
             read_keystore()?;
             if !is_name(&name_) { return Err("a name has lowercase letters, digits and hyphens; at most 32 characters (example: name-register alice)".into()); }
-            hand_over_kept(None)?;
+            hand_over_first()?;
             let state_of = || get_json(&format!("{}/name/{}", node_, name_)).ok_or_else(unreachable_);
             let before = state_of()?;
             let (t, h) = unlock(&mut input)?;
@@ -1558,14 +1583,14 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                     read_keystore()?;
                     let recipient = find_address(&to, &node_)?;
                     // what is said here of other payments goes to stderr only: the line of the result is given to the site
-                    let kept = hand_over_kept(None)?;
+                    let kept = hand_over_first()?;
                     let known = second_payment(&mut input, &pick, &kept, read_keystore()?["adresler"][no as usize].as_str().unwrap_or(""), &recipient, amount)?;
                     let (_, h) = unlock(&mut input)?;
                     if recipient == h.address { return Err("the recipient is your own account".into()); }
                     let rules_r = net.rules()?;
                     let fee = network_fee(&mut input, &pick, rules_transfer_fee(rules_r))?;
                     let network = net.signs()?;
-                    let r = handed.send(&node_, network.unwrap_or(""), &h.address, &known, |seq| transfer_tx_(&h, &recipient, amount, fee, seq, network))?;
+                    let r = handed.send(&node_, network.unwrap_or(""), &h.address, &kept, &known, |seq| transfer_tx_(&h, &recipient, amount, fee, seq, network))?;
                     if !r["sonuc"].is_null() { return Err(if r["sonuc"] == "balance" { format!("insufficient balance (amount + {} JJ fee needed)", jj(fee)) } else { format!("node rejected the payment: {}", r["sonuc"]) }); }
                     json!({ "tamam": true, "alici": recipient, "aliciJj": write_address(&recipient), "miktar": amount, "ucret": fee })
                 }
@@ -1601,7 +1626,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
         }
         "bond" | "unbond" => {           // finality membership of a node: lock the network's bond for its identity, or ask for it back
             let h = node_identity()?;
-            hand_over_kept(None)?;
+            hand_over_first()?;
             let rules_r = net.rules()?;
             let next = tip_height(&node_)? + 1;
             let b = match crate::bond::BondRules::at(&Config::from_rules(rules_r, 0), next) {
@@ -1637,13 +1662,13 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let rules_r = net.rules()?;
             if rules_r["transferHeight"].as_i64().unwrap_or(0) == 0 { return Err("this network has no name-transfer rule".into()); }
             let recipient = find_address(&remaining[2], &node_)?;
-            hand_over_kept(None)?;
+            let kept = hand_over_first()?;
             let (_, h) = unlock(&mut input)?;
             if owner != h.address { return Err(format!("{}.jj does not belong to this account (account {}); owner: {}", name_, no, short(&owner))); }
             if recipient == h.address { return Err("the name is already on this account".into()); }
             let fee = network_fee(&mut input, &pick, rules_fee(rules_r))?;
             let network = net.signs()?;
-            let r = handed.send(&node_, network.unwrap_or(""), &h.address, &[], |seq| transfer_tx(&h, &name_, &recipient, fee, seq, network))?;
+            let r = handed.send(&node_, network.unwrap_or(""), &h.address, &kept, &[], |seq| transfer_tx(&h, &name_, &recipient, fee, seq, network))?;
             if !r["sonuc"].is_null() { return Err(format!("node rejected it: {}", if r["sonuc"] == "kind" { format!("the name-transfer rule is not active yet (height {})", rules_r["transferHeight"].as_i64().unwrap_or(0)) } else { r["sonuc"].to_string() })); }
             println!("{}.jj transferred -> {}  (fee {} JJ; processed in the next block)", name_, short(&recipient), jj(fee));
         }

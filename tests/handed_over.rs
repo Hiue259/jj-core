@@ -6,6 +6,7 @@
 mod common;
 use common::{node_port, went_well};
 use jj_core::chain::{find_work, full, Chain, Config, MIN_FEE, UNIT};
+use jj_core::deal::{Ask, Deal};
 use jj_core::services::write_address;
 use jj_core::wallet::{account, account_from_seed, name_commit_tx, name_reveal_tx, seed, transfer_tx_, write_keystore, Account};
 use serde_json::{json, Value};
@@ -25,7 +26,9 @@ const DAY: i64 = 86_400_000;
 fn now() -> i64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64 }
 
 /// `holds`: a transaction is neither taken nor answered; `silent`: it is taken, and the answer never comes; `given`: how often one was handed over
-struct World { z: Chain, rules: Value, blocks: Vec<Value>, miner: String, holds: bool, silent: bool, given: usize, asks: Vec<String> }
+struct World { z: Chain, rules: Value, blocks: Vec<Value>, miner: String, holds: bool, silent: bool, given: usize, asks: Vec<String>,
+    /// what `/tx` says instead (nothing is taken); no block shows what is in it; the last final block; what happens before the so-manieth question for a number is answered
+    says: Option<(u16, Value)>, hides: bool, last: i64, then: Option<(usize, Box<dyn FnOnce(&mut World) + Send>)> }
 // the only part of a chain that is not `Send` is the machine of RandomX, and this chain has none
 unsafe impl Send for World {}
 impl World {
@@ -50,16 +53,20 @@ impl World {
     fn mined(&self, a: &Account) -> Vec<(i64, i64, i64)> { self.blocks.iter().flat_map(|b| b["txler"].as_array().unwrap()).filter(|t| t["gon"] == a.address.as_str()).map(three).collect() }
     fn answer(&mut self, path: &str, body: &[u8]) -> Option<Value> {
         self.asks.push(path.into());
+        if path.starts_with("/seq/") { if let Some((n, f)) = self.then.take() { if n > 1 { self.then = Some((n - 1, f)); } else { f(self); } } }
+        let path = path.split('?').next().unwrap();
         let last = |p: &str| path.strip_prefix(p).map(String::from);
         let height = self.z.height_at(&self.z.tip);
         match path {
             "/rules" => return Some(self.rules.clone()),
             "/tip" => return Some(json!({ "yukseklik": height, "tepe": self.z.tip })),
             "/pending" => return Some(json!(self.z.pending.iter().take(500).collect::<Vec<_>>())),
-            "/confirmed" => return Some(json!({ "yukseklik": 0 })),
+            "/offers" => return Some(json!({ "offers": [], "peers": 0, "carrying": 0, "notHeard": 0 })),
+            "/confirmed" => return Some(json!({ "yukseklik": self.last })),
             "/tx" => {
                 self.given += 1;
                 if self.holds { return Some(json!("nothing")); }
+                if self.says.is_some() { return None; }
                 let r = self.z.admit_tx(&serde_json::from_slice::<Value>(body).ok()?["tx"], 500, 64);
                 return Some(if self.silent { json!("nothing") } else { json!({ "sonuc": r }) });
             }
@@ -71,7 +78,7 @@ impl World {
         if last("/names/").is_some() { return Some(json!([])); }
         let mut at = last("/blocks/")?;
         let mut l = Vec::new();
-        while l.len() < 3 { let Some(b) = self.z.block(&at).map(|b| b.into_owned()) else { break }; at = b["onceki"].as_str().unwrap_or("").to_string(); l.push(b); }
+        while l.len() < 3 { let Some(mut b) = self.z.block(&at).map(|b| b.into_owned()) else { break }; if self.hides { b["txler"] = json!([]); } at = b["onceki"].as_str().unwrap_or("").to_string(); l.push(b); }
         (!l.is_empty()).then(|| json!(l))
     }
 }
@@ -87,9 +94,10 @@ fn serve(mut s: TcpStream, w: &Mutex<World>) -> Option<()> {
         let length: usize = head.lines().find_map(|l| l.strip_prefix("Content-Length: ")).and_then(|l| l.parse().ok()).unwrap_or(0);
         if raw.len() >= end + 4 + length { break (head, raw[end + 4..].to_vec()); }
     };
-    let (reply, holds) = { let mut w = w.lock().unwrap(); (w.answer(head.split_whitespace().nth(1)?, &body), w.holds) };
+    let path = head.split_whitespace().nth(1)?;
+    let (reply, holds, says) = { let mut w = w.lock().unwrap(); (w.answer(path, &body), w.holds, w.says.clone().filter(|_| path == "/tx")) };
     if reply == Some(json!("nothing")) { if holds { let _ = s.read(&mut part); } return None; }
-    let (code, reply) = match reply { Some(v) => (200, v.to_string()), None => (404, "{}".into()) };
+    let (code, reply) = match reply { _ if says.is_some() => says.map(|(c, v)| (c, v.to_string())).unwrap(), Some(v) => (200, v.to_string()), None => (404, "{}".into()) };
     s.write_all(format!("HTTP/1.0 {} OK\r\nContent-Length: {}\r\n\r\n{}", code, reply.len(), reply).as_bytes()).ok()
 }
 
@@ -112,7 +120,7 @@ impl Setup {
     fn new() -> Setup {
         let (dir, me) = keystore("w", Some(NET));
         let rules = json!({ "network": NET, "networkSigHeight": 1, "nameCommitHeight": 1, "transferHeight": 1, "feeHeight": 1, "stateDepth": DEPTH });
-        let mut w = World { z: Chain::new_(Config::from_rules(&rules, 1)), rules, blocks: Vec::new(), miner: me[0].address.clone(), holds: false, silent: false, given: 0, asks: Vec::new() };
+        let mut w = World { z: Chain::new_(Config::from_rules(&rules, 1)), rules, blocks: Vec::new(), miner: me[0].address.clone(), holds: false, silent: false, given: 0, asks: Vec::new(), says: None, hides: false, last: 0, then: None };
         w.mine(FUNDED);
         w.miner = account_from_seed([99; 32]).address;
         let (w, l) = (Arc::new(Mutex::new(w)), TcpListener::bind("127.0.0.1:0").unwrap());
@@ -124,6 +132,12 @@ impl Setup {
     // each lets go of the world before the next one is asked
     fn waiting(&self) -> Vec<(i64, i64, i64)> { self.world().waiting(&self.me[0]) }
     fn mined(&self) -> Vec<(i64, i64, i64)> { self.world().mined(&self.me[0]) }
+    /// takes the numbers 0 and 1
+    fn owns_alice(&self) {
+        let (mut w, a, salt) = (self.world(), &self.me[0], "ab".repeat(16));
+        w.give(&name_commit_tx(a, "alice", &salt, 2 * UNIT, MIN_FEE, 0, Some(NET))); w.mine(12);
+        w.give(&name_reveal_tx(a, "alice", &salt, 1, Some(NET))); w.mine(1);
+    }
     fn given(&self) -> usize { self.world().given }
     fn file(&self) -> PathBuf { self.dir.join("handed-over.json") }
     fn kept(&self) -> Vec<Value> { std::fs::read(self.file()).map_or(Vec::new(), |b| serde_json::from_slice::<Value>(&b).unwrap()["payments"].as_array().unwrap().clone()) }
@@ -145,11 +159,13 @@ impl Setup {
         p.stdin.take().unwrap().write_all(json!({ "kalan": ["gateway-job", job, "alice.jj"], "sec": sec, "parola": PASSWORD }).to_string().as_bytes()).unwrap();
         end(p)
     }
-    fn until(&self, what: &str, f: impl Fn() -> bool) { let end = Instant::now() + Duration::from_secs(60); while !f() { assert!(Instant::now() < end, "{what}"); std::thread::sleep(Duration::from_millis(20)); } }
+    fn until(&self, what: &str, mut f: impl FnMut() -> bool) { let end = Instant::now() + Duration::from_secs(60); while !f() { assert!(Instant::now() < end, "{what}"); std::thread::sleep(Duration::from_millis(20)); } }
 }
 fn end(p: Child) -> Out { let o = p.wait_with_output().unwrap(); Out { ok: went_well(o.status), out: String::from_utf8_lossy(&o.stdout).into(), err: String::from_utf8_lossy(&o.stderr).into() } }
 const AGAIN: &str = "handed over again: ";
 const FIVE: (i64, i64, i64) = (0, 5 * UNIT, MIN_FEE);
+const NIM: &str = "NQ7700000000000000000000000000000001";
+fn ask(buyer: &Account) -> Ask { Ask { network: NET.into(), buyer: buyer.address.clone(), jj: 5 * UNIT, coin: "NIM-test".into(), other: 100_000, pays_from: NIM.into(), until: now() + 3_600_000, nonce: "c".repeat(64) } }
 
 struct Node(Child);
 impl Drop for Node { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
@@ -299,12 +315,25 @@ fn a_payment_whose_number_was_used_stays_as_closed_for_a_week() {
     // the other one waits: nothing is known yet, and nothing is handed over
     let given = s.given();
     assert!(s.fine(&["balance"]).err.is_empty() && s.kept().len() == 1);
+    // its block can still be left: said each time, and nobody hears that it is to be sent anew
+    s.world().mine(1);
+    for _ in 0..2 {
+        let o = s.fine(&["history"]);
+        assert!(o.err.starts_with(&format!("MAY NOT GO: the payment of 5,00 JJ to {}, signed ", s.to)) && o.err.contains(&format!("Block {} has another", FUNDED + 1)) && o.err.contains("Do not send it anew before that: both could be paid."), "{}", o.err);
+        assert_eq!(o.out.lines().filter(|l| l.contains("  sent  -5,00 JJ  ") && l.contains(&s.to) && l.ends_with("  may not go")).count(), 1, "{}", o.out);
+    }
+    let id = s.fine(&["send-again"]).out.split(' ').next().unwrap().to_string();
+    for c in [&["send", &s.to, "5"][..], &["send-again", &id]] {
+        let o = s.run(c);
+        assert!(!o.ok && (o.err.contains("ERROR: the same payment may not go: ") && o.err.contains("BOTH can be paid") || c[0] == "send-again" && o.err.contains("may not go: block")), "{}", o.err);
+    }
+    s.world().mine(DEPTH as usize - 1);
+    assert!(s.fine(&["balance"]).err.starts_with("MAY NOT GO: "));
     s.world().mine(1);
     let o = s.fine(&["history"]);
     assert!(o.err.starts_with("DID NOT GO: the payment of 5,00 JJ to ") && o.err.contains(&format!("Block {} ", FUNDED + 1)) && o.err.contains("cannot go any more"), "{}", o.err);
     // one line can be missed: it comes with every command for a day, and the history has it for a week
     assert!(s.fine(&["balance"]).err.starts_with("DID NOT GO: "));
-    let id = s.fine(&["send-again"]).out.split(' ').next().unwrap().to_string();
     let line = |o: &Out| o.out.lines().filter(|l| l.contains("  did-not-go  5,00 JJ  ") && l.contains(&s.to) && l.ends_with("  did not go")).count();
     for (age, said, shown) in [(0, true, 1), (DAY - 60_000, true, 1), (DAY + 60_000, false, 1), (7 * DAY - 60_000, false, 1), (7 * DAY + 60_000, false, 0)] {
         s.change(|e| e["closed"] = json!(now() - age));
@@ -333,10 +362,10 @@ fn a_block_that_is_left_brings_the_payment_back_until_it_is_deep() {
     s.world().mine(1);
     assert!(s.fine(&["balance"]).err.is_empty());
     assert_eq!(s.kept()[0]["block"], FUNDED + 1);
-    // blocks that this program saw are not looked through again and again
+    // whether that block is still there is looked for down to it, and no further
     s.world().asks.clear();
     s.fine(&["balance"]);
-    assert!(!s.world().asks.iter().any(|p| p.starts_with("/blocks/")), "{:?}", s.world().asks);
+    assert_eq!(s.world().asks.iter().filter(|p| p.starts_with("/blocks/")).map(|p| p.split("?most=").nth(1).unwrap().to_string()).collect::<Vec<_>>(), ["1"]);
     // a node that does not have this block yet is behind, and says nothing about it
     s.world().restart(FUNDED);
     let given = s.given();
@@ -377,6 +406,12 @@ fn after_a_day_only_the_user_hands_it_over() {
         s.world().lose_queue();
         assert!(s.fine(&["balance"]).err.starts_with(AGAIN));
     }
+    // a time that was ahead is not fresh when it comes
+    s.world().lose_queue();
+    s.change(|e| e["asked"] = json!(now() + DAY));
+    assert!(s.fine(&["balance"]).err.starts_with("NOT PAID YET") && s.kept()[0]["asked"] == 0);
+    s.change(|e| e["asked"] = json!(now() + 60_000));
+    assert!(s.fine(&["balance"]).err.starts_with(AGAIN), "clocks differ by a minute");
     s.world().lose_queue();
     s.change(|e| e["asked"] = json!(now() - DAY + 600_000));
     assert!(s.fine(&["balance"]).err.starts_with(AGAIN), "not a day yet");
@@ -412,6 +447,17 @@ fn what_the_user_hears_and_what_is_kept_are_the_same() {
     s.world().silent = false;
     assert!(s.fine(&["balance"]).err.is_empty(), "the node has it");
     assert_eq!(s.waiting(), [FIVE]);
+    // what something in between says, or a word of no chain, is no refusal; what the node says before it looks at anything is one
+    for (code, v, kept) in [(502, json!({ "error": "x" }), 2), (502, json!({ "hata": "bad gateway" }), 2), (500, json!({ "sonuc": "balance" }), 2), (200, json!({ "sonuc": "later" }), 2), (200, json!({ "hata": "opening" }), 2), (200, json!({}), 2), (503, json!({ "hata": "opening" }), 1), (403, json!({ "hata": "closed" }), 1), (400, json!({ "hata": "too-large" }), 1), (200, json!({ "sonuc": "queue-full" }), 1)] {
+        s.world().says = Some((code, v.clone()));
+        let before = std::fs::read(s.file()).unwrap();
+        let o = s.run(&["send", &s.to, "8"]);
+        assert!(!o.ok && o.err.contains("ERROR: NOT KNOWN: ") == (kept == 2) && s.kept().len() == kept, "{code} {v}: {}", o.err);
+        // the same when it is handed over again
+        if kept == 2 { let o = s.fine(&["balance"]); assert!(o.err.starts_with(AGAIN) && o.err.contains("no answer that says what became of it"), "{code} {v}: {}", o.err); }
+        std::fs::write(s.file(), before).unwrap();
+    }
+    s.world().says = None;
     // the node has lost it and does not take it now: said, and kept
     s.world().restart(0);
     s.world().mine(1);
@@ -446,9 +492,9 @@ fn a_file_that_cannot_be_read_stops_what_sends_and_is_left_as_it_is() {
     let given = s.given();
     for text in &bad {
         std::fs::write(s.file(), text).unwrap();
-        for c in [&["send", &s.to, "7"][..], &["raise"], &["name-register", "alice"], &["send-again"]] {
+        for c in [&["send", &s.to, "7"][..], &["raise"], &["name-register", "alice"], &["send-again"], &["offer-take", &s.to]] {
             let o = s.run(c);
-            assert!(!o.ok && o.err.contains("handed-over.json cannot be read") && o.err.contains("move it to another folder"), "{c:?} {text}: {}", o.err);
+            assert!(!o.ok && o.err.contains("ERROR: UNREADABLE FILE: ") && o.err.contains("handed-over.json cannot be read") && o.err.contains("move it to another folder"), "{c:?} {text}: {}", o.err);
         }
         assert!(!s.page(json!({})).ok);
         let o = s.fine(&["balance"]);
@@ -466,13 +512,14 @@ fn a_file_that_cannot_be_read_stops_what_sends_and_is_left_as_it_is() {
     assert_eq!(s.given(), given + 1);
 }
 
-/// A swap has an end by the clock: its commands hand over what is kept too, but no file holds them up
+/// An open swap has an end by the clock: its commands hand over what is kept too, but no file holds them up
 #[test]
 fn the_commands_of_a_swap_hand_over_first_and_go_on_without_the_file() {
     let s = Setup::new();
     s.fine(&["send", &s.to, "5"]);
     let good = std::fs::read(s.file()).unwrap();
-    for c in [&["swaps"][..], &["offer-take", &s.to]] {
+    let answer = Deal { ask: ask(&s.me[0]), seller: s.me[1].address.clone(), receives_at: NIM.into(), lock: "a".repeat(64), hash: "b".repeat(64) }.text(&s.me[1]);
+    for c in [&["swaps"][..], &["swap-pay", &answer]] {
         s.world().lose_queue();
         let o = s.run(c);
         assert!(o.err.contains(AGAIN) && s.waiting() == [FIVE], "{c:?}: {}{}", o.out, o.err);
@@ -480,7 +527,7 @@ fn the_commands_of_a_swap_hand_over_first_and_go_on_without_the_file() {
         s.world().asks.clear();
         let o = s.run(c);
         assert!(o.err.contains("WARNING: UNREADABLE FILE: ") && o.err.contains("The swaps go on without it."), "{c:?}: {}{}", o.out, o.err);
-        assert!(s.world().asks.iter().any(|p| p == "/offers"), "{c:?} went on: {}{}", o.out, o.err);
+        assert!(if c[0] == "swaps" { s.world().asks.iter().any(|p| p == "/offers") } else { o.err.contains("does not belong to a request of this wallet") }, "{c:?} went on: {}{}", o.out, o.err);
         std::fs::write(s.file(), &good).unwrap();
     }
     // a command that stays on says what does not change once
@@ -491,18 +538,212 @@ fn the_commands_of_a_swap_hand_over_first_and_go_on_without_the_file() {
     let mut typed = p.stdin.take().unwrap();
     typed.write_all(format!("{PASSWORD}\n").as_bytes()).unwrap();
     s.world().asks.clear();
-    s.until("three rounds", || s.world().asks.iter().filter(|p| p.starts_with("/seq/")).count() >= 3);
+    s.until("two rounds", || s.world().asks.iter().filter(|p| p.starts_with("/seq/")).count() >= 2);
     p.kill().unwrap();
     let o = p.wait_with_output().unwrap();
     assert_eq!(String::from_utf8_lossy(&o.stderr).matches("NOT PAID YET").count(), 1);
 }
 
+/// All other commands that send: what was lost is there again before they take a number
+#[test]
+fn every_command_that_sends_hands_over_first() {
+    let s = Setup::new();
+    s.owns_alice();
+    s.fine(&["send", &s.to, "5"]);
+    let request = ask(&s.me[1]).text(&s.me[1]);
+    for c in [&["swap-lock", &request][..], &["name-register", "carol"], &["name-transfer", "alice", &s.to], &["raise"], &["send", &s.to, "7"], &["offer-take", &s.to]] {
+        s.world().lose_queue();
+        // this one stays until its first step is in a block
+        let o = if c[0] == "name-register" { let mut p = s.start(c); s.until("the first step of the name", || s.waiting().len() == 2); p.kill().unwrap(); end(p) } else { s.run(c) };
+        assert!(o.err.contains(AGAIN) && (s.waiting()[0].0, s.waiting()[0].1) == (2, 5 * UNIT), "{c:?}: {}{}", o.out, o.err);
+        let first: Vec<i64> = s.waiting().iter().map(|x| x.0).collect();
+        assert_eq!(first, (2..2 + first.len() as i64).collect::<Vec<_>>(), "{c:?}");
+        // the next one begins with the first payment alone
+        s.change(|e| e["asked"] = json!(now()));
+        let one = json!({ "payments": s.kept().into_iter().take(1).collect::<Vec<_>>() }).to_string();
+        std::fs::write(s.file(), one).unwrap();
+    }
+}
+/// The identity of a node has its file beside its own key, and `bond` and `unbond` look there
+#[test]
+fn an_identity_keeps_its_payments_beside_its_own_file() {
+    let s = Setup::new();
+    let dir = s.dir.join("node");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("identity.json");
+    let me = account_from_seed(jj_core::services::Identity::from_file(&path).unwrap().seed());
+    { let mut w = s.world(); w.give(&transfer_tx_(&s.me[0], &me.address, 50 * UNIT, MIN_FEE, 0, Some(NET))); w.mine(1); }
+    let id = ["--identity", path.to_str().unwrap(), "--expect-network", NET];
+    s.fine(&[&["send", &s.to, "5"][..], &id].concat());
+    assert!(dir.join("handed-over.json").is_file() && !s.file().exists());
+    for c in [&["send-again"][..], &["bond", "1"], &["unbond"], &["raise"]] {
+        s.world().lose_queue();
+        let o = s.run(&[c, &id].concat());
+        assert!(o.err.contains(AGAIN), "{c:?}: {}{}", o.out, o.err);
+        assert_eq!(s.world().waiting(&me)[0].1, 5 * UNIT, "{c:?}");
+    }
+}
+
+/// What a new payment does to one that has not gone hangs on the numbers. Counted is what is in blocks
+#[test]
+fn both_are_paid_only_if_the_user_was_told_so() {
+    for kept in [true, false] {
+        let s = Setup::new();
+        // number 0: a payment that is older than a day, or something that this wallet does not keep
+        if kept { s.fine(&["send", &s.to, "4"]); } else { s.world().give(&transfer_tx_(&s.me[0], &s.me[1].address, 4 * UNIT, MIN_FEE, 0, Some(NET))); }
+        s.fine(&["send", &s.to, "5"]);
+        s.world().lose_queue();
+        if kept { s.change(|e| if e["txs"][0]["sira"] == 0 { e["asked"] = json!(now() - DAY - 60_000); }); }
+        let given = s.waiting();
+        let o = s.run(&["send", &s.to, "5"]);
+        assert!(!o.ok && o.err.contains("ERROR: you have made the same payment before, and it has not gone: the payment of 5,00 JJ to ") && o.err.contains("The node does not have it now.") && o.err.contains("BOTH can be paid") && !o.err.contains("only one"), "{}", o.err);
+        assert!(if kept { o.err.contains("missing there: the payment of 4,00 JJ to ") && o.err.contains("To hand over the earlier one: send-again ") } else { o.err.contains("one that this wallet does not keep") }, "{}", o.err);
+        assert_eq!((s.waiting(), given), (vec![], vec![]));
+        let again = |s: &Setup| { for _ in 0..3 { s.fine(&["balance"]); s.world().mine(1); } s.mined().iter().filter(|x| x.1 == 5 * UNIT).count() };
+        if kept {
+            let id = o.err.split("the earlier one: send-again ").nth(1).unwrap()[..8].to_string();
+            s.fine(&["send-again", &id]);
+            assert_eq!((again(&s), s.mined().len()), (1, 2), "each is paid once");
+        } else {
+            // two are asked for, that is said, and two are paid
+            let o = s.fine(&["send", &s.to, "5", "--second-payment"]);
+            assert!(o.err.contains("WARNING: you have made the same payment before") && o.err.contains("BOTH can be paid"), "{}", o.err);
+            assert_eq!((again(&s), s.mined().len()), (2, 2));
+        }
+    }
+    // its number is the next one: the new payment takes it, whatever else happens, and one is paid
+    let s = Setup::new();
+    s.fine(&["send", &s.to, "5"]);
+    s.world().lose_queue();
+    s.change(|e| e["asked"] = json!(now() - DAY - 60_000));
+    let o = s.fine(&["send", &s.to, "5", "--second-payment"]);
+    assert!(o.err.contains("only one of the two can be paid"), "{}", o.err);
+    s.world().mine(1);
+    s.fine(&["balance"]);
+    assert_eq!((s.mined(), s.waiting()), (vec![FIVE], vec![]));
+}
+/// The node gives no word about a second one, so its next number is not known: nothing is said about which of two could be paid
+#[test]
+fn without_the_number_nothing_is_said_about_two_payments() {
+    let s = Setup::new();
+    s.fine(&["send", &s.to, "5"]);
+    s.fine(&["send", &s.to, "4"]);
+    s.world().lose_queue();
+    s.change(|e| if e["txs"][0]["sira"] == 0 { e["asked"] = json!(now() - DAY - 60_000); });
+    s.world().says = Some((502, json!({})));
+    let o = s.run(&["send", &s.to, "5"]);
+    assert!(!o.ok && o.err.contains("ERROR: the same payment waits already: ") && o.err.contains("This node does not say now what became of it") && !o.err.contains("can be paid"), "{}", o.err);
+    let (o, kept) = (s.run(&["send", &s.to, "5", "--second-payment"]), s.kept().len());
+    assert!(!o.ok && o.err.contains("the node's answer changed") && kept == 2, "{}", o.err);
+}
+/// What was said before the yes has to hold under the lock too
+#[test]
+fn nothing_is_signed_if_the_numbers_have_changed_since_the_user_was_told() {
+    let changed = "ERROR: the node's answer changed while this command ran: look again. Nothing was sent.";
+    let old = |s: &Setup| s.change(|e| e["asked"] = json!(now() - DAY - 60_000));
+    // the payment comes to the node from somebody else, or another transaction takes its number
+    for other in [false, true] {
+        let s = Setup::new();
+        s.fine(&["send", &s.to, "5"]);
+        let mut t = s.world().z.pending[0].clone();
+        if other { t = transfer_tx_(&s.me[0], &s.me[1].address, UNIT, MIN_FEE, 0, Some(NET)); }
+        s.world().lose_queue();
+        old(&s);
+        let file = s.kept();
+        s.world().then = Some((2, Box::new(move |w| w.give(&t))));
+        let o = s.run(&["send", &s.to, "5", "--second-payment"]);
+        assert!(!o.ok && o.err.contains(changed), "{}", o.err);
+        assert_eq!((s.waiting().len(), s.kept()), (1, file));
+    }
+    // the node loses what it had: another payment, of which nobody was told that it is missing
+    for c in ["send", "raise"] {
+        let s = Setup::new();
+        s.fine(&["send", &s.to, "5"]);
+        s.world().then = Some((2, Box::new(|w| w.lose_queue())));
+        let o = if c == "send" { s.run(&["send", &s.to, "7"]) } else { s.run(&["raise"]) };
+        assert!(!o.ok && o.err.contains(changed) && s.waiting().is_empty(), "{c}: {}", o.err);
+        assert_eq!((s.kept().len(), s.kept()[0]["txs"].as_array().unwrap().len()), (1, 1));
+    }
+}
+#[test]
+fn a_node_that_is_behind_gives_out_no_number() {
+    let s = Setup::new();
+    s.fine(&["send", &s.to, "5"]);
+    s.world().mine(1);
+    s.fine(&["balance"]);
+    let blocks = s.world().blocks.clone();
+    let line = format!("ERROR: this node is behind: it does not have block {} yet, in which a payment of this wallet was seen. Nothing was sent.", FUNDED + 1);
+    let given = s.given();
+    for during in [false, true] {
+        for c in [&["send", &s.to, "5"][..], &["send", &s.to, "7"], &["name-register", "alice"]] {
+            if during { if c[0] != "send" { continue; } let mut w = s.world(); w.blocks = blocks.clone(); w.restart(FUNDED + 1); w.then = Some((2, Box::new(|w| w.restart(FUNDED)))); } else { s.world().restart(FUNDED); }
+            // a name that was begun would wait for its block
+            let mut p = s.start(c);
+            s.until("an end", || s.given() > given || p.try_wait().unwrap().is_some());
+            let _ = p.kill();
+            let o = end(p);
+            assert!(!o.ok && o.err.contains(&line), "{during} {c:?}: {}{}", o.out, o.err);
+            assert_eq!((s.given(), s.kept().len()), (given, 1));
+        }
+    }
+}
+/// The block with the other transaction is left again: the payment is what it was before
+#[test]
+fn what_may_not_go_goes_if_that_block_is_left() {
+    let s = Setup::new();
+    s.fine(&["send", &s.to, "5"]);
+    s.world().mine(1);
+    s.fine(&["balance"]);
+    // the block with the payment is left for one with another transaction: that is seen at once, and not when it is deep
+    { let mut w = s.world(); w.restart(FUNDED); w.give(&transfer_tx_(&s.me[0], &s.me[1].address, 3 * UNIT, MIN_FEE, 0, Some(NET))); w.mine(2); }
+    assert!(s.fine(&["balance"]).err.starts_with(&format!("MAY NOT GO: the payment of 5,00 JJ to {}, signed ", s.to)));
+    assert_eq!((&s.kept()[0]["block"], &s.kept()[0]["other"]), (&json!(FUNDED + 1), &json!(true)));
+    { let mut w = s.world(); w.restart(FUNDED); w.mine(3); }
+    assert!(s.fine(&["balance"]).err.starts_with(AGAIN));
+    assert_eq!(s.waiting(), [FIVE]);
+    s.world().mine(1);
+    assert!(s.fine(&["balance"]).err.is_empty() && s.kept()[0]["block"] == FUNDED + 4 && s.kept()[0].get("other").is_none());
+    // final is as good as deep
+    s.world().last = FUNDED as i64 + 4;
+    s.fine(&["balance"]);
+    assert!(s.kept().is_empty() && s.mined() == [FIVE]);
+}
+/// Its number was used, and no block shows by what
+#[test]
+fn what_nobody_can_find_ends_with_a_line_of_its_own() {
+    let s = Setup::new();
+    s.fine(&["send", &s.to, "5"]);
+    { let mut w = s.world(); w.mine(1); w.hides = true; }
+    let given = s.given();
+    for age in [0, DAY - 60_000, DAY + 60_000, 7 * DAY + 60_000] {
+        if age > 0 { s.change(|e| e["closed"] = json!(now() - age)); }
+        let o = s.fine(&["history"]);
+        assert_eq!((o.err.starts_with("NOT KNOWN WHAT BECAME OF: the payment of 5,00 JJ to "), s.kept().len()), (age < DAY, usize::from(age < 7 * DAY)), "{age}: {}", o.err);
+        assert!(!o.out.contains("not-go") && !o.out.contains("not go"), "{}", o.out);
+        if age == 0 { assert!(s.kept()[0]["closed"].is_i64(), "it is not looked for again"); assert!(s.fine(&["send-again"]).out.contains(": not known what became of it")); }
+    }
+    assert_eq!(s.given(), given);
+}
+#[test]
+fn a_file_that_another_run_uses_is_said() {
+    let s = Setup::new();
+    s.fine(&["send", &s.to, "5"]);
+    s.world().lose_queue();
+    let lock = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(s.dir.join("handed-over.lock")).unwrap();
+    lock.lock().unwrap();
+    for c in ["balance", "history", "swaps"] {
+        let o = s.fine(&[c]);
+        assert_eq!(o.err.matches("note: another run of this wallet is using the file of kept payments").count(), 1, "{c}: {}", o.err);
+    }
+    assert!(s.waiting().is_empty());
+    lock.unlock().unwrap();
+    assert!(s.fine(&["balance"]).err.starts_with(AGAIN));
+}
+
 #[test]
 fn a_name_that_is_given_away_is_kept_too() {
     let s = Setup::new();
-    { let (mut w, a, salt) = (s.world(), &s.me[0], "ab".repeat(16));
-      w.give(&name_commit_tx(a, "alice", &salt, 2 * UNIT, MIN_FEE, 0, Some(NET))); w.mine(12);
-      w.give(&name_reveal_tx(a, "alice", &salt, 1, Some(NET))); w.mine(1); }
+    s.owns_alice();
     s.fine(&["name-transfer", "alice", &s.to]);
     s.world().lose_queue();
     let o = s.fine(&["balance"]);
