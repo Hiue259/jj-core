@@ -267,7 +267,7 @@ jobs:
   update:
     needs: file
     runs-on: windows-2022
-    timeout-minutes: 75 # each of the two trials stops itself after 33
+    timeout-minutes: 75 # the build of the older file, the update, which stops itself after 33, and the 25 of the step after it
     env:
       # the first version on main whose window a user could work with; there is no published release to take. It is built here in every run, out of the history, from a commit
       # named by its full hash, and is not kept: so there is no older file to trust
@@ -318,6 +318,7 @@ jobs:
       # on a computer of its own it would wait for one; what it needs is here. Also when the update was red: the two have nothing to do with each other
       - name: The picture and its node are ended at once
         if: ${{ !cancelled() }}
+        timeout-minutes: 25 # the trial stops itself after 20
         shell: bash
         env:
           PYTHONUTF8: "1"

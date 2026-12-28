@@ -1,22 +1,25 @@
 """hard_end_trials.py <jjnet.exe> --mouse --language tr|en: the picture, its own node and whatever they have started are ended in the same moment, without being asked, and opened again.
 
 What it proves, with the finished file, the mouse, and a second node as the only other one of a throwaway network:
-- ended four times while it mines, at any moment: every block that the node had told of is on the disk; opened again by a double-click it asks nothing, has the same chain at its first answer,
-  goes on mining for the same address, and has the same blocks as the other node in the end;
+- ended four times while it mines, at any moment: every block that the node had told of is on the disk; opened again by a double-click it asks nothing, reads at least those blocks from the
+  disk and drops none, has the same chain, goes on mining for the same address, and has the same blocks as the other node in the end;
 - ended when a payment has left and is in no block yet: the other node still has it, it comes back from there, and it is paid once;
-- the same when no other node has it: it is gone, nothing has left the wallet, and it can be paid again. If the first one turns up after all, as from a node that had kept it, only one is paid;
+- the same when no other node has it: either it is gone (the known fault below), nothing has left the wallet, and another one can be paid; if the first one turns up after that one was sent, as
+  from a node that had kept it, it is not taken. Or the wallet hands it over again: then it is shown as waiting meanwhile, and paid once;
 - ended right after the block with the payment: it stays paid, once. The wallet file is the same to the byte after all of it, and the same password opens it.
 What it does not prove:
 - a power cut: here Windows goes on and writes what the programs had handed to it. What is lost then, and a line that is cut off in the middle, is tried by tests/recovery.rs and
   tests/chain_file.rs on the files alone;
-- an end in the middle of a purchase of a name, of a swap, or of a write: whether one of the four ends falls into a write is chance;
+- an end in the middle of a write: one line in a second takes far less than a thousandth of it, so the four ends practically never meet one. tests/chain_file.rs and tests/recovery.rs carry that;
+- an end in the middle of a purchase of a name, or of a swap;
+- that a lost payment which turns up BEFORE another one is sent keeps that one from being paid: it does not. The second then gets the next number, and both are paid, as two payments are;
 - finality votes, and a network of more than two nodes;
 - that the user is told about a payment that is gone. A known fault of the program, printed here and not red. Seen on 27.12.2026 with the commands, on cd1852b, the other node switched off:
   `jjnet send <address> 1` said "sent: 1,00 JJ -> jj1...  (fee 0,001 JJ)  (processed in the next block)";
   `jjnet history` then began with "waiting  sent  -1,00 JJ  jj1...  fee 0,001 JJ  account 0  in no block yet";
   35 seconds after the hard end and the new start that line was missing, nothing stood in its place, and the node had no payment waiting. No money had left the wallet.
   The same `send` of the same amount again went through and was paid once: it was the very same transaction, so the two could not both have been paid. Here the second one has another amount.
-  When the program is mended, nobody_has_it() has to ask for this instead: after the new start the payment is still shown, as waiting or as handed over again, and it is paid once.
+  nobody_has_it() holds with it and with its mend, in which the wallet keeps what it has sent and hands it over again. When the mend is in main, lost() goes out, and what is lost is red.
 Like picture_trials.py, whose hands and eyes it uses, it runs only on a computer that GitHub lends for one job. Exit code 0: all of it went well.
 """
 import ctypes
@@ -24,6 +27,7 @@ import ctypes.wintypes as w
 import json
 import os
 import random
+import re
 import sys
 import threading
 import time
@@ -117,10 +121,19 @@ class HardEnd:
         assert c.kernel.TerminateJobObject(p.job, 1), ctypes.get_last_error()
         c.said(p.ended(10000) == 1 and t.wait(lambda: not self.node.status(), 10) and bool(self.peer.status() or self.peer.p.poll() is not None), 'the picture and its node are ended', f'{p.ended()} {self.node.status()}')
 
-    def opens(self):
-        """a double-click. Its node starts with it, and nothing is asked: (the picture, the first answer of the node)"""
+    def said(self):
+        """what the node has written so far. It goes on in the same file after a new start"""
+        f = self.node.folder / 'dugum.txt'
+        return f.read_text(encoding='utf-8', errors='replace') if f.exists() else ''
+
+    def opens(self, height=1):
+        """a double-click. Its node starts with it, and nothing is asked: (the picture, the first answer of the node). height: what it had told of before"""
+        before = len(self.said())
         p = double_click()
         first = t.step(p, 'its own node runs', self.node.status, 90)
+        ready = t.step(p, 'it says how high the chain is that it has read from the disk', lambda: re.findall(r' ready .* height=(\d+) ', self.said()[before:]))
+        odd = [x for x in self.said()[before:].splitlines() if 'stored blocks are not used' in x or 'cannot read back' in x]
+        c.said(int(ready[-1]) >= height and not odd, f'at least block {height}, and none of its blocks was dropped', f'{ready} {odd}')
         time.sleep(16)  # it reads the list of its nodes every twelve seconds: a question about the folder would have come by then
         there = [x for x in c.windows(p.pid) if x != c.main and (x.startswith('JJ') or x == t.DIALOG)]
         c.said(not there, 'it asks nothing', f'{there}: {t.inside(p)}')
@@ -154,7 +167,7 @@ class HardEnd:
             told = self.node.status()
             self.ends(p)
             c.said(told['tepe'].encode() in (self.node.folder / 'zincir.jsonl').read_bytes(), f'end {n}, at block {told["yukseklik"]}: the last block that it had told of is on the disk', told['tepe'])
-            p, first = self.opens()
+            p, first = self.opens(told['yukseklik'])
             c.said(first['yukseklik'] >= told['yukseklik'] and self.node.at(told['yukseklik']) == told['tepe'], 'it goes on from its chain', f'{told} {first}')
             t.step(p, 'and mines again, for the same address', lambda: (x := self.node.status()).get('mining') is True and x.get('odul') == t.raw[self.mine], 60)
         self.node.mines(True, self.miner)  # from here on only the payments move the money of the wallet
@@ -184,23 +197,39 @@ class HardEnd:
         p, had, before = self.p, (self.money(self.mine), self.money(self.other)), len(self.history())
         self.sends(p, 1)
         first = t.step(p, 'the payment waits', self.waits, 60)[0]
-        print(f'    the wallet about its payments before the end: {self.history()}', flush=True)
+        c.said(len(h := self.history()) == before + 1 and h[0] == 'waiting', 'and the wallet says so', f'{h}')
+        height = self.node.height()
         self.ends(p)
-        p, _ = self.opens()
-        c.said(not self.waits() and (self.money(self.mine), self.money(self.other)) == had and len(self.history()) == before, 'it is gone, and nothing has left the wallet', f'{self.waits()} {self.history()}')
-        print(f'    and after the new start: {self.history()}. KNOWN FAULT: the payment is not named any more, although it was said to be sent', flush=True)
-        amount = self.sends(p, 2)
-        t.step(p, 'it is paid again, with another amount', lambda: len(self.waits()) == 1, 60)
-        self.turns_up(first, 'the first one turns up beside it')
-        self.node.mines(True, self.miner)
-        t.by_block(p, self.node, 'the second one is paid', lambda: self.money(self.other) == had[1] + amount)
-        self.turns_up(first, 'the first one turns up after that')
-        self.stays(had, amount, amount + FEE)
+        p, _ = self.opens(height)
+        h, w = self.history(), self.waits()  # in this order: the wallet looks, and hands over what the node does not have
+        c.said((self.money(self.mine), self.money(self.other)) == had, 'nothing has left the wallet', f'{had}')
+        if w or len(h) != before:
+            self.handed_over(p, had, first, before, h, w)
+        else:
+            self.lost(p, had, first)
         self.p = p
 
-    def turns_up(self, tx, what):
+    def handed_over(self, p, had, first, before, h, w):
+        c.said(w == [first] and len(h) == before + 1 and h[0] == 'waiting', 'the wallet has handed the payment over again: the very same one, and it is shown as waiting', f'{w} {h}')
+        self.node.mines(True, self.miner)
+        t.by_block(p, self.node, 'it is paid', lambda: self.money(self.other) == had[1] + JJ + JJ // 2)
+        self.turns_up(first, 'the same one once more, after its block', 'seq')
+        self.stays(had, JJ + JJ // 2, JJ + JJ // 2 + FEE)
+
+    def lost(self, p, had, first):
+        print('    KNOWN FAULT: the payment is gone and not named any more, although it was said to be sent', flush=True)
+        amount = self.sends(p, 2)
+        t.step(p, 'it is paid again, with another amount', lambda: len(self.waits()) == 1, 60)
+        self.turns_up(first, 'the first one turns up beside it', 'replace-terms')
+        self.node.mines(True, self.miner)
+        t.by_block(p, self.node, 'the second one is paid', lambda: self.money(self.other) == had[1] + amount)
+        self.turns_up(first, 'the first one turns up after that', 'seq')
+        self.stays(had, amount, amount + FEE)
+        t.leave(p, c.windows(p.pid)[t.ROOM])  # this picture goes on, and an open room takes its place
+
+    def turns_up(self, tx, what, why):
         answer = t.ask(self.node.port, '/tx', {'tx': tx})
-        c.said(isinstance(answer.get('sonuc'), str) and tx not in self.waits(), f'{what}: it is not taken', f'{answer}')
+        c.said(answer.get('sonuc') == why and tx not in self.waits(), f'{what}: it is not taken, "{why}"', f'{answer}')
 
     def right_after_its_block(self):
         """the node starts to mine, for somebody else, when the payment waits: so its block is the next one, and not one that came while the window was still used"""
@@ -209,14 +238,21 @@ class HardEnd:
         amount = self.sends(p, 3)
         t.step(p, 'the payment waits', self.waits, 60)
         c.said(self.money(self.other) == had[1], 'it is not paid yet')
-        t.ask(self.node.port, '/mine', {'anahtar': (self.node.folder / 'kapi-anahtari.txt').read_text().strip(), 'on': True})  # not mines(): that looks first, and blocks come meanwhile
+        for _ in range(3):  # not mines(): that looks first, and blocks come meanwhile
+            answer = t.ask(self.node.port, '/mine', {'anahtar': (self.node.folder / 'kapi-anahtari.txt').read_text().strip(), 'on': True})
+            if answer.get('mining') is True:
+                break
+            print(f'    the node did not say that it mines: {answer}', flush=True)
         end = time.time() + 90
         while self.node.has(self.other) != had[1] + amount and time.time() < end:  # no waiting between the looks: the end comes as soon as it is paid
             pass
+        if self.node.has(self.other) != had[1] + amount:
+            c.said(False, 'the payment is in a block', f'{self.node.status()}')
+            raise t.Red
         at = self.node.height()
         self.ends(p)
         print(f'    ended at block {at}', flush=True)
-        p, _ = self.opens()
+        p, _ = self.opens(at)
         c.said((self.money(self.other) - had[1], had[0] - self.money(self.mine)) == (amount, amount + FEE), 'it is still paid', f'{had} {self.money(self.mine)} {self.money(self.other)}')
         t.step(p, 'the node mines again', lambda: self.node.status().get('mining') is True, 60)
         self.stays(had, amount, amount + FEE)
@@ -230,7 +266,7 @@ class HardEnd:
 
 
 def all_trials():
-    threading.Thread(target=t.watch, daemon=True).start()
+    threading.Thread(target=t.watch, args=(20,), daemon=True).start()  # its step has 25
 
     def wallet(who, keystore):
         words = t.work / f'{who}.txt'
@@ -256,7 +292,7 @@ def all_trials():
                 break
         c.said(KEYSTORE.read_bytes() == wallet_file, 'the wallet file is the same to the byte')
         cut = [y for y in (x.node.folder / 'dugum.txt').read_text(encoding='utf-8', errors='replace').splitlines() if 'was not whole' in y]
-        print(f'    lines that an end had cut off, as the node said it: {len(cut)} {cut[:3]}', flush=True)
+        print(f'    lines that an end had cut off, as the node said it: {len(cut)} {cut[:3]}. None is no proof: an end practically never meets a write', flush=True)
     finally:
         t.close_all()
         x.peer.stop()
@@ -266,9 +302,9 @@ if __name__ == '__main__':
     begun = time.time()
     print('This shows: the picture and its node are ended without being asked, while mining and around a payment, and the wallet, the chain and the payments are right after a new start. It does not show:\n'
           '- a power cut: Windows goes on here and writes what it was given (the files alone: tests/recovery.rs, tests/chain_file.rs);\n'
-          '- an end in the middle of a purchase, of a swap or, except by chance, of a write;\n'
+          '- an end in the middle of a write, which these practically never meet (tests/chain_file.rs, tests/recovery.rs), of a purchase or of a swap;\n'
           '- finality votes, and more than two nodes;\n'
-          '- that the window tells its user about a payment that is gone. It does not.', flush=True)
+          '- that the window tells its user about a payment that is gone.', flush=True)
     try:
         t.trial('all', all_trials)
         t.trial('what was logged', t.nothing_swallowed)
