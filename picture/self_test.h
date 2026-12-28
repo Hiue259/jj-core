@@ -8,18 +8,21 @@ struct IzYeri {
 struct Iz { // a part of a text that stands nowhere else, as Windows writes it and as UTF-8. Its letters are of a script that the program does not use: a few of them are enough
   std::vector<BYTE> genis, dar;
 };
+static const char* denemeAdim = ""; // what a trial does just now that could end the program: said if it does (denemeCoktu)
 static std::string izBul(const Iz& iz) {
   std::vector<IzYeri> parca;
   parca.reserve(1 << 18);
   HANDLE yigin[256];
   const DWORD adet = std::min<DWORD>(GetProcessHeaps(256, yigin), 256);
   for (DWORD i = 0; i < adet; i++) {
+    denemeAdim = "walks through a heap";
     HeapLock(yigin[i]);
     PROCESS_HEAP_ENTRY e{};
     while (HeapWalk(yigin[i], &e))
       if (!(e.wFlags & (PROCESS_HEAP_REGION | PROCESS_HEAP_UNCOMMITTED_RANGE)) && parca.size() < parca.capacity()) parca.push_back({(const BYTE*)e.lpData, e.cbData, e.wFlags & PROCESS_HEAP_ENTRY_BUSY ? "in use" : "freed"});
     HeapUnlock(yigin[i]);
   }
+  denemeAdim = "looks through the memory";
   std::sort(parca.begin(), parca.end(), [](const IzYeri& a, const IzYeri& b) { return a.p < b.p; });
   auto alan = [&](const BYTE* a) { // of a field of Windows
     for (const HWND h : {ozAlan[0], ozAlan[1], ozAlan[2], ozCikti}) {
@@ -77,6 +80,7 @@ static std::string izBul(const Iz& iz) {
   }
   SecureZeroMemory(t, K + 4096);
   VirtualFree(t, 0, MEM_RELEASE);
+  denemeAdim = "";
   std::string s;
   for (const auto& b : bulunan) s += (s.empty() ? "" : "; ") + b.first + (b.second > 1 ? " x" + std::to_string(b.second) : "");
   return s;
@@ -1032,12 +1036,34 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
     bak("the heading of the messages gives way to the words beside it", kisa.size() < uzun.size() && odaListeBasligi(g, f, uzun, gen + 1) == uzun && odaListeBasligi(g, f, uzun, gen - 1) == kisa && odaListeBasligi(g, f, kisa, 1) == kisa);
   }
 }
+static FILE* denemeDosya = nullptr;
+static LONG WINAPI denemeCoktu(EXCEPTION_POINTERS* e) { // a crash is said in the file of the trial, with its place: a runner keeps nothing else of it
+  auto yer = [](const void* p) {
+    HMODULE m = nullptr;
+    char ad[MAX_PATH] = "?";
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)p, &m)) GetModuleFileNameA(m, ad, MAX_PATH);
+    const char* const s = strrchr(ad, '\\');
+    fprintf(denemeDosya, " %s+%llx", s ? s + 1 : ad, (unsigned long long)((const BYTE*)p - (const BYTE*)m));
+  };
+  const EXCEPTION_RECORD& r = *e->ExceptionRecord;
+  fprintf(denemeDosya, "BAD: the program crashed, %08lx, kind %llu, thread %s, while it %s, at", r.ExceptionCode, r.NumberParameters ? (unsigned long long)r.ExceptionInformation[0] : 0ULL,
+          GetWindowThreadProcessId(ozAna, nullptr) == GetCurrentThreadId() ? "of the windows" : "another", *denemeAdim ? denemeAdim : "tried something else");
+  yer(r.ExceptionAddress);
+  fputs(", called from", denemeDosya);
+  void* d[40];
+  for (USHORT i = 0, n = RtlCaptureStackBackTrace(0, 40, d, nullptr); i < n; i++) yer(d[i]);
+  fputs("\n", denemeDosya);
+  fflush(denemeDosya);
+  return EXCEPTION_CONTINUE_SEARCH;
+}
 static int kendiniDene(const std::wstring& yol) {
   if (agKlasor.empty()) return 4; // it writes and deletes settings
   if (GetEnvironmentVariableW(L"JJ_SELF_TRIAL", nullptr, 0)) return 5; // started by a trial that has lost its guard (agGec)
   SetEnvironmentVariableW(L"JJ_SELF_TRIAL", L"1");
   FILE* f = _wfopen(yol.c_str(), L"wb");
   if (!f) return 2;
+  denemeDosya = f;
+  SetUnhandledExceptionFilter(denemeCoktu);
   int kotu = 0;
   denemeKendi = true;
   const ULONGLONG basladi = GetTickCount64();
