@@ -1921,7 +1921,9 @@ static bool hareketSatiri(const std::vector<std::wstring>& p, OdaSatir& r) {
       }
       if (p[5].rfind(L"account ", 0) == 0) r.orta += L"   \u00B7   " + hesapAdi(_wtoi(p[5].c_str() + 8)); // before the fee: the end is cut where the screen is small
       if (p[4].rfind(L"fee ", 0) == 0 && p[4] != L"fee 0,00 JJ") r.orta += D(L"   \u00B7   ağ ücreti ") + rakam(bastanKes(p[4], 4));
-      r.konu = p[6] == L"final" ? D(L"kesinleşti") : p[6] == L"not final" ? D(L"henüz kesin değil") : D(L"blok bekliyor");
+      const bool gitmedi = p[6].rfind(L"did not go", 0) == 0; // kept in the list for a week (handed.rs)
+      r.soluk |= gitmedi;
+      r.konu = gitmedi ? D(L"gitmedi, artık gidemez") : p[6] == L"final" ? D(L"kesinleşti") : p[6] == L"not final" ? D(L"henüz kesin değil") : D(L"blok bekliyor");
       return true;
     }
   return false;
@@ -2013,7 +2015,7 @@ static void odaListeKur(const std::string& komut, const std::string& c, const Ka
       if (hareketSatiri(p, r)) odaSatirlar.push_back(r);
       else if (l.rfind(L"blocks ", 0) == 0) {
         if (odaSatirlar.empty()) kalan += D(L"Okunan bloklarda bu cüzdanın bir hareketi yok.\r\n");
-      } else if (l.rfind(L"HATA: ", 0) == 0) kalan += l + L"\r\n";
+      } else if (l.rfind(L"HATA: ", 0) == 0 || (p.size() == 1 && l.rfind(L"older ones: ", 0))) kalan += l + L"\r\n"; // what is said of a payment that waits
       continue;
     }
     if (komut == "names" && p.size() >= 2 && p[0].size() > 3 && p[0].compare(p[0].size() - 3, 3, L".jj") == 0) {
@@ -2305,7 +2307,14 @@ static void odaSonuc(const std::string& komut, const std::string& c, DWORD kod, 
         else odaKalanVer(renk, bu);
         return;
       }
+      std::wstring gitmeyen; // the sending can have ended before it was known: it stays below the result
+      for (size_t a = 0; a < odaDurumYazi.size();) {
+        const size_t j = std::min(odaDurumYazi.find(L'\n', a), odaDurumYazi.size());
+        if (!odaDurumYazi.compare(a, wcslen(D(L"Gitmedi: ")), D(L"Gitmedi: "))) satirKat(gitmeyen, odaDurumYazi.substr(a, j - a - (j > a && odaDurumYazi[j - 1] == L'\r')));
+        a = j + 1;
+      }
       odaDurumYazi = odaSonucSoz; // with those that came meanwhile
+      satirKat(odaDurumYazi, gitmeyen);
     }
     odaGorulmedi = !odaOnde();
     if (!odaGorulmedi) haberGeri(HB_SONUC, ozRenk);
