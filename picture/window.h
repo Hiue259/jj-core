@@ -542,6 +542,7 @@ static HMENU menuKur() {
   return m;
 }
 static void menuAc(bool simge) { // simge: opened at the icon next to the clock, otherwise on the picture
+  kayit("menu acildi: %s", simge ? D("simgede") : D("resimde")); // first of all: a click that brings no menu and not this line has not reached the program
   POINT p{merkezX, merkezY};
   GetCursorPos(&p);
 #ifdef JJ_DENETIM
