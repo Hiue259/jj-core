@@ -1,0 +1,463 @@
+// Payments that a node was given and lost: `handed-over.json` next to the keystore (src/wallet_cli/handed.rs).
+// Run: cargo test --release --test handed_over
+//
+// The real program runs against a real chain (jj_core::chain::Chain) behind a small node of our own: its queue can be lost, its last blocks can be left for
+// others, and it can take a payment without an answer. The first trial runs against a real node that is killed.
+mod common;
+use common::{node_port, went_well};
+use jj_core::chain::{find_work, full, Chain, Config, MIN_FEE, UNIT};
+use jj_core::services::write_address;
+use jj_core::wallet::{account, account_from_seed, name_commit_tx, name_reveal_tx, seed, transfer_tx_, write_keystore, Account};
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const PASSWORD: &str = "throwaway password";
+const NET: &str = "handed-test-1";
+const DEPTH: i64 = 5;
+const FUNDED: usize = 20;
+const DAY: i64 = 86_400_000;
+fn now() -> i64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64 }
+
+/// `holds`: a transaction is neither taken nor answered; `silent`: it is taken, and the answer never comes; `given`: how often one was handed over
+struct World { z: Chain, rules: Value, blocks: Vec<Value>, miner: String, holds: bool, silent: bool, given: usize, asks: Vec<String> }
+// the only part of a chain that is not `Send` is the machine of RandomX, and this chain has none
+unsafe impl Send for World {}
+impl World {
+    fn mine(&mut self, n: usize) {
+        for _ in 0..n {
+            let (mut b, _) = self.z.candidate(&self.miner, 200, now());
+            find_work(&mut b, None, self.z.config.difficulty, 0, u64::MAX).expect("pow");
+            self.z.add_block(&b, i64::MAX).expect("the block is accepted");
+            self.blocks.push(b);
+        }
+    }
+    /// the node starts again with so many of its blocks: what waited is gone
+    fn restart(&mut self, blocks: usize) {
+        self.z = Chain::new_(Config::from_rules(&self.rules, 1));
+        self.blocks.truncate(blocks);
+        for b in &self.blocks { self.z.add_block(b, i64::MAX).unwrap(); }
+    }
+    fn lose_queue(&mut self) { self.restart(self.blocks.len()); assert!(self.z.pending.is_empty()); }
+    fn give(&mut self, t: &Value) { assert_eq!(self.z.admit_tx(t, 500, 64), None, "{t}"); }
+    /// (number, amount, fee) of what this account has waiting
+    fn waiting(&self, a: &Account) -> Vec<(i64, i64, i64)> { self.z.pending.iter().filter(|t| t["gon"] == a.address.as_str()).map(three).collect() }
+    fn mined(&self, a: &Account) -> Vec<(i64, i64, i64)> { self.blocks.iter().flat_map(|b| b["txler"].as_array().unwrap()).filter(|t| t["gon"] == a.address.as_str()).map(three).collect() }
+    fn answer(&mut self, path: &str, body: &[u8]) -> Option<Value> {
+        self.asks.push(path.into());
+        let last = |p: &str| path.strip_prefix(p).map(String::from);
+        let height = self.z.height_at(&self.z.tip);
+        match path {
+            "/rules" => return Some(self.rules.clone()),
+            "/tip" => return Some(json!({ "yukseklik": height, "tepe": self.z.tip })),
+            "/pending" => return Some(json!(self.z.pending.iter().take(500).collect::<Vec<_>>())),
+            "/confirmed" => return Some(json!({ "yukseklik": 0 })),
+            "/tx" => {
+                self.given += 1;
+                if self.holds { return Some(json!("nothing")); }
+                let r = self.z.admit_tx(&serde_json::from_slice::<Value>(body).ok()?["tx"], 500, 64);
+                return Some(if self.silent { json!("nothing") } else { json!({ "sonuc": r }) });
+            }
+            _ => {}
+        }
+        if let Some(a) = last("/seq/") { return Some(json!({ "sira": self.z.state().seq.get(a.as_str()).copied().unwrap_or(0) + self.z.pending.iter().filter(|t| t["gon"] == a.as_str()).count() as i64 })); }
+        if let Some(a) = last("/balance/") { return Some(json!({ "yukseklik": height, "kilitYuksekligi": 0, "bakiye": self.z.state().balance.get(a.as_str()).copied().unwrap_or(0) })); }
+        if let Some(n) = last("/name/") { return Some(self.z.state().names.get(n.as_str()).map_or(json!({ "isim": n, "bos": true }), |k| json!({ "isim": n, "sahip": k.owner, "bitis": k.expiry }))); }
+        if last("/names/").is_some() { return Some(json!([])); }
+        let mut at = last("/blocks/")?;
+        let mut l = Vec::new();
+        while l.len() < 3 { let Some(b) = self.z.block(&at).map(|b| b.into_owned()) else { break }; at = b["onceki"].as_str().unwrap_or("").to_string(); l.push(b); }
+        (!l.is_empty()).then(|| json!(l))
+    }
+}
+fn three(t: &Value) -> (i64, i64, i64) { let n = |k: &str| full(t.get(k)).unwrap_or(-1); (n("sira"), n("miktar"), n("ucret")) }
+fn serve(mut s: TcpStream, w: &Mutex<World>) -> Option<()> {
+    let (mut raw, mut part) = (Vec::new(), [0u8; 4096]);
+    let (head, body) = loop {
+        let n = s.read(&mut part).ok()?;
+        if n == 0 { return None; }
+        raw.extend_from_slice(&part[..n]);
+        let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else { continue };
+        let head = String::from_utf8_lossy(&raw[..end]).to_string();
+        let length: usize = head.lines().find_map(|l| l.strip_prefix("Content-Length: ")).and_then(|l| l.parse().ok()).unwrap_or(0);
+        if raw.len() >= end + 4 + length { break (head, raw[end + 4..].to_vec()); }
+    };
+    let (reply, holds) = { let mut w = w.lock().unwrap(); (w.answer(head.split_whitespace().nth(1)?, &body), w.holds) };
+    if reply == Some(json!("nothing")) { if holds { let _ = s.read(&mut part); } return None; }
+    let (code, reply) = match reply { Some(v) => (200, v.to_string()), None => (404, "{}".into()) };
+    s.write_all(format!("HTTP/1.0 {} OK\r\nContent-Length: {}\r\n\r\n{}", code, reply.len(), reply).as_bytes()).ok()
+}
+
+struct Out { ok: bool, out: String, err: String }
+struct Setup { dir: PathBuf, node: String, w: Arc<Mutex<World>>, me: Vec<Account>, to: String }
+impl Drop for Setup { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); } }
+fn keystore(name: &str, network: Option<&str>) -> (PathBuf, Vec<Account>) {
+    static NO: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!("jj-handed-{}-{}-{}", name, std::process::id(), NO.fetch_add(1, Ordering::SeqCst)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let words = jj_core::wallet::new_mnemonic();
+    let mut k = write_keystore(&words, PASSWORD, 2).unwrap();
+    if let Some(n) = network { k["network"] = json!(n); }
+    std::fs::write(dir.join("k.json"), k.to_string()).unwrap();
+    (dir, (0..2).map(|n| account(&seed(&words, ""), n)).collect())
+}
+fn recipient() -> String { write_address(&account_from_seed([7; 32]).address).unwrap() }
+impl Setup {
+    /// account 0 has the rewards of the first blocks
+    fn new() -> Setup {
+        let (dir, me) = keystore("w", Some(NET));
+        let rules = json!({ "network": NET, "networkSigHeight": 1, "nameCommitHeight": 1, "transferHeight": 1, "feeHeight": 1, "stateDepth": DEPTH });
+        let mut w = World { z: Chain::new_(Config::from_rules(&rules, 1)), rules, blocks: Vec::new(), miner: me[0].address.clone(), holds: false, silent: false, given: 0, asks: Vec::new() };
+        w.mine(FUNDED);
+        w.miner = account_from_seed([99; 32]).address;
+        let (w, l) = (Arc::new(Mutex::new(w)), TcpListener::bind("127.0.0.1:0").unwrap());
+        let (node, seen) = (format!("http://{}", l.local_addr().unwrap()), w.clone());
+        std::thread::spawn(move || for s in l.incoming().flatten() { let w = seen.clone(); std::thread::spawn(move || serve(s, &w)); });
+        Setup { dir, node, w, me, to: recipient() }
+    }
+    fn world(&self) -> std::sync::MutexGuard<'_, World> { self.w.lock().unwrap() }
+    // each lets go of the world before the next one is asked
+    fn waiting(&self) -> Vec<(i64, i64, i64)> { self.world().waiting(&self.me[0]) }
+    fn mined(&self) -> Vec<(i64, i64, i64)> { self.world().mined(&self.me[0]) }
+    fn given(&self) -> usize { self.world().given }
+    fn file(&self) -> PathBuf { self.dir.join("handed-over.json") }
+    fn kept(&self) -> Vec<Value> { std::fs::read(self.file()).map_or(Vec::new(), |b| serde_json::from_slice::<Value>(&b).unwrap()["payments"].as_array().unwrap().clone()) }
+    fn change(&self, f: impl Fn(&mut Value)) { let mut l = self.kept(); l.iter_mut().for_each(f); std::fs::write(self.file(), json!({ "payments": l }).to_string()).unwrap(); }
+    fn start(&self, args: &[&str]) -> Child {
+        let mut p = Command::new(env!("CARGO_BIN_EXE_jjnet")).args(args).args(["--node", &self.node, "--keystore"]).arg(self.dir.join("k.json"))
+            .env("JJ_DATA", self.dir.join("elsewhere")).env_remove("JJ_INPUT").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let _ = p.stdin.take().unwrap().write_all(format!("{PASSWORD}\n").as_bytes());
+        p
+    }
+    fn run(&self, args: &[&str]) -> Out { end(self.start(args)) }
+    fn fine(&self, args: &[&str]) -> Out { let o = self.run(args); assert!(o.ok, "{args:?}: {}{}", o.out, o.err); o }
+    /// as the desktop program calls it for a page
+    fn page(&self, more: Value) -> Out {
+        let mut sec = json!({ "expect-network": NET, "node": self.node, "keystore": self.dir.join("k.json"), "fee-exact": "0,001" });
+        for (k, v) in more.as_object().unwrap() { sec[k] = v.clone(); }
+        let job = json!({ "is": "ode", "kime": self.to, "miktar": "5" }).to_string();
+        let mut p = Command::new(env!("CARGO_BIN_EXE_jjnet")).env("JJ_DATA", self.dir.join("elsewhere")).env("JJ_INPUT", "json").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        p.stdin.take().unwrap().write_all(json!({ "kalan": ["gateway-job", job, "alice.jj"], "sec": sec, "parola": PASSWORD }).to_string().as_bytes()).unwrap();
+        end(p)
+    }
+    fn until(&self, what: &str, f: impl Fn() -> bool) { let end = Instant::now() + Duration::from_secs(60); while !f() { assert!(Instant::now() < end, "{what}"); std::thread::sleep(Duration::from_millis(20)); } }
+}
+fn end(p: Child) -> Out { let o = p.wait_with_output().unwrap(); Out { ok: went_well(o.status), out: String::from_utf8_lossy(&o.stdout).into(), err: String::from_utf8_lossy(&o.stderr).into() } }
+const AGAIN: &str = "handed over again: ";
+const FIVE: (i64, i64, i64) = (0, 5 * UNIT, MIN_FEE);
+
+struct Node(Child);
+impl Drop for Node { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
+#[test]
+fn a_node_that_is_killed_with_the_payment_in_its_queue_gets_it_again() {
+    let (dir, me) = keystore("n", None);
+    let (port, to) = (node_port(), recipient());
+    let node = format!("http://127.0.0.1:{port}");
+    let get = |path: &str| jj_core::client::get_json(&format!("{node}{path}"));
+    let start = |mine: &str| {
+        let log = std::fs::File::create(dir.join("node.log")).unwrap();
+        let n = Node(Command::new(env!("CARGO_BIN_EXE_jjnet")).args(["node", "--difficulty", "8", "--fee-height", "1", "--discovery", "0", "--mine", mine, "--reward", &me[0].address, "--port", &port.to_string(), "--data"]).arg(dir.join("chain"))
+            .env("LOCALAPPDATA", &dir).env("XDG_STATE_HOME", &dir).env_remove("JJ_INPUT").stdin(Stdio::null()).stdout(log.try_clone().unwrap()).stderr(log).spawn().unwrap());
+        let end = Instant::now() + Duration::from_secs(60);
+        while get("/tip").is_none() { assert!(Instant::now() < end, "{}", std::fs::read_to_string(dir.join("node.log")).unwrap()); std::thread::sleep(Duration::from_millis(100)); }
+        n
+    };
+    let height = || get("/tip").and_then(|t| full(t.get("yukseklik"))).unwrap_or(0);
+    let grow = |by: i64| { let (to, end) = (height() + by, Instant::now() + Duration::from_secs(120)); while height() < to { assert!(Instant::now() < end, "no block comes"); std::thread::sleep(Duration::from_millis(100)); } };
+    let wallet = |args: &[&str]| {
+        let mut p = Command::new(env!("CARGO_BIN_EXE_jjnet")).args(args).args(["--node", &node, "--keystore"]).arg(dir.join("k.json")).env("JJ_DATA", &dir).env_remove("JJ_INPUT").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let _ = p.stdin.take().unwrap().write_all(format!("{PASSWORD}\n").as_bytes());
+        let o = end(p);
+        assert!(o.ok, "{args:?}: {}{}", o.out, o.err);
+        o
+    };
+    let n = start("1");
+    grow(2);
+    drop(n);
+    let n = start("0");
+    assert!(wallet(&["send", &to, "5"]).out.contains("sent: 5,00 JJ"));
+    assert_eq!(get("/pending").unwrap().as_array().unwrap().len(), 1);
+    drop(n);
+    let n = start("0");
+    assert_eq!(get("/pending"), Some(json!([])), "the node has lost it");
+    let o = wallet(&["history"]);
+    assert!(o.out.lines().any(|l| l.starts_with("waiting  sent  -5,00 JJ") && l.contains(&to)), "{}", o.out);
+    assert!(o.err.starts_with(AGAIN) && o.err.contains("not a new one") && o.err.contains(&to), "{}", o.err);
+    assert!(wallet(&["history"]).err.is_empty(), "nothing is said when nothing is done");
+    drop(n);
+    let n = start("1");
+    wallet(&["balance"]);
+    grow(3);
+    let o = wallet(&["history"]);
+    assert_eq!(o.out.lines().filter(|l| l.contains("  sent  ")).count(), 1, "{}", o.out);
+    assert!(!o.out.contains("waiting"), "{}", o.out);
+    drop(n);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_equal_payment_that_waits_is_not_made_twice_without_a_word() {
+    let s = Setup::new();
+    s.fine(&["send", &s.to, "5"]);
+    // the first one waits at the node, and then only in the file
+    for lost in [false, true] {
+        if lost { s.world().lose_queue(); }
+        let o = s.run(&["send", &s.to, "5"]);
+        assert!(!o.ok && o.err.contains("the same payment waits already: the payment of 5,00 JJ to ") && o.err.contains(&s.to) && o.err.contains(", signed ") && o.err.contains("--second-payment"), "{}", o.err);
+        assert_eq!((o.err.contains(AGAIN), s.waiting()), (lost, vec![FIVE]), "{}", o.err);
+    }
+    let o = s.page(json!({}));
+    assert!(!o.ok && o.out.is_empty() && o.err.contains("the same payment waits already"), "{}{}", o.out, o.err);
+    assert!(!s.run(&["send", &s.to, "5", "--second-payment", "--account", "1"]).err.contains("waits already"), "another account");
+    // another amount is another payment: no question, and the next number
+    s.world().lose_queue();
+    let o = s.fine(&["send", &s.to, "6"]);
+    assert!(o.err.starts_with(AGAIN), "{}", o.err);
+    assert_eq!(s.waiting(), [FIVE, (1, 6 * UNIT, MIN_FEE)]);
+    s.fine(&["send", &s.to, "5", "--second-payment"]);
+    assert!(s.run(&["send", &s.to, "5", "--second-payment", "--fee", "0,002"]).ok);
+    let o = s.page(json!({ "second-payment": "1" }));
+    assert!(o.ok && serde_json::from_str::<Value>(o.out.lines().last().unwrap()).unwrap().as_object().unwrap().keys().eq(["tamam", "alici", "aliciJj", "miktar", "ucret"]), "a site hears of its own payment only: {}{}", o.out, o.err);
+    assert_eq!(s.waiting().iter().map(|x| (x.0, x.1 / UNIT)).collect::<Vec<_>>(), [(0, 5), (1, 6), (2, 5), (3, 5), (4, 5)]);
+    // in a block it does not wait any more
+    s.world().mine(1);
+    s.fine(&["send", &s.to, "5"]);
+    assert_eq!((s.mined().len(), s.waiting().len()), (5, 1));
+}
+/// The question itself, at a pseudo-terminal: only "yes" pays a second time
+#[cfg(unix)]
+#[test]
+fn at_a_terminal_the_wallet_asks_before_an_equal_payment() {
+    use std::os::fd::FromRawFd;
+    for (word, waiting) in [("no", 1), ("yes", 2)] {
+        let s = Setup::new();
+        s.fine(&["send", &s.to, "5"]);
+        let (mut m, mut t) = (0, 0);
+        assert_eq!(unsafe { libc::openpty(&mut m, &mut t, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) }, 0, "openpty");
+        let (mut master, slave) = unsafe { (std::fs::File::from_raw_fd(m), std::fs::File::from_raw_fd(t)) };
+        let mut c = Command::new(env!("CARGO_BIN_EXE_jjnet"));
+        c.args(["send", &s.to, "5", "--node", &s.node, "--keystore"]).arg(s.dir.join("k.json")).env("JJ_DATA", s.dir.join("elsewhere")).env_remove("JJ_INPUT");
+        c.stdin(slave.try_clone().unwrap()).stdout(slave.try_clone().unwrap()).stderr(slave);
+        let mut child = c.spawn().unwrap();
+        drop(c);       // the last copies of the terminal's other end: reading stops when the program ends
+        let (mut screen, mut part, mut typed) = (String::new(), [0u8; 1024], 0);
+        while let Ok(n) = master.read(&mut part) {
+            if n == 0 { break; }
+            screen.push_str(&String::from_utf8_lossy(&part[..n]));
+            for (no, (question, reply)) in [("Type yes to pay a second time: ", word), ("Keystore password: ", PASSWORD)].iter().enumerate() {
+                if typed == no && screen.contains(question) { master.write_all(format!("{reply}\n").as_bytes()).unwrap(); typed += 1; }
+            }
+        }
+        assert_eq!(went_well(child.wait().unwrap()), word == "yes", "{screen}");
+        assert!(screen.contains("the payment of 5,00 JJ to ") && screen.contains(", signed "), "{screen}");
+        assert_eq!(s.waiting().len(), waiting, "{screen}");
+    }
+}
+
+#[test]
+fn a_raised_payment_goes_with_the_higher_fee_and_ends_with_either() {
+    for lower in [false, true] {
+        let s = Setup::new();
+        s.fine(&["send", &s.to, "5"]);
+        let first = s.world().z.pending[0].clone();
+        s.fine(&["raise", "--fee", "0,008"]);
+        assert_eq!((s.kept().len(), s.kept()[0]["txs"].as_array().unwrap().len()), (1, 2));
+        s.world().lose_queue();
+        let o = if lower { s.world().give(&first); s.fine(&["balance"]) } else { s.fine(&["balance"]) };
+        assert_eq!((s.waiting(), o.err.is_empty()), (vec![(0, 5 * UNIT, if lower { MIN_FEE } else { UNIT * 8 / 1000 })], lower), "{}", o.err);
+        s.world().mine(1 + DEPTH as usize);
+        let o = s.fine(&["balance"]);
+        assert!(o.err.is_empty() && s.kept().is_empty(), "{} {:?}", o.err, s.kept());
+        assert_eq!(s.mined().len(), 1);
+    }
+    // the balance is gone for the higher fee, and the node takes the lower one
+    let s = Setup::new();
+    let all = s.world().z.state().balance[&s.me[0].address];
+    s.fine(&["send", &s.to, "5"]);
+    s.fine(&["raise", "--fee", "0,008"]);
+    s.world().lose_queue();
+    let t = json!({ "payments": s.kept().iter().map(|e| { let mut e = e.clone(); e["txs"][1] = s.me[0].with_fee(&e["txs"][1], all); e }).collect::<Vec<_>>() });
+    std::fs::write(s.file(), t.to_string()).unwrap();
+    s.fine(&["balance"]);
+    assert_eq!(s.waiting(), [FIVE]);
+    // a raise that is refused leaves what was there
+    let before = s.kept();
+    let o = s.run(&["raise", "--fee", "5000"]);
+    assert!(!o.ok && o.err.contains("the balance does not cover the new fee") && s.kept() == before, "{}", o.err);
+}
+
+#[test]
+fn a_payment_whose_number_was_used_is_said_to_be_gone_once() {
+    let s = Setup::new();
+    s.fine(&["send", &s.to, "5"]);
+    { let mut w = s.world(); w.lose_queue(); w.give(&transfer_tx_(&s.me[0], &s.me[1].address, 3 * UNIT, MIN_FEE, 0, Some(NET))); }
+    // the other one waits: nothing is known yet, and nothing is handed over
+    let given = s.given();
+    assert!(s.fine(&["balance"]).err.is_empty() && s.kept().len() == 1);
+    s.world().mine(1);
+    let o = s.fine(&["history"]);
+    assert!(o.err.starts_with("DID NOT GO: the payment of 5,00 JJ to ") && o.err.contains(&format!("Block {} ", FUNDED + 1)) && o.err.contains("cannot go any more"), "{}", o.err);
+    assert!(s.kept().is_empty() && s.fine(&["history"]).err.is_empty(), "once");
+    assert_eq!(s.given(), given);
+    s.fine(&["send", &s.to, "5"]);
+    assert_eq!(s.waiting(), [(1, 5 * UNIT, MIN_FEE)]);
+}
+
+#[test]
+fn a_block_that_is_left_brings_the_payment_back_until_it_is_deep() {
+    let s = Setup::new();
+    s.fine(&["send", &s.to, "5"]);
+    s.world().mine(1);
+    assert!(s.fine(&["balance"]).err.is_empty());
+    assert_eq!(s.kept()[0]["block"], FUNDED + 1);
+    // blocks that this program saw are not looked through again and again
+    s.world().asks.clear();
+    s.fine(&["balance"]);
+    assert!(!s.world().asks.iter().any(|p| p.starts_with("/blocks/")), "{:?}", s.world().asks);
+    // a node that does not have this block yet is behind, and says nothing about it
+    s.world().restart(FUNDED);
+    let given = s.given();
+    let o = s.fine(&["balance"]);
+    assert_eq!((o.err.as_str(), s.given()), ("", given));
+    { let mut w = s.world(); w.mine(3); assert!(w.mined(&s.me[0]).is_empty()); }
+    let o = s.fine(&["balance"]);
+    assert!(o.err.starts_with(AGAIN), "{}", o.err);
+    assert_eq!(s.waiting(), [FIVE]);
+    s.world().mine(DEPTH as usize);
+    s.fine(&["balance"]);
+    assert_eq!(s.kept()[0]["block"], FUNDED + 4, "four blocks on it: a node still follows another branch");
+    s.world().mine(1);
+    s.fine(&["balance"]);
+    assert!(s.kept().is_empty());
+    assert_eq!(s.mined().len(), 1);
+}
+
+#[test]
+fn after_a_day_only_the_user_hands_it_over() {
+    let s = Setup::new();
+    s.fine(&["send", &s.to, "5"]);
+    for asked in [now() - DAY - 60_000, now() + DAY] {
+        s.world().lose_queue();
+        s.change(|e| e["asked"] = json!(asked));
+        let given = s.given();
+        let o = s.fine(&["history"]);
+        let id = o.err.split("send-again ").nth(1).and_then(|x| x.split('.').next()).unwrap_or_else(|| panic!("{}", o.err)).to_string();
+        assert!(o.err.starts_with("NOT PAID YET, AS FAR AS THIS NODE KNOWS: the payment of 5,00 JJ") && o.err.contains("cannot be called back") && o.err.contains("anybody who has it can still hand it over"), "{}", o.err);
+        assert!(s.fine(&["send-again"]).out.starts_with(&format!("{id}  the payment of 5,00 JJ")));
+        let o = s.run(&["send", &s.to, "5"]);
+        assert!(!o.ok && o.err.contains("only one of the two can be paid") && o.err.contains(&format!("send-again {id}")), "{}", o.err);
+        assert!(!s.run(&["send-again", "00000000"]).ok);
+        assert_eq!((s.given(), s.waiting().len()), (given, 0));
+        assert!(s.fine(&["send-again", &id]).err.starts_with(AGAIN));
+        assert_eq!(s.waiting(), [FIVE]);
+        // the word is fresh again
+        s.world().lose_queue();
+        assert!(s.fine(&["balance"]).err.starts_with(AGAIN));
+    }
+    s.world().lose_queue();
+    s.change(|e| e["asked"] = json!(now() - DAY + 600_000));
+    assert!(s.fine(&["balance"]).err.starts_with(AGAIN), "not a day yet");
+}
+
+#[test]
+fn a_wallet_that_ends_between_the_file_and_the_node_loses_nothing() {
+    let s = Setup::new();
+    s.world().holds = true;
+    let mut p = s.start(&["send", &s.to, "5"]);
+    s.until("the wallet hands it over", || s.given() == 1);
+    assert_eq!(s.kept().len(), 1, "it is kept before a node has it");
+    p.kill().unwrap();
+    assert!(!end_killed(p).contains("sent:"));
+    s.world().holds = false;
+    assert!(s.waiting().is_empty());
+    let o = s.fine(&["balance"]);
+    assert!(o.err.starts_with(AGAIN), "{}", o.err);
+    assert_eq!(s.waiting(), [FIVE]);
+}
+fn end_killed(p: Child) -> String { String::from_utf8_lossy(&p.wait_with_output().unwrap().stdout).into() }
+
+#[test]
+fn what_the_user_hears_and_what_is_kept_are_the_same() {
+    let s = Setup::new();
+    // refused, and no connection: not sent, so not kept
+    let o = s.run(&["send", &s.to, "5000"]);
+    assert!(!o.ok && o.err.contains("insufficient balance") && s.kept().is_empty(), "{}", o.err);
+    // no answer: nobody knows, so it is kept, and the next command brings it to an end
+    s.world().silent = true;
+    let o = s.run(&["send", &s.to, "5"]);
+    assert!(!o.ok && o.err.contains("ERROR: NOT KNOWN: ") && o.err.contains("it is kept") && s.kept().len() == 1, "{}", o.err);
+    s.world().silent = false;
+    assert!(s.fine(&["balance"]).err.is_empty(), "the node has it");
+    assert_eq!(s.waiting(), [FIVE]);
+    // the node has lost it and does not take it now: said, and kept
+    s.world().restart(0);
+    s.world().mine(1);
+    let o = s.fine(&["balance"]);
+    assert!(o.err.starts_with("NOT PAID YET, AS FAR AS THIS NODE KNOWS: ") && o.err.contains("the balance does not cover it now") && s.kept().len() == 1, "{}", o.err);
+}
+
+#[test]
+fn runs_at_the_same_time_take_different_numbers_and_all_are_kept() {
+    let s = Setup::new();
+    let runs: Vec<Child> = (1..=6).map(|n| s.start(&["send", &s.to, &n.to_string()])).collect();
+    for r in runs { let o = end(r); assert!(o.ok, "{}{}", o.out, o.err); }
+    let mut l = s.waiting();
+    assert_eq!(l.iter().map(|x| x.0).collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5]);
+    l.sort_by_key(|x| x.1);
+    assert_eq!((l.iter().map(|x| x.1 / UNIT).collect::<Vec<_>>(), s.kept().len()), (vec![1, 2, 3, 4, 5, 6], 6));
+    // the same payment at the same time: one goes, the others say so
+    let runs: Vec<Child> = (0..4).map(|_| s.start(&["send", &s.to, "9"])).collect();
+    let l: Vec<Out> = runs.into_iter().map(end).collect();
+    assert_eq!(l.iter().filter(|o| o.ok).count(), 1);
+    assert!(l.iter().filter(|o| !o.ok).all(|o| o.err.contains("has just sent the same") || o.err.contains("waits already")), "{:?}", l.iter().map(|o| &o.err).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_file_that_cannot_be_read_stops_what_sends_and_is_left_as_it_is() {
+    let s = Setup::new();
+    s.fine(&["send", &s.to, "5"]);
+    let good = std::fs::read_to_string(s.file()).unwrap();
+    let changed = |f: &dyn Fn(&mut Value)| { let mut v: Value = serde_json::from_str(&good).unwrap(); f(&mut v["payments"][0]); v.to_string() };
+    let bad = [String::new(), "[]".into(), good[..good.len() - 9].into(), good.replace("{\"payments\"", "{\"payments\":[],\"payments\""),
+        changed(&|e| e["txs"][0]["miktar"] = json!(6 * UNIT)), changed(&|e| e["txs"] = json!([])), changed(&|e| e["more"] = json!(1)), changed(&|e| e["network"] = json!("other-1")), changed(&|e| e["asked"] = json!("1"))];
+    let given = s.given();
+    for text in &bad {
+        std::fs::write(s.file(), text).unwrap();
+        for c in [&["send", &s.to, "7"][..], &["raise"], &["name-register", "alice"], &["send-again"]] {
+            let o = s.run(c);
+            assert!(!o.ok && o.err.contains("handed-over.json cannot be read") && o.err.contains("move it to another folder"), "{c:?} {text}: {}", o.err);
+        }
+        assert!(!s.page(json!({})).ok);
+        let o = s.fine(&["balance"]);
+        assert!(o.err.contains("handed-over.json cannot be read") && o.out.contains("account 0"), "{}{}", o.out, o.err);
+        assert_eq!((std::fs::read_to_string(s.file()).unwrap(), s.given()), (text.clone(), given));
+    }
+    // whole again, but of another wallet or another network: not this wallet's, and not lost
+    let (stranger, there) = (account_from_seed([5; 32]), account_from_seed([6; 32]).address);
+    let foreign = |a: &Account, net: &str| json!({ "network": net, "signed": now(), "asked": now(), "txs": [transfer_tx_(a, &there, UNIT, MIN_FEE, 0, Some(net))] });
+    let others = [foreign(&stranger, NET), foreign(&s.me[0], "other-1")];
+    std::fs::write(s.file(), json!({ "payments": others }).to_string()).unwrap();
+    let o = s.fine(&["send", &s.to, "7"]);
+    assert!(o.err.starts_with("note: ") && o.err.contains("also holds 2 payment(s) of another network or another wallet"), "{}", o.err);
+    assert!(s.kept().len() == 3 && others.iter().all(|x| s.kept().contains(x)));
+    assert_eq!(s.given(), given + 1);
+}
+
+#[test]
+fn a_name_that_is_given_away_is_kept_too() {
+    let s = Setup::new();
+    { let (mut w, a, salt) = (s.world(), &s.me[0], "ab".repeat(16));
+      w.give(&name_commit_tx(a, "alice", &salt, 2 * UNIT, MIN_FEE, 0, Some(NET))); w.mine(12);
+      w.give(&name_reveal_tx(a, "alice", &salt, 1, Some(NET))); w.mine(1); }
+    s.fine(&["name-transfer", "alice", &s.to]);
+    s.world().lose_queue();
+    let o = s.fine(&["balance"]);
+    assert!(o.err.starts_with("handed over again: the transfer of alice.jj to ") && s.world().z.pending.len() == 1, "{}", o.err);
+    s.world().mine(1);
+    assert_eq!(write_address(&s.world().z.state().names["alice"].owner), Some(s.to.clone()));
+}

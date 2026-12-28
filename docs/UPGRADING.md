@@ -183,7 +183,7 @@ What the node does (tests: `tests/chain_file.rs`, `blocks_on_disk.rs`, `votelog_
 
 These files are replaced in one step (a new version is written beside the old one, synced, and renamed), so a crash leaves the old one or the new one: `rules.json`,
 `kilit.json`, `zarflar.jsonl`, `hizmet.jsonl`, `peer-ids.json`, `finality-halt.json`, `vote-log-marker.json`, `join.json`, the chain file when another chain is adopted, and the wallet's
-`name-commits.json`. `kimlik.json`, `noise-key.json`, the prober's key and the keystore are made whole or not at all, and never overwritten. A backup that fails leaves the earlier one of the
+`name-commits.json` and `handed-over.json`. `kimlik.json`, `noise-key.json`, the prober's key and the keystore are made whole or not at all, and never overwritten. A backup that fails leaves the earlier one of the
 day. A leftover `*.new` is an unfinished version and can be deleted while the node is stopped.
 
 Do not edit, replace or move the chain file while the node runs: it reads old blocks from it. The file's form has not changed, so an older program can go on with

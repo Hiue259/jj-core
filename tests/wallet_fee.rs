@@ -78,6 +78,8 @@ impl Setup {
         c
     }
     fn finish(&self, mut c: Command, input: &str) -> Out {
+        // this node forgets every payment at once, and a wallet that has one kept hands it over again (tests/handed_over.rs). Here every run stands alone
+        let _ = std::fs::remove_file(self.dir.join("handed-over.json"));
         let mut p = c.spawn().unwrap();
         // a command that needs no input (`names`) may be done before it is written
         if let Err(e) = p.stdin.take().unwrap().write_all(input.as_bytes()) { assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{e}"); }

@@ -225,6 +225,15 @@ is sent. One thing is never held up over its fee: the claim of the JJ in a swap,
 **A payment that waits too long.** `raise` gives the first waiting transaction of the account a higher fee (`raise <sequence number>` another one); nothing else in it
 changes. The least is a quarter more and at least the minimum fee more; `--fee <JJ>` pays more. Only one of the two versions can ever enter a block.
 
+**A payment that the node loses.** A node keeps what waits for a block in its memory only. If it stops before another node or a block has your payment, the payment is gone there. So the
+wallet keeps the signed payment in `handed-over.json` next to the keystore (`send`, `name-transfer`, `raise` of either, and payments for a page), and `balance`, `history` and the commands that
+send hand it over again if the node does not have it. They say so on stderr. It is the same payment with the same number, so it is paid once. After a day it is only shown, and
+`send-again <id>` hands it over (`send-again` alone lists what is kept). Such a payment cannot be called back: whoever has it can hand it over until another transaction of the account has its number.
+Not covered yet: `bond`, `unbond` and swaps; names that are being bought have a file of their own (below).
+
+If the same payment (account, recipient, amount) is in no block yet, `send` asks before it makes a second one. Without a terminal it refuses, unless `--second-payment` says that a second one is meant.
+If a block has another transaction with the number of a kept payment, the wallet says once that this payment did not go. If `handed-over.json` cannot be read, nothing is sent until you have moved it to another folder.
+
 **Swapping JJ for another coin**, for trying out: so far against `NIM-test` and `XRP-test` only, the worthless coins of the test networks of Nimiq and of the XRP Ledger, and only on a JJ network with `swapHeight`. Nobody holds the money in between. Swaps against coins of value are refused until the conditions in
 PROTOCOL.md, "Locked swaps", are met.
 
