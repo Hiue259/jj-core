@@ -292,7 +292,7 @@ fn a_raised_payment_goes_with_the_higher_fee_and_ends_with_either() {
 }
 
 #[test]
-fn a_payment_whose_number_was_used_is_said_to_be_gone_once() {
+fn a_payment_whose_number_was_used_stays_as_closed_for_a_week() {
     let s = Setup::new();
     s.fine(&["send", &s.to, "5"]);
     { let mut w = s.world(); w.lose_queue(); w.give(&transfer_tx_(&s.me[0], &s.me[1].address, 3 * UNIT, MIN_FEE, 0, Some(NET))); }
@@ -302,7 +302,25 @@ fn a_payment_whose_number_was_used_is_said_to_be_gone_once() {
     s.world().mine(1);
     let o = s.fine(&["history"]);
     assert!(o.err.starts_with("DID NOT GO: the payment of 5,00 JJ to ") && o.err.contains(&format!("Block {} ", FUNDED + 1)) && o.err.contains("cannot go any more"), "{}", o.err);
-    assert!(s.kept().is_empty() && s.fine(&["history"]).err.is_empty(), "once");
+    // one line can be missed: it comes with every command for a day, and the history has it for a week
+    assert!(s.fine(&["balance"]).err.starts_with("DID NOT GO: "));
+    let id = s.fine(&["send-again"]).out.split(' ').next().unwrap().to_string();
+    let line = |o: &Out| o.out.lines().filter(|l| l.contains("  did-not-go  5,00 JJ  ") && l.contains(&s.to) && l.ends_with("  did not go")).count();
+    for (age, said, shown) in [(0, true, 1), (DAY - 60_000, true, 1), (DAY + 60_000, false, 1), (7 * DAY - 60_000, false, 1), (7 * DAY + 60_000, false, 0)] {
+        s.change(|e| e["closed"] = json!(now() - age));
+        let o = s.fine(&["history"]);
+        assert_eq!((o.err.contains("DID NOT GO: "), line(&o), s.kept().len()), (said, shown, shown), "{age}: {}{}", o.out, o.err);
+        if shown == 0 { break; }
+        assert!(s.fine(&["send-again"]).out.contains(": DID NOT GO, and cannot go any more: block "));
+        // closed is closed, also when the chain leaves the other one's block
+        let blocks = s.world().blocks.clone();
+        for left in [false, true] {
+            if left { s.world().restart(FUNDED); }
+            let o = s.run(&["send-again", &id]);
+            assert!(!o.ok && o.err.contains("has another transaction of this account with its number. Nothing was sent."), "{}", o.err);
+        }
+        { let mut w = s.world(); w.blocks = blocks; let n = w.blocks.len(); w.restart(n); }
+    }
     assert_eq!(s.given(), given);
     s.fine(&["send", &s.to, "5"]);
     assert_eq!(s.waiting(), [(1, 5 * UNIT, MIN_FEE)]);

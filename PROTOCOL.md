@@ -1382,10 +1382,11 @@ writes each payment (`para`, `devir`, and their raised versions) to `handed-over
   The errors of the commands that send begin with `the same payment waits already:` (it is in no block yet), `you have made the same payment before, and it has not gone:` (the node does not have it), `BUSY:` (another run is sending) and `UNREADABLE FILE:`. A command that stays on says what does not change once.
   Standard output is as before. The JSON that `gateway-job` prints has no field for it, because that line is given to the site.
 - **The end of an entry.** It is in a block at or below the node's final height (`/confirmed`) or `stateDepth` blocks (300 if the rules do not say) below the tip, where a running node follows no other branch. Until then a payment
-  whose block was left comes back. Or a block has another transaction of the account with its number: the entry ends at once, with a line.
+  whose block was left comes back. Or a block has another transaction of the account with its number: then this payment cannot go any more. The entry stays as closed for seven days: every command that looks at the file says so for the first 24 hours, `history` has a line
+  of the kind `did-not-go` (state `did not go`) where the payment was signed, and `send-again` lists it. It is never handed over again.
 - **An equal payment.** While one with the same sender, recipient and amount is in no block, another one needs a yes at the terminal or `--second-payment`.
 - **One run at a time.** From the question for the number until the node's answer a run holds `handed-over.lock`, so two runs do not take the same number. This does not cover the commands that are not kept.
-- **The file** is `{"payments":[{"network","signed","asked","block","txs"}]}`: the network's name (empty: the one without a name), when it was signed and when the user last asked for it (UNIX ms), the block in which it was seen, and the signed
+- **The file** is `{"payments":[{"network","signed","asked","block","closed","txs"}]}`: the network's name (empty: the one without a name), when it was signed and when the user last asked for it (UNIX ms), the block in which it was seen (in a closed entry the one with the other transaction, and `closed`, when that was seen), and the signed
   transactions, the lowest fee first. It lies next to the keystore, or next to the identity file for `--identity`. Every signature is checked when it is read; a file with anything else in it is not used and not changed, and no command sends, except those of an open swap: a swap has an end by the clock, so they go on without the file, with a line. Entries of
   another network or wallet are left alone. A keystore that is used on two computers has a file on each, and neither knows of the other's.
 

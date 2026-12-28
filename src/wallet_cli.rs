@@ -809,7 +809,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
     // the same for a command that only shows: whatever is wrong with the file is said, and the command goes on
     let hand_over_and_show = |k: &Value| {
         let r = net.rules().and_then(|r| handed.go_on(&node_, r, net.name()?.unwrap_or(""), &accounts_of(k), false, None));
-        if let Err(e) = r { eprintln!("WARNING: {}", e); }
+        r.unwrap_or_else(|e| { eprintln!("WARNING: {}", e); Vec::new() })
     };
     // the same for the commands that go on with an open swap: a swap has an end by the clock, so nothing here holds it up. Without the file they go on, with a line
     let first = || {
@@ -888,7 +888,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
         "balance" => {
             let k = read_keystore()?;
             let addresses: Vec<&str> = k["adresler"].as_array().map(|l| l.iter().filter_map(|a| a.as_str()).collect()).unwrap_or_default();
-            hand_over_and_show(&k);
+            let _ = hand_over_and_show(&k);
             let (d, final_r) = read_balances(&node_, &addresses).ok_or_else(unreachable_)?;
             let final_known = final_r.as_ref().map(|x| x["bakiye"].is_object()).unwrap_or(false);
             for (i, name) in k["adresler"].as_array().cloned().unwrap_or_default().iter().enumerate() {
@@ -907,7 +907,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let k = read_keystore()?;
             let addresses: Vec<&str> = k["adresler"].as_array().map(|l| l.iter().filter_map(|a| a.as_str()).collect()).unwrap_or_default();
             let most: usize = pick.get("blocks").map_or(Ok(3000), |x| x.parse()).ok().filter(|n| *n > 0).ok_or("--blocks must be a number of blocks (example: 3000)")?;
-            hand_over_and_show(&k);
+            let kept = hand_over_and_show(&k);
             let tip = get_json(&format!("{}/tip", node_)).ok_or_else(unreachable_)?;
             let (mut blocks, mut at) = (Vec::<Value>::new(), tip["tepe"].as_str().unwrap_or("").to_string());
             while blocks.len() < most && at.len() == 64 && at.bytes().all(|c| c.is_ascii_hexdigit()) {
@@ -919,12 +919,19 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             blocks.truncate(most);
             let waiting = get_json(&format!("{}/pending", node_)).and_then(|v| v.as_array().cloned()).unwrap_or_default();
             let last_final = get_json(&format!("{}/confirmed", node_)).as_ref().and_then(crate::chain::height_of).unwrap_or(0);
-            let l = crate::history::entries(&blocks, &waiting, &addresses, |t| date_text(t)[..10].to_string(), is_name);
+            let mut l = crate::history::entries(&blocks, &waiting, &addresses, |t| date_text(t)[..10].to_string(), is_name);
+            // payments of this wallet that cannot go any more: in no block, so not among the entries. They stand where they were signed. A kind of its own: no JJ moved
+            for (e, s) in &kept {
+                let handed::State::Closed(h) = s else { continue };
+                let (time, from, amount, other) = e.row();
+                let at = l.iter().position(|x| x.height.is_some() && x.time <= time).unwrap_or(l.len());
+                l.insert(at, crate::history::Entry { height: Some(*h), time, account: addresses.iter().position(|a| *a == from).unwrap_or(0), kind: "did-not-go", amount: Some(amount.unwrap_or(0)), fee: 0, other, blocks: (0, 0) });
+            }
             for e in l.iter().take(SHOWN) {
                 let when = match e.height { None => "waiting".to_string(), Some(_) if e.kind == "earned" => date_text(e.time)[..10].to_string(), Some(_) => date_text(e.time) };
-                let amount = e.amount.map_or("?".to_string(), |x| format!("{}{} JJ", if x > 0 { "+" } else { "" }, jj(x)));
+                let amount = e.amount.map_or("?".to_string(), |x| format!("{}{} JJ", if x > 0 && e.kind != "did-not-go" { "+" } else { "" }, jj(x)));
                 let detail = if e.kind == "earned" { format!("{} blocks, {} found", e.blocks.0, e.blocks.1) } else if e.other.is_empty() { "-".to_string() } else { e.other.clone() };
-                let state = match e.height { None => "in no block yet", Some(h) if h <= last_final => "final", Some(_) => "not final" };
+                let state = match e.height { _ if e.kind == "did-not-go" => "did not go", None => "in no block yet", Some(h) if h <= last_final => "final", Some(_) => "not final" };
                 println!("{}  {}  {}  {}  fee {} JJ  account {}  {}", when, e.kind, amount, detail, jj(e.fee), e.account, state);
             }
             let from = blocks.last().and_then(crate::chain::height_of).unwrap_or(0);
@@ -974,9 +981,10 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
         // shows what is kept, or hands one of them over although it is more than a day old. No password: it is signed already
         "send-again" => {
             let kept = hand_over_kept(remaining.get(1).map(|x| x.as_str()))?;
-            let state = |s: &handed::State| match s { handed::State::Waits => "waits at the node".to_string(), handed::State::Block(h) => format!("in block {}, kept until that block stays", h), handed::State::Away => "NOT at the node".into(), handed::State::Unknown => "this node does not show what became of it".into() };
+            let state = |s: &handed::State| match s { handed::State::Waits => "waits at the node".to_string(), handed::State::Block(h) => format!("in block {}, kept until that block stays", h), handed::State::Away => "NOT at the node".into(), handed::State::Unknown => "this node does not show what became of it".into(), handed::State::Closed(h) => format!("DID NOT GO, and cannot go any more: block {} has another transaction of this account with its number", h) };
             if let Some(id) = remaining.get(1) {
                 let (e, s) = kept.iter().find(|x| x.0.id() == *id).ok_or_else(|| format!("no payment {} is kept for this wallet (send-again without a number shows them). Nothing was sent.", id))?;
+                if let handed::State::Closed(_) = s { return Err(format!("{}: {}. Nothing was sent.", e.what(), state(s))); }
                 if *s == handed::State::Away { return Err("the payment was not taken. It is still kept.".into()); }
                 println!("{}: {}", e.what(), state(s));
             } else {
