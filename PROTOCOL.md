@@ -135,10 +135,10 @@ because a second one cannot enter the same block. A node reads `POST /tx` bodies
 chain, get its rounds, and say what the others are measured by (which page, which name and which mail are asked for, and who owns the name). The other entries are measured and nothing more: what one of them answers
 decides about the results of the identity that it gives (`adres`) and about no others. The program asks the first own node that is up to date by its own word (`/status`: its newest block is not older than 30 block times; no answer is no yes) and that gives the identity as which it is measured. If there is none,
 the rounds wait, and no page, no name and no mail is asked for. Own nodes that are up to date and do not say the same about a page or an owner: no result of that kind in that round. The mail is left at an
-own node, and a node fails `mail` only if an own node has it when it is asked for.
+own node. **A failure is written only when an own node passed the very same question in the same round:** `/status` for an entry that gives none or another identity, else the request of the kind; for `mail`, with two or more own nodes, one at which it was not left has to have it.
 
 An entry of `--nodes` has one identity, also after a restart: the first `adres` that it gives, if it has the form of an identity. In a round in which it gives another one or none, everything of it counts
-as failed. Two entries with one identity are one node and have one result. Every answer has a time and a size. What was cut is not measured. A kind that goes on being cut while the own node in use can be measured counts as failed.
+as failed, if an own node is up to date. Two entries with one identity are one node and have one result. Every answer has a time and a size. What was cut is not measured, and neither is `mesaj` of a node whose store is `full`. A kind that goes on being cut or `full` while the own node in use can be measured counts as failed.
 A run of the program has one network, that of the first own node that it can use.
 
 A result is signed under one sequence number and under no other one, whatever a node answers. `mined` below a value seen before is believed after 60 looks only (five minutes), and `compact` has to fit `height`
