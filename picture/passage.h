@@ -95,14 +95,20 @@ struct OdaSatir {
   std::wstring konu, metin, adres;
   int tur = 0;
   bool uyari = false;
+  int yeni = 0;
+  bool giden = false, taslak = false;
 }; // kind 3: a record of two lines (account, transaction): konu = the state at the lower right, adres = what a click copies
-static std::vector<OdaSatir> odaSatirlar; // tur: 0 one line (account, name) · 1 message · 2 mail; uyari: the signature does not match
+static std::vector<OdaSatir> odaSatirlar; // tur: 0 one line (account, name) · 1 a person in the room of messages (yeni: so many not read; giden: the last text is our own; taslak: what stands there is written and not sent) · 2 mail; uyari: the signature does not match
 struct OdaSatirYer {
   RECT r;
   int i;
 };
 static std::vector<OdaSatirYer> odaSatirYeri;
 static void odaListeSil() { // the places on the screen point into the list: they go with it
+  for (OdaSatir& r : odaSatirlar) { // a short text stands in the row itself, whose memory stays with the list
+    sil(r.konu);
+    sil(r.metin);
+  }
   odaSatirlar.clear();
   odaSatirYeri.clear();
 }
