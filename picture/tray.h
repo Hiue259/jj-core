@@ -349,7 +349,7 @@ static void tepsiPenceresiAc(POINT f, bool dugme) { // dugme: a click on the ico
   if (!denemeKay) SetFocus(ilk);
 }
 // What must not be cut off without a question, besides a locked swap: a name that is being bought (1) and money that is on its way (2)
-static int surenIs() { return (isimSuruyor || paraYolda[3] ? 1 : 0) | (paraGidiyor() ? 2 : 0); }
+static int surenIs() { return ((isimSuruyor && !isimBakar) || paraYolda[3] ? 1 : 0) | (paraGidiyor() ? 2 : 0); }
 // Closing the program also cuts off a message, a mail or a page (8), and takes what was written in a room and not sent (4). So does another network: the program begins anew there
 static int birakilan() { return surenIs() | (paraYolda[4] ? 8 : 0) | (yaziBekler() ? 4 : 0); }
 static std::wstring kapanYazi; // the texts of which it was said that they may go
