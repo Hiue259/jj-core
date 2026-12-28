@@ -60,21 +60,25 @@ fn workers(interval: Duration, stamps: Duration, entries: usize) -> (usize, bool
     let worst = ends_of().iter().map(|e| e.all).sum::<Duration>() + ms(1000);
     match (1..=WORKERS).find(|w| worst * entries.div_ceil(*w) as u32 <= (interval / 2).saturating_sub(stamps) * TIMES as u32) { Some(w) => (w, true), None => (WORKERS, false) }
 }
-/// `one` for each number below `n`, so many at once; what it gives, in their order
-fn side_by_side<T: Send>(n: usize, workers: usize, one: impl Fn(usize) -> T + Sync) -> Vec<T> {
+/// `one` for each number below `n`, so many at once; what it gives, in their order. None: it broke, and only this one. If the system gives fewer threads, there are fewer at once
+fn side_by_side<T: Send>(n: usize, workers: usize, one: impl Fn(usize) -> T + Sync) -> Vec<Option<T>> {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let work = || {
         let mut l = Vec::new();
-        loop { let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed); if i >= n { break; } l.push((i, one(i))); }
+        loop { let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed); if i >= n { break; } l.push((i, std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| one(i))).ok())); }
         #[cfg(test)]
         return (l, tests::held_at_most());
         #[cfg(not(test))]
         (l, 0)
     };
-    let done: Vec<_> = std::thread::scope(|s| { let l: Vec<_> = (0..workers.min(n)).map(|_| s.spawn(work)).collect(); l.into_iter().map(|h| h.join().unwrap()).collect() });
+    let done: Vec<_> = std::thread::scope(|s| {
+        let l: Vec<_> = (0..workers.min(n)).map_while(|_| std::thread::Builder::new().spawn_scoped(s, work).ok()).collect();
+        let here = l.is_empty().then(work);
+        l.into_iter().map(|h| h.join().unwrap()).chain(here).collect()
+    });
     #[cfg(test)]
     tests::held_beside(done.iter().map(|x| x.1).sum());
-    let mut all: Vec<(usize, T)> = done.into_iter().flat_map(|x| x.0).collect();
+    let mut all: Vec<(usize, Option<T>)> = done.into_iter().flat_map(|x| x.0).collect();
     all.sort_by_key(|x| x.0);
     all.into_iter().map(|x| x.1).collect()
 }
@@ -119,7 +123,7 @@ enum Late { NoAnswer, Cut, NoBlock, NoTime, Untimed, Below, OtherIdentity, Other
 impl std::fmt::Display for Late {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Late::NoAnswer => write!(f, "it does not answer"), Late::Cut => write!(f, "its answer is longer, or takes longer, than an answer may"), Late::NoBlock => write!(f, "it has no block yet"), Late::NoTime => write!(f, "it does not say how old its newest block is"),
+            Late::NoAnswer => write!(f, "it does not answer"), Late::Cut => write!(f, "its answer is cut (too long, too slow, or too many open brackets or digits)"), Late::NoBlock => write!(f, "it has no block yet"), Late::NoTime => write!(f, "it does not say how old its newest block is"),
             Late::Untimed => write!(f, "it is below the height from which blocks have a time"), Late::Below => write!(f, "its height or the next number at it is below what was seen before"),
             Late::OtherIdentity => write!(f, "it does not give the identity as which it is measured"), Late::OtherNetwork => write!(f, "its rules name another network than the one that this run is on"),
             Late::Old(m) => write!(f, "its newest block is {} minutes old", m),
@@ -149,8 +153,10 @@ const OLD: f64 = 30.0;
 /// from this height on a block takes records; 0: never
 fn record_height(rules: &Value) -> i64 { rules["proberRecordHeight"].as_i64().unwrap_or(0) }
 fn network_of(rules: &Value) -> Option<String> { rules["network"].as_str().filter(|a| !a.is_empty()).map(String::from) }
+const USAGE: &str = "usage: jjnet prober --nodes <url,url> --key <file> [--own 1] [--interval 900] | --key <file> --address";
 /// `--own`: so many entries at the beginning of `--nodes`
 fn own_count(option: Option<&String>, nodes: usize) -> Result<usize, String> {
+    if nodes == 0 { return Err(format!("--nodes names no node\n{}", USAGE)); }
     match option { None => Ok(1), Some(x) => x.parse().ok().filter(|n| (1..=nodes).contains(n)).ok_or(format!("--own says how many entries at the beginning of --nodes are your own nodes: 1 to {}", nodes)) }
 }
 /// What outlasts the program, beside the key
@@ -166,9 +172,10 @@ fn read_state(v: &Value) -> Option<(String, BTreeMap<String, Kept>)> {
     }).collect::<Option<_>>()?;
     Some((v["prober"].as_str()?.to_string(), networks))
 }
+/// Each entry has a line of its own: an operator can take one out (docs/PROBERS.md)
 fn state_text(prober: &str, networks: &BTreeMap<String, Kept>) -> String {
     let l: serde_json::Map<String, Value> = networks.iter().map(|(name, k)| (name.clone(), json!({ "next": k.next, "entries": k.entries }))).collect();
-    json!({ "prober": prober, "networks": l }).to_string()
+    format!("{:#}\n", json!({ "prober": prober, "networks": l }))
 }
 
 struct Outcome { url: String, address: String, work: &'static str, success: bool }
@@ -180,6 +187,8 @@ struct Prober {
     workers: usize,
     /// from the end of a round to the next one, and the round in which it was last said that a round can take longer than half of it
     interval: Duration, said_long: i64,
+    /// the round in which entries were last named that have never said who they are, and the one in which it was last said that the state cannot be written
+    said_unknown: i64, said_unwritten: Option<i64>,
     /// the number for the cuts of this entry and kind (`CUT`), and whether it was said that they count as failed
     cuts: HashMap<(String, &'static str), (u32, bool)>,
     pages: HashMap<String, Vec<u8>>, page_order: VecDeque<String>,   // file hash -> content (verified), at most 12
@@ -211,7 +220,7 @@ struct Prober {
 impl Prober {
     fn new(k: Account, nodes: Vec<String>, own: usize, mail_wait: i64) -> Prober {
         let (mail_secret, mail_public) = derive_mailbox(&random32(), 0);            // new on every start, only for probe mails
-        Prober { k, nodes, mail_wait, asks: Asks::default(), workers: 1, interval: Duration::from_secs(300), said_long: -1_000_000_000, cuts: HashMap::new(), pages: HashMap::new(), page_order: VecDeque::new(), mail_secret, mail_public, mail_queue: VecDeque::new(), seq: None, kind: 0, last_page: -1_000_000_000, outbox: Outbox::default(), network: None, fixed: false,
+        Prober { k, nodes, mail_wait, asks: Asks::default(), workers: 1, interval: Duration::from_secs(300), said_long: -1_000_000_000, said_unknown: -1_000_000_000, said_unwritten: None, cuts: HashMap::new(), pages: HashMap::new(), page_order: VecDeque::new(), mail_secret, mail_public, mail_queue: VecDeque::new(), seq: None, kind: 0, last_page: -1_000_000_000, outbox: Outbox::default(), network: None, fixed: false,
             own: own.max(1), fit: HashSet::new(), uses: None, rules: None, rules_of: HashMap::new(), said_late: None, compared: None, numbers: Vec::new(), kept: BTreeMap::new(), file: None, written: String::new(), taken: None, lines: Vec::new(), #[cfg(test)] heard: Vec::new() }
     }
     /// Reads what an earlier run has left there, and keeps it there from now on. With a file that cannot be read nothing begins: what it knew would be lost without a word
@@ -247,8 +256,11 @@ impl Prober {
         if self.taken == Some(self.network.clone().unwrap_or_default()) { let next = self.outbox.passed(); self.here().next = next; }
         let text = state_text(&self.k.address, &self.kept);
         let Some(f) = self.file.as_ref().filter(|_| text != self.written) else { return };
-        if let Err(e) = crate::chain_file::replace(f, text.as_bytes()) { self.lines.push(format!("WARNING: cannot write {}: {}", f.display(), e)); }
-        self.written = text;
+        // what is not there yet is tried again each time, and said once in a round
+        match crate::chain_file::replace(f, text.as_bytes()) {
+            Ok(()) => self.written = text,
+            Err(e) => if self.said_unwritten.replace(self.kind) != Some(self.kind) { self.lines.push(format!("WARNING: cannot write {}: {}. It is tried again", f.display(), e)); }
+        }
     }
     /// The entry's identity on this network. One entry has one: the first that it gives, for as long as the file is there
     fn identity(&mut self, url: &str, said: Option<&str>) -> Option<String> {
@@ -307,7 +319,7 @@ impl Prober {
     /// The stamps of a round, all before anybody is asked: the work for one never runs in the time of a request. One goes with everything that is left at a node: only a network with
     /// the fee rule looks at it, and whether this is one would be the word of an own node. They do not grow old: what one is made over has no height and no time in it.
     /// The first is for the mail, the others are for an envelope for each entry
-    fn stamps(&mut self, mut of: Vec<(String, i64, Value)>) -> Vec<Value> {
+    fn stamps(&mut self, mut of: Vec<(String, i64, Value)>) -> Option<Vec<Value>> {
         let begin = Instant::now();
         let made = side_by_side(of.len(), std::thread::available_parallelism().map_or(1, |n| n.get()), |i| prepare_stamp(&of[i].0, of[i].1));
         let (n, fits) = workers(self.interval, begin.elapsed(), self.nodes.len());
@@ -316,8 +328,8 @@ impl Prober {
             self.said_long = self.kind;
             self.lines.push(format!("WARNING: {} entries, and {} are asked at once at most. The stamps of this round took {} s: if many entries take all their time, it takes longer than half the interval", self.nodes.len(), n, begin.elapsed().as_secs()));
         }
-        for (x, stamp) in of.iter_mut().zip(made) { x.2["damga"] = json!(stamp); }
-        of.into_iter().map(|x| x.2).collect()
+        for (x, stamp) in of.iter_mut().zip(made) { x.2["damga"] = json!(stamp?); }
+        Some(of.into_iter().map(|x| x.2).collect())
     }
     fn one_kind(&mut self) {
         self.asks.anew();
@@ -330,14 +342,16 @@ impl Prober {
             let envelope = json!({ "icerik": base64_encode(&r[..48]) });
             to_leave.push((message_stamp_text(&tag, &envelope), STAMPS.0, json!({ "etiket": tag, "zarf": envelope })));
         }
-        let mut to_leave = self.stamps(to_leave);
+        let Some(mut to_leave) = self.stamps(to_leave) else { self.lines.push("WARNING: the stamps cannot be made: this round is not made".into()); return self.say() };
         let new_mail = to_leave.remove(0);
         let [about, there, back, proof, letter, owner] = ends_of();
         // of an entry whose word about itself was cut nothing is measured
         let (mut states, mut cut): (HashMap<String, Value>, HashSet<String>) = Default::default();
         // of one that is only measured the identity is needed and nothing else: it comes before the lists, so their length does not matter
         let said = { let asks = &self.asks; side_by_side(nodes.len(), self.workers, |i| if i < own { asks.get(&nodes[i], "/status", about, &STATUS) } else { asks.first(&nodes[i], "/status", Ends { most: ABOUT, ..about }, "adres").map(|a| json!({ "adres": a })) }) };
-        for (url, d) in nodes.iter().zip(said) { match d { Ok(d) => { states.insert(url.clone(), d); } Err(No::Cut) => { cut.insert(url.clone()); } Err(_) => {} } }
+        // where the program itself broke, nothing is known of the entry
+        let mut broke: HashSet<String> = HashSet::new();
+        for (url, d) in nodes.iter().zip(said) { let Some(d) = d else { broke.insert(url.clone()); continue }; match d { Ok(d) => { states.insert(url.clone(), d); } Err(No::Cut) => { cut.insert(url.clone()); } Err(_) => {} } }
         if states.is_empty() { self.lines.push("WARNING: no node of --nodes answers: this round is not made".into()); return self.say(); }
         // What the others are measured by (the pages, the owner of a name) comes from own nodes that are up to date, and from nobody else
         let looks: Vec<(String, Result<(), Late>)> = self.own().to_vec().into_iter().map(|u| { let is = self.usable(&u, states.get(&u).ok_or(if cut.contains(&u) { Late::Cut } else { Late::NoAnswer })); (u, is) }).collect();
@@ -355,7 +369,7 @@ impl Prober {
         // the network name (on a named network a tx carries it)
         if !self.fixed { self.on(network_of(&rules)); }
         // Whoever gives another identity than its own, or none that an identity can be, has failed in this round
-        let mut known: HashMap<String, String> = HashMap::new();
+        let (mut known, mut wrong): (HashMap<String, String>, HashSet<String>) = Default::default();
         for url in self.nodes.clone() {
             let said = states.get(&url).map(|d| d["adres"].as_str().filter(|a| crate::services::is_address(a)).map(String::from));
             let is = self.identity(&url, said.as_ref().and_then(|a| a.as_deref()));
@@ -363,8 +377,14 @@ impl Prober {
                 let what = said.map_or("no identity (adres)".to_string(), |a| format!("the identity {}", a));
                 self.lines.push(format!("WARNING: {} gives {}: {}", url, what, is.as_ref().map_or("it is not measured".to_string(), |a| format!("everything counts as failed for {}, as which it is measured", a))));
                 states.remove(&url);
+                wrong.insert(url.clone());
             }
             if let Some(a) = is { known.insert(url, a); }
+        }
+        let silent: Vec<&str> = nodes.iter().filter(|u| !known.contains_key(*u) && !states.contains_key(*u) && !cut.contains(*u) && !broke.contains(*u) && !wrong.contains(*u)).map(|u| u.as_str()).collect();
+        if !silent.is_empty() && self.kind - self.said_unknown >= 20 {
+            self.said_unknown = self.kind;
+            self.lines.push(format!("WARNING: no answer, and it is not known who they are: {}. They are not measured, and a score that they have stands still", silent.join(", ")));
         }
         self.keep_state();
         let mut result: Vec<Outcome> = Vec::new();
@@ -433,8 +453,9 @@ impl Prober {
             }
         };
         // for each kind that is asked for in this round: Some(None) cut
-        let showed: Vec<[Option<Option<bool>>; 4]> = side_by_side(nodes.len(), self.workers, |i| {
+        let showed: Vec<Option<[Option<Option<bool>>; 4]>> = side_by_side(nodes.len(), self.workers, |i| {
             let url = nodes[i].as_str();
+            if broke.contains(url) { return [None; 4]; }
             let asked = [true, page.is_some(), mail.is_some(), right.is_some()];
             if !states.contains_key(url) { return asked.map(|a| a.then_some(if cut.contains(url) { None } else { Some(false) })); }
             let of_page = |(inner, hash_): &(&Vec<u8>, String)| {
@@ -445,8 +466,12 @@ impl Prober {
             let of_name = |(path_, correct): &(String, String)| asks.get(url, path_, owner, &OWNER).map_or_else(No::result, |c| Some(c["sahip"].as_str() == Some(correct.as_str())));
             [Some(message(url, &to_leave[i])), page.as_ref().map(of_page), has_mail(url), right.as_ref().map(of_name)]
         });
+        broke.extend(nodes.iter().zip(&showed).filter(|x| x.1.is_none()).map(|x| x.0.clone()));
+        let showed: Vec<[Option<Option<bool>>; 4]> = showed.into_iter().map(|s| s.unwrap_or([None; 4])).collect();
+        let broken: Vec<&str> = nodes.iter().filter(|u| broke.contains(*u)).map(|u| u.as_str()).collect();
+        if !broken.is_empty() { self.lines.push(format!("WARNING: the program itself broke while it asked {}: not measured in this round", broken.join(", "))); }
         // ---- mail: whether the others should have it, an own node says too. What came in between could have changed the answers: a failure needs an own node that still has it
-        let has: Vec<Option<bool>> = showed.iter().filter_map(|s| s[2]).collect();
+        let has: Vec<Option<bool>> = showed.iter().map(|s| s[2].flatten()).collect();
         let had: Vec<&String> = nodes.iter().zip(&has).filter(|(u, h)| **h == Some(true) && ready.contains(u)).map(|x| x.0).collect();
         let still = has.contains(&Some(false)) && had.iter().any(|u| has_mail(u) == Some(Some(true)));
         if mail.is_some() && !ready.is_empty() {
@@ -456,7 +481,13 @@ impl Prober {
         // ---- what was cut is no failure, unless it goes on (`CUT`): that counts only if the own node in use could do it in the same round
         let mut cuts: Vec<String> = Vec::new();
         for (w, work) in ["mesaj", "site", "mail", "isim"].into_iter().enumerate() {
-            let passed = nodes.iter().zip(&showed).any(|(u, s)| ready.first() == Some(u) && s[w] == Some(Some(true)));
+            let of_own = nodes.iter().zip(&showed).find(|x| ready.first() == Some(x.0)).and_then(|x| x.1[w]);
+            let passed = of_own == Some(Some(true));
+            // what the own node in use does not do itself, nobody fails for: the reason can be the same for all. For the mail that is seen above, where any own node counts
+            if let (Some(u), Some(Some(false)), true) = (ready.first(), of_own, work != "mail") {
+                self.lines.push(format!("WARNING: its own node {} fails {} itself: nothing of that kind is written in this round", u, work));
+                continue;
+            }
             for (url, success) in nodes.iter().zip(&showed).filter_map(|(u, s)| Some((u, s[w]?))) {
                 if work == "mail" && (had.is_empty() || success == Some(false) && !still) { continue; }
                 // it has not said yet who it is
@@ -480,7 +511,7 @@ impl Prober {
                 match success { Some(success) => result.push(Outcome { url: url.clone(), address: address.clone(), work, success }), None => cuts.push(format!("{} {}", url, work)) }
             }
         }
-        if !cuts.is_empty() { self.lines.push(format!("not measured, because an answer was longer, or took longer, than an answer may: {}", cuts.join(", "))); }
+        if !cuts.is_empty() { self.lines.push(format!("not measured, because an answer was cut (too long, too slow, or too many open brackets or digits): {}", cuts.join(", "))); }
         // ---- write the results to the chain
         self.report(&result);
         // one result for each node and kind, in both forms: the good one counts
@@ -585,7 +616,7 @@ impl Prober {
 }
 
 pub fn run(o: HashMap<String, String>) {
-    let path_ = match o.get("key") { Some(y) => y.clone(), None => { eprintln!("usage: jjnet prober --nodes <url,url> --key <file> [--own 1] [--interval 900] | --key <file> --address"); std::process::exit(1); } };
+    let path_ = match o.get("key") { Some(y) => y.clone(), None => { eprintln!("{}", USAGE); std::process::exit(1); } };
     let identity = match Identity::from_file(Path::new(&path_)) { Ok(k) => k, Err(e) => { eprintln!("ERROR: {}", e); std::process::exit(1); } };
     let k = account_from_seed(identity.seed());
     if o.contains_key("address") { println!("{}", k.address); return; }
@@ -617,6 +648,8 @@ mod tests {
         names: Option<String>, changes: bool, fails: bool, view: Option<Value>, refuses: Option<&'static str>,
         /// bytes without end where the path begins with this, or a byte now and then
         floods: Option<&'static str>, drips: bool,
+        /// it holds as many envelopes as it may
+        full: bool,
         /// so many MB of small lists in a good answer to `/status`; ms before each answer
         wide: usize, slow: u64,
         /// large mails under every tag, before or after the one that was left there; how often it is asked for mail before it has none any more; it names its page and does not give it
@@ -646,7 +679,7 @@ mod tests {
         fn new(height: i64, age: i64) -> Stub {
             let address = identity();
             let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let said = Arc::new(Mutex::new(Said { network: "box", off: false, mute: false, height, age: Some(age), mined: 0, compact: true, from: 1, owner: "right", page: "a page", txs: vec![], statuses: 0, names: None, changes: false, fails: false, view: None, refuses: None, floods: None, drips: false, wide: 0, slow: 0, crowd: 0, crowd_first: false, mail_asks: usize::MAX, no_file: false, long_tail: false, files: 0, first: None, hangs: None, one_long: None, strict: false, mail: Default::default() }));
+            let said = Arc::new(Mutex::new(Said { network: "box", off: false, mute: false, height, age: Some(age), mined: 0, compact: true, from: 1, owner: "right", page: "a page", txs: vec![], statuses: 0, names: None, changes: false, fails: false, view: None, refuses: None, floods: None, drips: false, full: false, wide: 0, slow: 0, crowd: 0, crowd_first: false, mail_asks: usize::MAX, no_file: false, long_tail: false, files: 0, first: None, hangs: None, one_long: None, strict: false, mail: Default::default() }));
             let (s, a, url) = (said.clone(), address.clone(), format!("http://{}", l.local_addr().unwrap()));
             std::thread::spawn(move || for mut c in l.incoming().flatten() {
                 let Ok(half) = c.try_clone() else { continue };
@@ -701,6 +734,7 @@ mod tests {
                     else if path_.starts_with("/probe-list/") { json!({ "height": s.height, "compact": s.compact, "mined": s.mined, "waiting": 0, "nodesMax": 5000, "nodes": [] }) }
                     else if path_.starts_with("/seq/") { json!({ "sira": s.mined }) }
                     else if s.fails { Value::Null }
+                    else if s.full && path_ == "/envelope" { json!({ "hata": "full" }) }
                     else if s.strict && path_ == "/envelope" && !crate::services::stamp_ok(&message_stamp_text(g["etiket"].as_str().unwrap(), &g["zarf"]), g.get("damga"), STAMPS.0) { json!({ "hata": "stamp" }) }
                     else if path_ == "/mail" || path_ == "/envelope" { s.mail.lock().unwrap().insert(g["etiket"].as_str().unwrap().into(), g["zarf"].clone()); json!({ "tamam": true }) }
                     else if let Some(tag) = path_.strip_prefix("/envelope/") { json!([s.mail.lock().unwrap().get(tag)]) }
@@ -1116,7 +1150,7 @@ mod tests {
         d.interval = (ends_of().iter().map(|e| e.all).sum::<Duration>() + ms(1000)) / TIMES as u32 * 2 + Duration::from_millis(2);
         d.asks.anew();
         let of = |bits: i64| vec![("x".to_string(), bits, json!({}))];
-        let l = d.stamps(of(18));
+        let l = d.stamps(of(18)).unwrap();
         assert!(crate::services::stamp_ok("x", l[0].get("damga"), 18));
         assert_eq!(d.workers, WORKERS, "with the stamp it is too much");
     }
@@ -1124,7 +1158,7 @@ mod tests {
     fn many_long_answers_at_once_have_a_limit_in_memory() {
         let own = Stub::new(100, 0);
         let others: Vec<Stub> = (0..WORKERS).map(|_| Stub::new(100, 0).friend(&own)).collect();
-        for n in &others { n.is(|s| s.one_long = Some(("/mail/", "[{\"zarf\":{\"icerik\":\"", b'a'))); }
+        for (i, n) in others.iter().enumerate() { n.is(|s| s.one_long = Some([("/mail/", "[{\"zarf\":{\"icerik\":\"", b'a'), ("/mail/", "[{\"zarf\":{\"icerik\":", b'1'), ("/mail/", "[", b'1')][i % 3])); }
         let mut d = prober(&std::iter::once(&own).chain(&others).collect::<Vec<_>>(), 1);
         // so short that all are asked at once
         (d.mail_wait, d.kind, d.interval) = (1, 1, Duration::from_secs(80));
@@ -1176,7 +1210,7 @@ mod tests {
         assert!(next_round(&mut d)[0].contains("no node of --nodes answers"));
         let other = Stub::new(100, 0);
         let l = next_round(&mut prober(&[&own, &other], 1));
-        assert!(l[0].contains("no node of its own is up to date") && l[0].contains("longer, or takes longer"), "{l:?}");
+        assert!(l[0].contains("no node of its own is up to date") && l[0].contains("its answer is cut (too long, too slow, "), "{l:?}");
         // without records: it does not say the next number
         own.is(|s| (s.floods, s.from) = (Some("/seq/"), 0));
         let l = next_round(&mut prober(&[&own], 1));
@@ -1196,12 +1230,12 @@ mod tests {
         let mut d = prober(&[&own, &odd], 1);
         let mut n = 0;
         let mut round = |set: &dyn Fn(&mut Said)| {
-            odd.is(|s| { (s.floods, s.off) = (None, false); set(s) });
+            odd.is(|s| { (s.floods, s.off, s.full) = (None, false, false); set(s) });
             own.is(|s| s.mined = n);
-            n += 1;
             let l = next_round(&mut d);
             let t = own.got();
-            let r = if t[0]["yeni"].as_str().unwrap().contains(&odd.address) { ["mesaj", "site", "isim"].map(|w| says(&t[0], &odd, w)) } else { [None; 3] };
+            n += t.len() as i64;
+            let r = if t.is_empty() { [None; 3] } else if t[0]["yeni"].as_str().unwrap().contains(&odd.address) { ["mesaj", "site", "isim"].map(|w| says(&t[0], &odd, w)) } else { [None; 3] };
             (r, l.into_iter().filter(|l| l.contains(&odd.url) && !l.starts_with("not measured")).collect::<Vec<_>>())
         };
         let (yes, no) = (Some(true), Some(false));
@@ -1211,11 +1245,13 @@ mod tests {
         own.is(|s| s.floods = Some("/envelope"));
         assert_eq!(round(&cut), ([None, yes, yes], vec![]));
         own.is(|s| (s.floods, s.fails) = (None, true));
-        assert_eq!(round(&cut).0[0], None);
-        assert_eq!(round(&good).0[0], yes);
+        assert_eq!(round(&cut).0, [None; 3]);
+        assert_eq!(round(&good).0, [None; 3], "what the own node in use does not do, nobody is measured by");
         own.is(|s| s.fails = false);
         assert_eq!(round(&cut), ([no, yes, yes], vec![format!("WARNING: {} mesaj goes on being cut: from now on that counts as failed", odd.url)]));
         assert_eq!(round(&cut), ([no, yes, yes], vec![]), "said once");
+        // a wrong answer is a failure and takes nothing away
+        assert_eq!(round(&|s| s.full = true).0, [no, yes, yes]);
         // silence is a failure and takes nothing away
         assert_eq!(round(&|s| s.off = true), ([no; 3], vec![]));
         assert_eq!(round(&cut), ([no, yes, yes], vec![]));
@@ -1224,6 +1260,96 @@ mod tests {
         assert_eq!(round(&cut).0, [no, yes, yes]);
         // its word about itself: all kinds
         for i in 0..4 { let (r, l) = round(&|s| s.floods = Some("/status")); assert_eq!((r, l.len()), if i < 3 { ([no, None, None], 0) } else { ([no; 3], 3) }); }
+    }
+    /// What the own node in use does not do itself, nobody fails for: somebody can have filled every node alike
+    #[test]
+    fn what_the_own_node_cannot_do_fails_nobody() {
+        let (own, second, odd) = (Stub::new(100, 0), Stub::new(100, 0), Stub::new(100, 0));
+        let mut d = prober(&[&own, &second, &odd], 2);
+        let mut n = 0;
+        let mut round = |full: [bool; 3]| {
+            for (s, f) in [&own, &second, &odd].into_iter().zip(full) { s.is(|s| (s.full, s.mined) = (f, n)); }
+            n += 1;
+            let l = next_round(&mut d);
+            let t = own.got();
+            ([&own, &second, &odd].map(|x| if t[0].to_string().contains(&x.address) { says(&t[0], x, "mesaj") } else { None }), l)
+        };
+        let line = format!("WARNING: its own node {} fails mesaj itself: nothing of that kind is written in this round", own.url);
+        assert_eq!(round([false; 3]), ([Some(true); 3], vec![]));
+        assert_eq!(round([true; 3]), ([None; 3], vec![line.clone()]));
+        assert_eq!(round([true, false, false]), ([None; 3], vec![line]), "the one in use, and not any");
+        assert_eq!(round([false, false, true]), ([Some(true), Some(true), Some(false)], vec![]));
+        assert_eq!(round([false, true, false]), ([Some(true), Some(false), Some(true)], vec![]));
+        // and a cut in such a round is no debt, also when another own node could do it; a page and a name the same
+        for own_cut in [false, true] {
+            own.is(|s| (s.full, s.floods) = (!own_cut, own_cut.then_some("/envelope")));
+            odd.is(|s| (s.full, s.floods) = (false, Some("/envelope")));
+            for _ in 0..4 { d.kind += 1; d.one_kind(); }
+            assert!(d.cuts.get(&(odd.url.clone(), "mesaj")).map_or(0, |x| x.0) == 0, "{own_cut}");
+        }
+        odd.is(|s| s.floods = None);
+        own.is(|s| s.floods = Some("/site-proof/"));
+        odd.is(|s| s.floods = Some("/site-proof/"));
+        for _ in 0..4 { d.kind += 1; d.one_kind(); }
+        assert!(d.cuts.get(&(odd.url.clone(), "site")).map_or(0, |x| x.0) == 0);
+    }
+    /// The mail has the same debt, and it is the same on a network without records
+    #[test]
+    fn cuts_of_the_mail_and_without_records() {
+        let own = Stub::new(100, 0);
+        let odd = Stub::new(100, 0).friend(&own);
+        let mut d = prober(&[&own, &odd], 1);
+        (d.mail_wait, d.kind) = (1, 1);
+        next_round(&mut d);
+        own.got();
+        odd.is(|s| s.floods = Some("/mail/"));
+        for i in 1..=4 {
+            own.is(|s| s.mined = i);
+            let l = next_round(&mut d);
+            assert_eq!(l.iter().any(|l| l.contains("mail goes on being cut")), i == 4, "{i}: {l:?}");
+            assert_eq!(says(&own.got()[0], &odd, "mail"), if i < 4 { None } else { Some(false) }, "{i}");
+        }
+        for n in [&own, &odd] { n.is(|s| (s.from, s.compact, s.mined, s.floods) = (0, false, 0, None)); }
+        odd.is(|s| s.floods = Some("/envelope"));
+        let mut d = prober(&[&own, &odd], 1);
+        for i in 1..=4 {
+            next_round(&mut d);
+            let l: Vec<bool> = own.got().iter().filter(|t| t["dugum"] == odd.address.as_str() && t["is"] == "mesaj").map(|t| t["basari"] == true).collect();
+            assert_eq!(l, if i < 4 { vec![] } else { vec![false] }, "{i}");
+        }
+    }
+    /// What breaks in the program while it asks one entry is that entry's round, and says nothing about it
+    #[test]
+    fn one_that_breaks_does_not_end_the_round() {
+        assert_eq!(side_by_side(3, 2, |i| if i == 1 { panic!("a trial breaks this one") } else { i }), [Some(0), None, Some(2)]);
+        let (own, odd, good) = (Stub::new(100, 0), Stub::new(100, 0), Stub::new(100, 0));
+        let mut d = prober(&[&own, &odd, &good], 1);
+        next_round(&mut d);
+        own.got();
+        for (i, path_) in ["/status", "/envelope"].into_iter().enumerate() {
+            ask::BREAKS.lock().unwrap().push((odd.url.clone(), path_));
+            own.is(|s| s.mined = i as i64 + 1);
+            assert_eq!(next_round(&mut d), [format!("WARNING: the program itself broke while it asked {}: not measured in this round", odd.url)]);
+            let t = own.got();
+            assert!(!t[0]["yeni"].as_str().unwrap().contains(&odd.address) && says(&t[0], &good, "mesaj") == Some(true), "{path_}");
+            ask::BREAKS.lock().unwrap().retain(|x| x.0 != odd.url);
+        }
+    }
+    /// Nothing can be written about one that was never there. That is said, or its old score would stand still without a word
+    #[test]
+    fn one_that_never_said_who_it_is_is_named() {
+        let (own, odd) = (Stub::new(100, 0), Stub::new(100, 0));
+        odd.is(|s| s.off = true);
+        let mut d = prober(&[&own, &odd], 1);
+        let line = format!("WARNING: no answer, and it is not known who they are: {}. They are not measured, and a score that they have stands still", odd.url);
+        let said: Vec<usize> = (0..41).filter(|_| next_round(&mut d).contains(&line)).collect();
+        assert_eq!(said, [0, 20, 40]);
+        // one that has said it once has results
+        odd.is(|s| s.off = false);
+        next_round(&mut d);
+        odd.is(|s| s.off = true);
+        d.kind += 40;
+        assert!(!next_round(&mut d).contains(&line));
     }
     /// The number stands also when another own node takes over, and two entries with one identity have one each and one result together
     #[test]
@@ -1289,6 +1415,30 @@ mod tests {
             assert_eq!((a.got().len(), b.got().len(), d.outbox.rounds()), if own == 2 { (0, 1, 1) } else { (0, 0, 2) }, "{own}");
             for n in [&a, &b] { n.is(|s| s.mined = 0); }
         }
+    }
+    /// The same at a start, where the identity is that of the file. Taking out the line of the entry, as docs/PROBERS.md says it, lets it change
+    #[test]
+    fn an_own_node_with_another_identity_at_the_start() {
+        let dir = std::env::temp_dir().join(format!("jj-prober-own-identity-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("k.state");
+        let (a, b, other) = (Stub::new(100, 0), Stub::new(100, 0), Stub::new(100, 0));
+        let run = || { let mut d = prober(&[&a, &b, &other], 2); d.keeps(file.clone()).unwrap(); d.lines.clear(); d };
+        next_round(&mut run());
+        for n in [&a, &b] { n.got(); n.is(|s| s.mined = 1); }
+        a.is(|s| s.names = Some(identity()));
+        let l = next_round(&mut run());
+        assert!(l.iter().any(|l| l.contains("the rounds go to") && l.contains(&format!("; {}: it does not give the identity as which it is measured", a.url))), "{l:?}");
+        assert_eq!((a.got().len(), b.got().len()), (0, 1));
+        for n in [&a, &b] { n.is(|s| s.mined = 2); }
+        // whichever stands last, no line but its own changes
+        let text = std::fs::read_to_string(&file).unwrap();
+        let lines: Vec<&str> = text.lines().filter(|l| !l.contains(&a.url)).collect();
+        assert_eq!(lines.len() + 1, text.lines().count());
+        std::fs::write(&file, lines.join("\n").replace(",\n      }", "\n      }")).unwrap();
+        next_round(&mut run());
+        assert_eq!((a.got().len(), b.got().len()), (1, 0));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
     /// A run has one network: that of the first own node that can be used
     #[test]
@@ -1419,7 +1569,7 @@ mod tests {
         let mut d = run();
         assert_eq!((next_round(&mut d), a.got().len()), (vec![], 1));
         let me = account_from_seed([1; 32]).address;
-        let text = |l: &[(&str, i64)]| json!({ "prober": me, "networks": l.iter().map(|(name, n)| (name.to_string(), json!({ "next": n, "entries": { a.url.clone(): a.address } }))).collect::<serde_json::Map<_, _>>() }).to_string();
+        let text = |l: &[(&str, i64)]| format!("{:#}", json!({ "prober": me, "networks": l.iter().map(|(name, n)| (name.to_string(), json!({ "next": n, "entries": { a.url.clone(): a.address } }))).collect::<serde_json::Map<_, _>>() })) + "\n";
         let kept = |n: i64| std::fs::read_to_string(&file).unwrap() == text(&[("box", n)]);
         assert!(kept(40));
         // the same node on a shorter branch: a new run does not take its number at once
@@ -1458,7 +1608,13 @@ mod tests {
         let mut d = prober(&[&a], 1);
         d.keeps(dir.join("nowhere").join("x")).unwrap();
         let l = next_round(&mut d);
-        assert!(l.len() == 2 && l.iter().all(|l| l.contains("cannot write")) && a.got().len() == 1, "{l:?}");
+        assert!(l.len() == 1 && l[0].contains("cannot write") && a.got().len() == 1, "{l:?}");
+        a.is(|s| s.mined = 31);
+        assert_eq!(next_round(&mut d).len(), 1, "in each round");
+        // nothing has changed since, and there is a place for it now
+        std::fs::create_dir(dir.join("nowhere")).unwrap();
+        d.hand_over();
+        assert!(heard(&mut d).is_empty() && dir.join("nowhere").join("x").is_file());
         std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
@@ -1484,6 +1640,7 @@ mod tests {
     fn how_many_are_its_own() {
         let n = |x: &str| own_count(Some(&x.to_string()), 3).ok();
         assert_eq!((own_count(None, 3), n("1"), n("3")), (Ok(1), Some(1), Some(3)));
+        assert!(own_count(None, 0).unwrap_err().contains("usage: "));
         for x in ["0", "4", "", "-1", "2.0", "true", "two"] { assert_eq!(n(x), None, "{x}"); }
     }
 }

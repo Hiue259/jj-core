@@ -49,15 +49,17 @@ decides about the results of the identity that it gives, and about no others. Th
 counts as a failure of the first. The log names each new one: `<node> is measured as <identity>`. The program does not check that an entry holds the identity that it names. So take only nodes into the list whose
 address their operator has told you, and compare the identity with what the operator says. If two entries name one identity and you do not know why, take one of them out.
 
-**What counts as a failure:** that a node said no or something wrong, or that it said nothing in the time that a request has. What was cut, because it was longer than an answer may be or took longer, is **not measured**. A kind that
+**What counts as a failure:** that a node said no or something wrong, or that it said nothing in the time that a request has. What was cut, because it was longer than an answer may be, took longer, or had more open brackets or a longer number than an answer may have, is **not measured**. A kind that
 goes on being cut while the own node in use can be measured counts as failed; the log says when that begins and ends.
+
+**What the own node in use fails itself, nobody is measured by** in that round: the reason can be the same for all nodes. The log says so. For the mail one own node that has it is enough.
 
 - Of an answer only the fields that are needed are kept. It may have 1 MB, a file of a site 9 MB, `/probe-list` 3 MB, and `/status` of an own node, `/sites`, `/name-list` and the mail under a tag 32 MB and ten seconds.
 - The `/status` of an entry that is only measured is read up to its identity and no further.
 - Every request has its whole time, whatever the others took. The entries are asked beside each other, so many at once that a round takes no more than half the interval even if each of them takes all its time. More than
   64 at once it never is: that is enough for about 190 entries at 300 s, since one entry can take 35 s and three after each other fit into half the interval. With more the log says that a round can take longer.
   The stamps for what is left at the entries are made before anybody is asked, and their time comes off that half: about a tenth of a second of one processor for each entry.
-  What the prober fetches from its own nodes before that (a page, a name) is not in this calculation. The interval begins when the round has ended.
+  What the prober asks its own nodes before and after that (a page, a name, the mail once more, handing over the round) is not in this calculation. The interval begins when the round has ended.
 
 - **Put a node that you run yourself first.** With two or more of them, put them all in front and say how many (`--own 2`): the program uses the first one that is up to date, asks the others too who
   owns a name and which pages there are, and compares once in a round what they have in the chain. They need the same rules file.
@@ -74,7 +76,7 @@ The program keeps a small state in `<key file>.state`: the prober's address, and
 names a lower number is so believed after 60 looks only, as in the run before, and each round says that it waits. The number is kept only on a network with `proberRecordHeight`. The start names what was kept. If the file cannot be read or
 belongs to another key, the prober does not start and says why.
 
-- **To let one entry change its identity:** stop the prober, take the line of this address out of `entries` in the file, start the prober, and compare the new line `<node> is measured as <identity>` with what the operator says.
+- **To let one entry change its identity:** stop the prober, take the line of this address out of `entries` in the file (each entry has a line of its own, once this version has written the file; behind the last one there is no comma), start the prober, and compare the new line `<node> is measured as <identity>` with what the operator says.
   The same if the new identity is that of an own node: until then that node is not used, and the next own one takes over or the rounds wait.
 - **If a network begins anew under the same name:** stop the prober, delete the file, start the prober. Every entry then gives its identity anew, so compare them all.
 - While the prober runs, a change of the file does nothing.
@@ -84,7 +86,7 @@ What the log says:
 
 | Line | Meaning |
 |---|---|
-| `the rounds go to <node> now; <node>: <why>` | another own node is used from here on, or the same one again after a wait, and what is wrong with those before it (`it does not answer`; `its answer is longer, or takes longer, than an answer may`; `it does not give the identity as which it is measured`; `its rules name another network than the one that this run is on`, which is that of the first own node that could be used; …). A node counts as up to date if it answers and its newest block is not older than 30 block times by its own clock |
+| `the rounds go to <node> now; <node>: <why>` | another own node is used from here on, or the same one again after a wait, and what is wrong with those before it (`it does not answer`; `its answer is cut (…)`; `it does not give the identity as which it is measured`; `its rules name another network than the one that this run is on`, which is that of the first own node that could be used; …). A node counts as up to date if it answers and its newest block is not older than 30 block times by its own clock |
 | `WARNING: no node of its own is up to date` | in each round until one is. The own nodes are syncing or not running, or the network stands still. The rounds wait; they have results of `mesaj` only |
 | `WARNING: no node of --nodes answers` | nothing was measured, and nothing is made up for later |
 | `WARNING: its own nodes do not name the same owner`, `… the same pages` | nothing of that kind is measured in this round. Now and then right after a change; look at the nodes if it stays |
@@ -104,8 +106,11 @@ What the log says:
 | `WARNING: <node>: the list is full`, `… have no room at its number any more` | the results that are named there are not written |
 | `WARNING: 100 rounds wait for the chain; the oldest is given up` | the network stands still, or the own node does not pass the records on |
 | `WARNING: <node> gives the identity …`, `… no identity (adres)` | all of it counts as failed for the identity that is kept, or it is not measured if it never gave one. If its operator made a new identity, see above |
-| `WARNING: cannot write <file>` | the state file, see above. The prober goes on; after a restart it knows less |
-| `not measured, because an answer was longer, or took longer, than an answer may: <node> <kind>, …` | see "What counts as a failure". All kinds of an entry: already its `/status` |
+| `WARNING: cannot write <file>` | the state file, see above. The prober goes on and tries it again; after a restart it knows less |
+| `WARNING: no answer, and it is not known who they are: <node>, …` | in the first round and then every 20 rounds. These entries have not answered since the state file was made. They get no results, not even failures, so a score that they have from before stands still. Look whether the address is right and the node runs |
+| `WARNING: its own node <node> fails <kind> itself` | nothing of this kind is written in this round, for nobody. Look at that node if it stays |
+| `WARNING: the program itself broke while it asked <node>` | an error in the prober, not in the node. Please report it with the lines before it |
+| `not measured, because an answer was cut (…): <node> <kind>, …` | see "What counts as a failure". All kinds of an entry: already its `/status` |
 | `WARNING: <node> <kind> goes on being cut`, `<node> <kind>: an answer that is cut counts as not measured again` | from the first line to the second one a cut of this kind counts as failed |
 | `WARNING: N entries, and 64 are asked at once at most` | in the first round and then every 20 rounds, see above. A longer `--interval` or a shorter list |
 | `WARNING: none of its own nodes gives the file <hash>` | no `site` in this round. An own node names a page that it does not have, or its line is too slow for it (30 seconds) |

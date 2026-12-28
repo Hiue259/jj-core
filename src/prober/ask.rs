@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -16,7 +17,7 @@ pub enum No {
     Bad,
     /// nothing came in the time that the request has
     Silent,
-    /// it began, and was longer in bytes or in time than an answer may be
+    /// it began, and was longer in bytes or in time than an answer may be, or had more open brackets or a longer number than one may have
     Cut,
 }
 impl No {
@@ -123,7 +124,9 @@ impl Read for Coming {
 const TEXT_MOST: usize = 2 * crate::wallet::MAIL_ENVELOPE_MAX;
 /// A node reads what it is given with serde_json, which refuses more than 128 brackets in each other. So nothing that others left there is this deep
 const DEEP_MOST: usize = 1000;
-/// JSON on its way to the parser, which holds a text until it ends, and a byte for each open bracket
+/// The parser also holds a number until it ends. A node writes the numbers that it holds itself, and none of them has so many digits
+const NUMBER_MOST: usize = 1000;
+/// JSON on its way to the parser, which holds a text and a number until it ends, and a byte for each open bracket
 struct Lean<'a, R> { r: R, text: bool, escaped: u8, long: usize, past: bool, deep: usize, over: &'a Cell<bool> }
 impl<'a, R: Read> Lean<'a, R> { fn new(r: R, over: &'a Cell<bool>) -> Self { Lean { r, text: false, escaped: 0, long: 0, past: false, deep: 0, over } } }
 impl<R: Read> Read for Lean<'_, R> {
@@ -139,11 +142,17 @@ impl<R: Read> Read for Lean<'_, R> {
                     // not in the middle of a letter or of an escaped one
                     if self.long > TEXT_MOST + 1 && self.escaped == 0 && c & 0xC0 != 0x80 { self.past = true; }
                     self.escaped = match self.escaped { 0 => u8::from(c == b'\\'), 1 if c == b'u' => 4, x => x - 1 };
-                    if ends { (self.text, self.past) = (false, false); }
+                    if ends { (self.text, self.past, self.long) = (false, false, 0); }
                     if self.past { continue; }
                 } else {
-                    match c { b'"' => (self.text, self.long) = (true, 0), b'[' | b'{' => self.deep += 1, b']' | b'}' => self.deep = self.deep.saturating_sub(1), _ => {} }
-                    if self.deep > DEEP_MOST { self.over.set(true); return Err(ErrorKind::Other.into()); }
+                    match c {
+                        b'"' => (self.text, self.long) = (true, 0),
+                        b'[' | b'{' => (self.deep, self.long) = (self.deep + 1, 0),
+                        b']' | b'}' => (self.deep, self.long) = (self.deep.saturating_sub(1), 0),
+                        b',' | b':' | b' ' | b'\n' | b'\r' | b'\t' => self.long = 0,
+                        _ => self.long += 1,
+                    }
+                    if self.deep > DEEP_MOST || !self.text && self.long > NUMBER_MOST { self.over.set(true); return Err(ErrorKind::Other.into()); }
                 }
                 part[kept] = c;
                 kept += 1;
@@ -152,6 +161,9 @@ impl<R: Read> Read for Lean<'_, R> {
         }
     }
 }
+/// Requests that panic, for the trials: an entry, and how the path begins
+#[cfg(test)]
+pub static BREAKS: Mutex<Vec<(String, &'static str)>> = Mutex::new(Vec::new());
 /// The ends of a request: the answer has to begin within `first`, and be there within `all`, and has so many bytes at most
 #[derive(Clone, Copy)]
 pub struct Ends { pub first: Duration, pub all: Duration, pub most: usize }
@@ -167,6 +179,8 @@ impl Asks {
         self.bytes_of(url, path_, body, ends, |code_, r| read(code_, Lean::new(r, &over))).map_err(|no| if over.get() { No::Cut } else { no })
     }
     fn bytes_of<T>(&self, url: &str, path_: &str, body: Option<&Value>, ends: Ends, read: impl FnOnce(u16, &mut BufReader<&mut Coming>) -> Option<T>) -> Result<T, No> {
+        #[cfg(test)]
+        assert!(!BREAKS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(u, p)| u == url && path_.starts_with(p)), "a trial breaks this one");
         let begin = Instant::now();
         let server = url.strip_prefix("http://").ok_or(No::Bad)?.trim_end_matches('/');
         let known = self.at.lock().unwrap().get(url).copied();
@@ -223,13 +237,28 @@ fn head(r: &mut impl BufRead) -> Option<u16> {
         else if line == b"\r\n" { return code_; }
     }
 }
-/// Where a name leads. The system asks for it as long as it likes, so somebody else waits for that. None: nowhere, or not within this time
+/// So many names are looked up at once at most, those included that nobody waits for any more. The unit of the server scripts counts on it (TasksMax)
+const LOOKS: usize = 64;
+/// A place among them, as long as it is there
+struct Look(&'static AtomicUsize);
+impl Drop for Look { fn drop(&mut self) { self.0.fetch_sub(1, Ordering::SeqCst); } }
+/// Where a name leads. The system asks for it as long as it likes, so somebody else waits for that. None: nowhere, or not within this time, or no place or no thread was free in it
 fn look_up(server: &str, time: Duration) -> Option<SocketAddr> {
+    static UNDER_WAY: AtomicUsize = AtomicUsize::new(0);
     if let Ok(a) = server.parse() { return Some(a); }
+    look_up_by(&UNDER_WAY, server, time, |s| s.to_socket_addrs().ok().and_then(|mut l| l.next()))
+}
+fn look_up_by(under_way: &'static AtomicUsize, server: &str, time: Duration, find: impl FnOnce(&str) -> Option<SocketAddr> + Send + 'static) -> Option<SocketAddr> {
+    let end = Instant::now() + time;
+    while under_way.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < LOOKS).then_some(n + 1)).is_err() {
+        if Instant::now() >= end { return None; }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let place = Look(under_way);
     let (say, hear) = std::sync::mpsc::channel();
     let server = server.to_string();
-    std::thread::spawn(move || { let _ = say.send(server.to_socket_addrs().ok().and_then(|mut l| l.next())); });
-    hear.recv_timeout(time).ok().flatten()
+    std::thread::Builder::new().spawn(move || { let a = find(&server); drop(place); let _ = say.send(a); }).ok()?;
+    hear.recv_timeout(end.saturating_duration_since(Instant::now())).ok().flatten()
 }
 
 #[cfg(test)]
@@ -270,8 +299,36 @@ mod tests {
         // no end of a text: an escaped quotation mark. No bracket: one in a text
         assert_eq!(over(format!("{{\"b\":\"{}\",\"a\":1}}", "[".repeat(2 * DEEP_MOST))), (Some(json!({ "a": 1 })), false));
         assert_eq!(over(deep(DEEP_MOST)), (None, true));
+        // a number, wherever one can stand. Many short ones are no long one, and digits in a text are none
+        let digits = |n: usize| "1".repeat(n);
+        for (before, after) in [("{\"a\":", "}"), ("{\"b\":[", "]}"), ("{\"b\":\"x\",\"a\":-", "}"), ("{\"b\":0.", "}")] {
+            let sign = usize::from(before.ends_with('-')) + 2 * usize::from(before.ends_with('.'));
+            assert!(!over(format!("{before}{}{after}", digits(NUMBER_MOST - sign))).1, "{before}");
+            assert_eq!(over(format!("{before}{}{after}", digits(NUMBER_MOST + 1 - sign))), (None, true), "{before}");
+        }
+        for short in ["1,", "1 ,", "1\n,", "1\t,"] { assert_eq!(over(format!("{{\"b\":[{}1],\"a\":\"{}\"}}", short.repeat(NUMBER_MOST), digits(2 * NUMBER_MOST))), (Some(json!({ "a": digits(2 * NUMBER_MOST) })), false), "{short:?}"); }
         // a longer text is no cut, whatever is in it, and what comes after it is there
         for x in ["x", "\\\"", "\\u0001", "\\\\", "\u{20ac}", "["] { assert_eq!(over(format!("{{\"b\":\"{0}\",\"{0}\":1,\"a\":\"y\"}}", x.repeat(TEXT_MOST))), (Some(json!({ "a": "y" })), false), "{x}"); }
+    }
+    /// Names whose lookup hangs hold no more than their places. The next one waits for a place as long as its request may, and then there is no answer
+    #[test]
+    fn lookups_that_hang_do_not_pile_up() {
+        static UNDER_WAY: AtomicUsize = AtomicUsize::new(0);
+        static STARTED: AtomicUsize = AtomicUsize::new(0);
+        static GO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let hang = |_: &str| { STARTED.fetch_add(1, Ordering::SeqCst); while !GO.load(Ordering::SeqCst) { std::thread::sleep(Duration::from_millis(5)); } None };
+        let ms = Duration::from_millis;
+        for _ in 0..LOOKS + 5 { assert_eq!(look_up_by(&UNDER_WAY, "x:1", ms(20), hang), None); }
+        assert_eq!(UNDER_WAY.load(Ordering::SeqCst), LOOKS);
+        std::thread::scope(|s| {
+            let next = s.spawn(|| look_up_by(&UNDER_WAY, "x:1", Duration::from_secs(60), |_| "127.0.0.1:7".parse().ok()));
+            std::thread::sleep(ms(100));
+            GO.store(true, Ordering::SeqCst);
+            assert_eq!(next.join().unwrap(), "127.0.0.1:7".parse().ok(), "it gets the first place that is free");
+        });
+        assert_eq!(STARTED.load(Ordering::SeqCst), LOOKS);
+        let begin = Instant::now();
+        while UNDER_WAY.load(Ordering::SeqCst) > 0 { assert!(begin.elapsed().as_secs() < 60, "the places are given back"); std::thread::sleep(ms(5)); }
     }
     #[test]
     fn how_an_answer_ends() {
