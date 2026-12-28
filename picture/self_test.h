@@ -1073,9 +1073,11 @@ static void ekranDene(const std::function<void(const char*, bool)>& bak) {
   }
   { // on the way
     denemeEkran = BUYUK;
+    const int g0 = std::exchange(denemeGiris, 1);
     ozellikAc(0);
     don([] { return odaAciliyor; }, 5000);
     bak("another screen while a room is entered: it is laid out when it is there", gec(KUCUK) && icinde(yerler(ozPencere)));
+    denemeGiris = g0;
     gec(BUYUK);
     const bool gitti = odaGec(1) && don([] { return akisYolda(); }, 5000);
     bak("and from room to room", gitti && gec(KUCUK) && ozRenk == 1 && icinde(yerler(ozPencere)));
@@ -1418,6 +1420,7 @@ static int kendiniDene(const std::wstring& yol) {
     fflush(f);
     kotu += !iyi;
   };
+  denemeGiris = 6; // a room is entered more than two hundred times
   akisDene(bak);
   ekranDene(bak);
   // the JSON reader takes what can be read in one way only

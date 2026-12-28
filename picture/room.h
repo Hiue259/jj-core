@@ -2967,7 +2967,7 @@ static void odaSaat() {
   double simdi = simdiMs();
   if (akisYolda()) return akisSaat();
   if (odaAciliyor) {
-    float t = (float)((simdi - odaBas) / 1500);
+    float t = (float)((simdi - odaBas) * denemeGiris / 1500);
     bool kat;
     {
       std::lock_guard<std::mutex> k(odaKilit);
@@ -3014,7 +3014,7 @@ static void odaSaat() {
   }
   if (!odaHazir) return;
   if (!odaYaziBitti) { // title and fields appear softly
-    float a = std::clamp((float)((simdi - odaVaris) / 420), 0.f, 1.f);
+    float a = std::clamp((float)((simdi - odaVaris) * denemeGiris / 420), 0.f, 1.f);
     if (ozPencere) SetLayeredWindowAttributes(ozPencere, 0, (BYTE)(255 * yumusak(a)), LWA_ALPHA);
     GdiFlush();
     memcpy(sahnePx, odaDuran.data(), odaDuran.size() * 4);

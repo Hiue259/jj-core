@@ -123,6 +123,7 @@ static std::wstring
 static bool odaSonuyor = false;
 static double odaSonBas = 0, odaCikisBas = 0;
 static bool odaAciliyor = false, odaKapaniyor = false, odaHazir = false, odaYaziBitti = false;
+static int denemeGiris = 1; // check build: a room is entered so many times faster
 static double odaBas = 0, odaVaris = 0;
 static HFONT odaYazi = nullptr, odaCiktiYazi = nullptr;
 static HBRUSH odaAlanFirca = nullptr, odaCiktiFirca = nullptr;
