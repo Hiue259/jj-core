@@ -514,12 +514,18 @@ static void odaYeniEkran() { // the screen has another size: the open room is la
   }
   kartYerles();
   odaYenile();
-  odaYerBak = simdiMs() + 3000;
+  const double son = simdiMs();
+  odaYeniAra = odaYeniAra > 0 && son - odaYeniSon < 5000 ? std::min(odaYeniAra * 2, 2000.) : 250;
+  odaYeniSon = son;
+  odaYerBak = son + 3000;
   if (oS1 > odaKatOlcek * 1.02f) odaKeskinKur(); // until it is there the web is drawn from the smaller one
   gunluk("oda yeni ekrana kuruldu: %dx%d, %.0f ms", penW, penH, simdiMs() - t0);
 }
 static void odaEkranSaat() { // with each frame of the open room, also while work is waited for
-  if (baskaEkran()) return odaYeniEkran();
+  if (baskaEkran()) { // the first change is followed at once. If Windows says something else each time, the room does not lay itself out without end: it waits longer and longer, and still comes to the last answer
+    if (simdiMs() - odaYeniSon >= odaYeniAra) odaYeniEkran();
+    return;
+  }
   if (odaKeskinGeldi.exchange(false)) {
     odaZeminKur();
     odaYenile();

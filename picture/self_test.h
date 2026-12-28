@@ -1054,6 +1054,24 @@ static void ekranDene(const std::function<void(const char*, bool)>& bak) {
     bak("another screen: the light of another room has its new size", vardi1 && oldu && kartBoy[3].cx > boy && kartBoy[3].cx == 2 * ow(24));
     kartIsik[3] = false;
   }
+  { // Windows says another size each time it is asked
+    gir(1, BUYUK);
+    std::vector<double> an;
+    don([&] {
+      if (odaYeniSon > 0 && (an.empty() || an.back() != odaYeniSon)) an.push_back(odaYeniSon);
+      denemeEkran = penW == BUYUK.right ? KUCUK : BUYUK;
+      return an.size() >= 5;
+    }, 20000);
+    bak("a screen that changes without end: the room lays itself out less and less often", an.size() >= 5 && an[4] - an[0] >= 3500 && an[4] - an[3] >= 1900);
+    bak("and it comes to the size that stays", gec(KUCUK) && icinde(yerler(ozPencere)));
+    const RECT bos{0, 0, 1366, 0};
+    denemeEkran = bos;
+    odaEkranBul(POINT{penX + penW / 2, penY + penH / 2});
+    const bool kaldi = penW == KUCUK.right && penH == KUCUK.bottom;
+    don([] { return false; }, 200);
+    bak("a screen that Windows cannot name: the room keeps its size", kaldi && penW == KUCUK.right && penH == KUCUK.bottom);
+    gir(1, BUYUK);
+  }
   { // Windows cuts the window by itself, and the screen is the old one again before the room has looked
     odaYerBak = 0; // the change before this one is long over
     SetWindowPos(ozPencere, nullptr, 0, 0, 1366, 768, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);

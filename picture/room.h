@@ -2951,6 +2951,7 @@ static void odaBosBak() { // the network or the wallet is another one: the sente
 }
 static void kartSaat();
 static void odaEkranSaat();
+static double odaYeniSon = 0, odaYeniAra = 0; // the open room was laid out anew: when, and how long the next one waits after it (odaEkranSaat)
 static double odaYerBak = 0; // until then it is looked whether Windows has moved the room
 static void odaSaat() {
   kartSaat(); // news of the other rooms
@@ -3598,7 +3599,10 @@ static bool ekranBilgi(POINT p, MONITORINFO& mi) { // the screen at this place
 }
 static void odaEkranBul(POINT p) { // the screen that the room covers: the one at this place
   MONITORINFO mi;
-  ekranBilgi(p, mi);
+  if (!ekranBilgi(p, mi) || IsRectEmpty(&mi.rcMonitor)) { // it was pulled out at this moment
+    if (penW > 0 && penH > 0) return; // the room keeps the one it has, and asks again with its next frame
+    mi.rcMonitor = RECT{0, 0, std::max(GetSystemMetrics(SM_CXSCREEN), 640), std::max(GetSystemMetrics(SM_CYSCREEN), 480)};
+  }
   penX = mi.rcMonitor.left;
   penY = mi.rcMonitor.top;
   penW = mi.rcMonitor.right - penX;
@@ -3677,6 +3681,7 @@ static void ozellikAc(int renk) {
   oRx = ox;
   oRy = oy;
   odaEkranBul(POINT{merkezX, merkezY});
+  odaYeniSon = odaYeniAra = 0;
   odaEkranAl(); // the desktop is captured before our windows are visible
   odaSahneOlc();
   sahneBmp = odaYuzey(sahneDC, sahneW, sahneH, &sahnePx);
