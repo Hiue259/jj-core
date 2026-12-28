@@ -197,6 +197,7 @@ def accounts(p, node, mine, sender, who):
     c.said((x := (t.texts_of(p, o, 40), newest(o, 560))) == (['for the second'], ''), 'the second reads its own box: that text, and none of the first account', f'{x}')
     t.back_to_list(p, o)
     nobody_at(first + 104, 'and no other person')
+    t.tab.at = 0  # an open conversation has led to this tab
     t.own_form(p, o)
     t.fill(p, o, t.FIELD, mine, 'recipient')
     t.fill(p, o, t.FIELD + 1, 'from the second', 'a text of the second account')

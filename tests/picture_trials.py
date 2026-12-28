@@ -1193,15 +1193,17 @@ def texts_of(p, o, right):
         line_of_the_list(o, down, right)
         c.until(p, clipboard, 0.2)
         return clipboard()
-    seen, last = [''], 0
-    for down in range(88, talk_end(o), 10):
+    seen, last, down = [''], 0, 78
+    while (down := down + 10) < talk_end(o):
         t = copied(down)
         if not t and seen[-1]:  # a gap, or an answer that came late: in the middle of a text that would make two of it
             t = copied(down)
-        if t != seen[-1]:
+        new = t != seen[-1]
+        if new:
             seen.append(t)
         if t:
             last = down
+            down += 30 * new  # a text of one line is about 70 high: still inside of it, and the gap below it is not passed over
         elif last and down - last > 300:
             break  # below the last one
     return [t for t in seen if t]
