@@ -343,6 +343,8 @@ fn a_take_that_is_gone_for_a_moment_is_still_waited_for() {
     let hides = Arc::new(Hides::default());
     let mut taker = s.wallet_at(&relay(s.ports[1], hides.clone()), false, &["offer-take", &address, "3"]);
     taker.see("Type yes to take the offer", 30);
+    // between the yes and the next line are the stamp and the take that is sent to the node: if this fails, what the relay saw tells which of them took the time
+    let _shown = Shown(hides.clone(), Instant::now());
     taker.type_("yes");
     taker.see("waiting for the answer of", 60);
     maker.see("type: yes 1", 60);
@@ -426,7 +428,23 @@ fn a_decline_ends_every_take_of_that_offer() {
     for t in &mut takers { until("the reason, for both", 40, || t.text().matches("The maker of the offer has declined. Nothing of yours is locked.").count() == 2); assert!(t.ended(), "{}", t.text()); }
 }
 #[derive(Default)]
-struct Hides { on: AtomicBool, times: AtomicUsize, busy: AtomicBool, none: AtomicUsize }
+struct Hides { on: AtomicBool, times: AtomicUsize, busy: AtomicBool, none: AtomicUsize, passed: Mutex<Vec<Passed>> }
+/// A request that the relay had: its first line, when it had come in full, and when the node's answer to it had been passed on, with the first line of that
+struct Passed { what: String, came: Instant, answered: Option<(Instant, String)> }
+/// When a trial fails: the requests of the program from its yes on, in seconds after it. The stamp of a take is made between the yes and `POST /take`
+struct Shown(Arc<Hides>, Instant);
+impl Drop for Shown { fn drop(&mut self) {
+    if !std::thread::panicking() { return; }
+    let after = |t: Instant| t.saturating_duration_since(self.1).as_secs_f64();
+    let passed = self.0.passed.lock().unwrap_or_else(|e| e.into_inner());
+    let list: Vec<&Passed> = passed.iter().filter(|p| p.came >= self.1).collect();
+    println!("the relay, {:.1} s after the yes:", after(Instant::now()));
+    for p in &list { println!("  {:.1} s {}: {}", after(p.came), p.what, p.answered.as_ref().map_or("no answer yet".into(), |(t, a)| format!("{:.1} s {}", after(*t), a))); }
+    match list.iter().find(|p| p.what.starts_with("POST /take ")) {
+        Some(p) => println!("  the stamp was ready after {:.1} s at the latest", after(p.came)),
+        None => println!("  no take was sent: the stamp was not ready, or the program was not that far"),
+    }
+} }
 /// for `none`: the node refuses takes; offers too; and the list of takes as well
 const NO_TAKES: usize = 1;
 const NO_BOARD: usize = 2;
@@ -444,6 +462,8 @@ fn pass(mut s: TcpStream, port: u16, h: &Hides) -> Option<()> {
     loop { let at = head.len(); if r.read_line(&mut head).ok()? == 0 { return None; } let l = head[at..].to_lowercase(); if l.trim().is_empty() { break; } if let Some(n) = l.strip_prefix("content-length:") { length = n.trim().parse().ok()?; } }
     let mut b = vec![0; length];
     r.read_exact(&mut b).ok()?;
+    let line = |b: &str| b.lines().next().unwrap_or("").to_string();
+    let no = { let mut l = h.passed.lock().unwrap(); l.push(Passed { what: line(&head), came: Instant::now(), answered: None }); l.len() - 1 };
     if h.on.load(SeqCst) && head.starts_with("GET /takes/") {
         let (code, v) = if h.busy.load(SeqCst) { ("503 Service Unavailable", json!({ "hata": "opening" }).to_string()) } else { ("200 OK", json!({ "time": now(), "takes": [], "declined": [] }).to_string()) };
         h.times.fetch_add(1, SeqCst);
@@ -457,7 +477,12 @@ fn pass(mut s: TcpStream, port: u16, h: &Hides) -> Option<()> {
     let head: String = head.split_inclusive("\r\n").filter(|l| !l.to_lowercase().starts_with("connection:") && *l != "\r\n").collect();
     write!(n, "{}Connection: close\r\n\r\n", head).ok()?;
     n.write_all(&b).ok()?;
-    std::io::copy(&mut n, &mut s).ok().map(|_| ())
+    let mut first = [0; 512];
+    let had = n.read(&mut first).ok()?;
+    let sent = s.write_all(&first[..had]).and_then(|_| std::io::copy(&mut n, &mut s));
+    let said = format!("{}{}", line(&String::from_utf8_lossy(&first[..had])), if sent.is_err() { " (not passed on in full)" } else { "" });
+    h.passed.lock().unwrap()[no].answered = Some((Instant::now(), said));
+    sent.ok().map(|_| ())
 }
 
 /// The maker changes the price while a take waits: its number is gone, and a yes to it locks nothing. And what `offer-take` itself refuses.
