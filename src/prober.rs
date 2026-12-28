@@ -13,7 +13,11 @@
 //! The key file has the same format as the JavaScript prober's ({ gizli: PKCS8 hex }); its content is never printed anywhere.
 mod ask;
 use ask::{Asks, Ends, Keep, No};
-use crate::wallet::{prepare_stamp, account_from_seed, derive_mailbox, open_mail, write_mail, site_manifest, Account};
+#[cfg(not(test))]
+use crate::wallet::prepare_stamp;
+#[cfg(test)]
+use tests::prepare_stamp;
+use crate::wallet::{account_from_seed, derive_mailbox, open_mail, write_mail, site_manifest, Account};
 use crate::services::{base64_encode, mail_stamp_text, message_stamp_text, file_hash, random32, site_proof, Identity, MAIL_BITS, MESSAGE_BITS};
 use crate::probes::{self, Answer, Outbox, View};
 use serde_json::{json, Value};
@@ -305,7 +309,6 @@ impl Prober {
     /// The first is for the mail, the others are for an envelope for each entry
     fn stamps(&mut self, mut of: Vec<(String, i64, Value)>) -> Vec<Value> {
         let begin = Instant::now();
-        debug_assert!(self.asks.quiet());
         let made = side_by_side(of.len(), std::thread::available_parallelism().map_or(1, |n| n.get()), |i| prepare_stamp(&of[i].0, of[i].1));
         let (n, fits) = workers(self.interval, begin.elapsed(), self.nodes.len());
         self.workers = n;
@@ -620,8 +623,8 @@ mod tests {
         crowd: usize, crowd_first: bool, mail_asks: usize, no_file: bool,
         /// after its identity `/status` goes on without an end; how often it was asked for a file
         long_tail: bool, files: usize,
-        /// where the path begins with this: no answer at all; this text and then 24 MB of one letter; it wants a stamp with an envelope
-        hangs: Option<&'static str>, one_long: Option<(&'static str, &'static str, u8)>, strict: bool,
+        /// when it was asked for the first time; where the path begins with this: no answer at all; this text and then 24 MB of one letter; it wants a stamp with an envelope
+        first: Option<Instant>, hangs: Option<&'static str>, one_long: Option<(&'static str, &'static str, u8)>, strict: bool,
         /// the mail and the envelopes that it has. Nodes that pass mail on to each other have one map
         mail: Arc<Mutex<HashMap<String, Value>>> }
     static NUMBER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
@@ -631,17 +634,25 @@ mod tests {
             json!({ "adres": if self.changes { identity() } else { self.names.clone().unwrap_or(address.into()) }, "yukseklik": self.height - 1, "agSaati": NOW, "sonZaman": self.age.map(|a| NOW - a * 60_000), "kural": { "blockTime": 60_000, "timedHeight": 1, "network": self.network, "proberRecordHeight": self.from } })
         }
     }
+    /// the stamps that were made, by what they are made over, and when they were ready
+    static STAMPED: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
+    pub(super) fn prepare_stamp(what: &str, bits: i64) -> u64 {
+        let n = crate::wallet::prepare_stamp(what, bits);
+        STAMPED.lock().unwrap().insert(what.into(), Instant::now());
+        n
+    }
     struct Stub { url: String, address: String, said: Arc<Mutex<Said>> }
     impl Stub {
         fn new(height: i64, age: i64) -> Stub {
             let address = identity();
             let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let said = Arc::new(Mutex::new(Said { network: "box", off: false, mute: false, height, age: Some(age), mined: 0, compact: true, from: 1, owner: "right", page: "a page", txs: vec![], statuses: 0, names: None, changes: false, fails: false, view: None, refuses: None, floods: None, drips: false, wide: 0, slow: 0, crowd: 0, crowd_first: false, mail_asks: usize::MAX, no_file: false, long_tail: false, files: 0, hangs: None, one_long: None, strict: false, mail: Default::default() }));
+            let said = Arc::new(Mutex::new(Said { network: "box", off: false, mute: false, height, age: Some(age), mined: 0, compact: true, from: 1, owner: "right", page: "a page", txs: vec![], statuses: 0, names: None, changes: false, fails: false, view: None, refuses: None, floods: None, drips: false, wide: 0, slow: 0, crowd: 0, crowd_first: false, mail_asks: usize::MAX, no_file: false, long_tail: false, files: 0, first: None, hangs: None, one_long: None, strict: false, mail: Default::default() }));
             let (s, a, url) = (said.clone(), address.clone(), format!("http://{}", l.local_addr().unwrap()));
             std::thread::spawn(move || for mut c in l.incoming().flatten() {
                 let Ok(half) = c.try_clone() else { continue };
                 let (mut r, mut line, mut length) = (BufReader::new(half), String::new(), 0);
                 if r.read_line(&mut line).is_err() { continue; }
+                s.lock().unwrap().first.get_or_insert_with(Instant::now);
                 loop { let mut h = String::new(); if r.read_line(&mut h).unwrap_or(0) < 3 { break; } if let Some(n) = h.to_lowercase().strip_prefix("content-length:") { length = n.trim().parse().unwrap_or(0); } }
                 let mut body = Vec::new();
                 let _ = r.take(length).read_to_end(&mut body);
@@ -1075,6 +1086,22 @@ mod tests {
             let t = own.got();
             own.is(|s| s.mined += 1);
             for (i, n) in others.iter().enumerate() { assert_eq!(["mesaj", "site", "mail", "isim"].map(|w| says(&t[0], n, w)), [Some(true), Some(!(3..7).contains(&i)), (round > 0).then_some(true), Some(true)], "round {round}, {i}"); }
+        }
+    }
+    /// Everything that is left at a node in a round had its stamp before anybody was asked for anything in that round
+    #[test]
+    fn the_stamps_are_made_before_anybody_is_asked() {
+        let nodes = [Stub::new(100, 0), Stub::new(100, 0), Stub::new(100, 0)];
+        let mut d = prober(&nodes.iter().collect::<Vec<_>>(), 1);
+        for round in 0..2 {
+            for n in &nodes { n.is(|s| { s.first = None; s.mail.lock().unwrap().clear() }); }
+            next_round(&mut d);
+            nodes[0].is(|s| s.mined += 1);
+            let first = nodes.iter().map(|n| n.said.lock().unwrap().first.unwrap()).min().unwrap();
+            let left: Vec<String> = nodes.iter().flat_map(|n| n.said.lock().unwrap().mail.lock().unwrap().iter().map(|(tag, z)| if z.get("gecici").is_some() { mail_stamp_text(tag, z) } else { message_stamp_text(tag, z) }).collect::<Vec<_>>()).collect();
+            assert_eq!(left.len(), nodes.len() + 1, "an envelope for each, and a mail");
+            let made = STAMPED.lock().unwrap();
+            for x in &left { assert!(*made.get(x).expect("made elsewhere") <= first, "round {round}: a stamp was made after the first request"); }
         }
     }
     /// The time of the stamps is a part of the round, and a line says when a round can take longer than half the interval
