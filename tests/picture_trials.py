@@ -323,6 +323,12 @@ def clipboard():
         user.CloseClipboard()
 
 
+def empty_clipboard():
+    if user.OpenClipboard(None):
+        user.EmptyClipboard()
+        user.CloseClipboard()
+
+
 def step(p, what, good, seconds=20):
     """good() must become true while the program runs"""
     x = c.until(p, good, seconds)
@@ -722,9 +728,23 @@ def lines_of(at):
 
 
 def choose(m, i):
-    r = w.RECT()
+    """a line of an open menu, once nothing lies over it: a click on a notice that is just going would not reach the menu"""
+    r, name = w.RECT(), ctypes.create_unicode_buffer(80)
     assert user.GetMenuItemRect(None, m, i, ctypes.byref(r)), ctypes.get_last_error()
-    press_at((r.left + r.right) // 2, (r.top + r.bottom) // 2)
+    at = (r.left + r.right) // 2, (r.top + r.bottom) // 2
+
+    def free():
+        name.value = ''
+        user.GetClassNameW(user.WindowFromPoint(w.POINT(*at)), name, 80)
+        return name.value == c.MENU
+    begun = time.time()
+    if not wait(free, 10):
+        c.said(False, 'a line of the menu can be pressed', f'over it lies {whose(user.GetAncestor(user.WindowFromPoint(w.POINT(*at)), 2))}')
+        shot()
+        raise Red
+    if time.time() - begun > 0.1:
+        print(f'    the line of the menu was free after {time.time() - begun:.1f} s', flush=True)
+    press_at(*at)
 
 
 def icon(p):
@@ -766,7 +786,7 @@ def arrived(p, o, n):
     control(p, o, MAIN, 'its main button')
     time.sleep(1.2)
     # the room of messages opens at the inbox as long as one is unread
-    tab.at = 1 if n == 1 and text(user.GetDlgItem(o, MAIN)) == {'tr': 'Gelenleri oku', 'en': 'Read received'}[language] else 0
+    tab.at = 1 if n == 1 and text(user.GetDlgItem(o, MAIN)) == {'tr': 'Mesajları oku', 'en': 'Read messages'}[language] else 0
     return o
 
 
@@ -990,12 +1010,12 @@ def beside_a_node(p, node, address, watched):
     gone(p, c.NETWORK)
 
 
-def line_of_the_list(o, down):
-    """the lines are drawn, they are no windows: a click so far below the beginning of the list"""
+def line_of_the_list(o, down, right=80):
+    """the lines are drawn, they are no windows: a click so far below the beginning of the list, and right of it"""
     r = w.RECT()
     user.GetWindowRect(o, ctypes.byref(r))
     s = min((r.right - r.left) / 1920, (r.bottom - r.top) / 1080)
-    press_at(r.left + int((154 + 80) * s), r.top + int((448 + down) * s))
+    press_at(r.left + int((154 + right) * s), r.top + int((448 + down) * s))
 
 
 def copies(p, o, what, lines, address):
@@ -1122,11 +1142,32 @@ def swaps(p, node, mine):
     gone(p, DESK)
 
 
+def password(p, o):
+    """typed where it is asked for: not in the room of messages while they are open"""
+    if user.IsWindowVisible(user.GetDlgItem(o, PASS)):
+        fill(p, o, PASS, PASSWORD, 'password')
+
+
+def stays_open(p, o):
+    step(p, 'the messages stay open: no password is asked for any more', lambda: not user.IsWindowVisible(user.GetDlgItem(o, PASS)), 90)
+    p.stays_open = True  # another picture has nothing open
+
+
+def still_open(p, o, what):
+    c.said(not user.IsWindowVisible(user.GetDlgItem(o, PASS)), f'the messages are still open: {what}')
+
+
 def read_box(p, o):
     tab(p, o, 1, 'inbox')
-    fill(p, o, PASS, PASSWORD, 'password')
-    press(p, o, MAIN, 'read')
     d = user.GetDlgItem(o, PASS)
+    if not user.IsWindowVisible(d):  # the messages are open. The room takes no click until they are read
+        done = lambda: written().count({'tr': 'mesajlar yeniden okundu', 'en': 'messages stay open: read again'}[language])  # noqa: E731
+        before = done()
+        press(p, o, MAIN, 'read')
+        step(p, 'the open messages are read again', lambda: done() > before, 90)
+        return answers(p, 'the inbox')
+    password(p, o)
+    press(p, o, MAIN, 'read')
     step(p, 'the inbox is read, and the password is gone from its field', lambda: text_of(d, 0xE, 0, None) == 0, 90)
     answers(p, 'the inbox')
 
@@ -1138,6 +1179,57 @@ def opened_letter(p, o, what):
     answers(p, 'opening it')
 
 
+def talk_end(o):
+    """how far down, for line_of_the_list, the texts of a conversation go: on a screen of 4:3 much further than on a wide one, and when there are many the newest stands there"""
+    r = w.RECT()
+    user.GetWindowRect(o, ctypes.byref(r))
+    return int((r.bottom - r.top) / min((r.right - r.left) / 1920, (r.bottom - r.top) / 1080)) - 604
+
+
+def texts_of(p, o, right):
+    """the texts of the open conversation on one side, from the top: a click on one copies it, and between two there is a gap where a click copies nothing"""
+    seen, last = [''], 0
+    for down in range(88, talk_end(o), 10):
+        empty_clipboard()
+        line_of_the_list(o, down, right)
+        c.until(p, clipboard, 0.2)
+        if (t := clipboard()) != seen[-1]:
+            seen.append(t)
+        if t:
+            last = down
+        elif last and down - last > 300:
+            break  # below the last one
+    return [t for t in seen if t]
+
+
+def stands_once(p, o, what, t):
+    """a text stands in the open conversation, whoever wrote it, and only there"""
+    def times():
+        seen[:] = texts_of(p, o, 40) + texts_of(p, o, 560)
+        return seen.count(t) == 1
+    seen = []
+    if not c.said(times() or times(), what, str(seen)):
+        raise Red
+
+
+def back_to_list(p, o):
+    for _ in range(5):  # a click while the wallet's program works for the room is lost
+        line_of_the_list(o, talk_end(o) + 26)
+        if c.until(p, lambda: not text(user.GetDlgItem(o, FIELD)), 4):
+            break
+    step(p, 'back in the list the form is not that of the conversation', lambda: not text(user.GetDlgItem(o, FIELD)))
+
+
+def opened_talk(p, o, who, what):
+    """a person in the list of messages is clicked: the form beside the conversation becomes the answer, and the text is drawn"""
+    line_of_the_list(o, 22)
+    step(p, 'opened, the form is the answer to that person', lambda: text(user.GetDlgItem(o, FIELD)) == who)
+    says(p, 'and what was written stands there', what)
+    empty_clipboard()
+    c.said(any(line_of_the_list(o, down, right) or c.until(p, lambda: clipboard() == what, 0.3) for right in (40, 560) for down in range(88, talk_end(o), 30)), 'a click on it copies it', clipboard())
+    answers(p, 'opening it')
+
+
 def letters(p, node, n, mine, count, fields):
     """messages (1) and mail (2): the box is read first, so that the network knows it; then something is sent to oneself and read"""
     o = room(p, n)
@@ -1146,6 +1238,8 @@ def letters(p, node, n, mine, count, fields):
     tab(p, o, 1, 'inbox')
     main_button(p, o, 'the inbox, without the password')
     read_box(p, o)
+    if n == 1:
+        stays_open(p, o)
     before = node.status()[count]
     # the picture counts every eight seconds, and what it has not counted when the box is read stays unread
     counted = lambda: len(re.findall({1: r'(?:okunmamis|inbox:) [1-9]', 2: r'(?:okunmamis|inbox:) .*, [1-9]\d* (?:unread )?mail'}[n], written()))  # noqa: E731
@@ -1153,15 +1247,32 @@ def letters(p, node, n, mine, count, fields):
     tab(p, o, 0, 'write')
     for i, t in enumerate([mine, *fields]):
         fill(p, o, FIELD + i, t, f'field {i + 1}')
-    fill(p, o, PASS, PASSWORD, 'password')
+    if n == 1:
+        still_open(p, o, 'the message goes without the password')
+    password(p, o)
     press(p, o, MAIN, 'send')
     step(p, 'the node has it', lambda: node.status().get(count, 0) > before, 90)
     answers(p, 'after sending')
     step(p, 'the picture has counted it', lambda: counted() > counts, 60)
     read_box(p, o)
+    if n == 1:  # the conversation of the one who was written to has opened by itself
+        c.said(text(user.GetDlgItem(o, FIELD)) == mine and not text(user.GetDlgItem(o, FIELD + 1)), 'the conversation is open, with an empty form')
+        back_to_list(p, o)
     list_has_lines(p, o, 'something stands in the inbox')
-    opened_letter(p, o, fields[-1])
+    if n == 1:
+        opened_talk(p, o, mine, fields[-1])
+    else:
+        opened_letter(p, o, fields[-1])
     leave(p, o)
+
+
+def address_of(sender):
+    return jjnet(record={'parola': '', 'kalan': ['address', '0'], 'sec': {'keystore': str(sender)}}).strip()
+
+
+def room_processes():
+    """what stays open of the wallet program, on this whole computer"""
+    return [x['ProcessId'] for x in processes() if 'msg-room-process' in (x['CommandLine'] or '')]
 
 
 def comes_in(p, node, mine, sender):
@@ -1173,9 +1284,36 @@ def comes_in(p, node, mine, sender):
     step(p, 'one message is unread', lambda: count() == {'tr': '1 yeni', 'en': '1 new'}[language], 60)
     press(p, icon(p), line, 'the line for messages')
     o = arrived(p, window(p, ROOM), 1)
+    if getattr(p, 'stays_open', False):
+        still_open(p, o, 'the room reads by itself')  # a notice would lead to whoever wrote, the icon to the list
+    else:  # the trial that opened them was red, and this picture was started after it
+        read_box(p, o)
+        stays_open(p, o)
+    list_has_lines(p, o, 'it stands in the list')
+    opened_talk(p, o, address_of(sender), 'from outside')
+    fill(p, o, FIELD + 1, 'a draft', 'a draft for that person')
+    back_to_list(p, o)
+    line_of_the_list(o, 126)
+    step(p, 'the next person has a form of their own', lambda: text(user.GetDlgItem(o, FIELD)) == mine and not text(user.GetDlgItem(o, FIELD + 1)))
+    back_to_list(p, o)
+    line_of_the_list(o, 22)
+    step(p, 'and the draft still stands where it was written', lambda: text(user.GetDlgItem(o, FIELD)) == address_of(sender) and text(user.GetDlgItem(o, FIELD + 1)) == 'a draft')
+    box = {'parola': PASSWORD, 'kalan': ['msg-read'], 'sec': {'keystore': str(sender), 'node': f'http://127.0.0.1:{node.port}', 'as': 'lines'}}
+    jjnet(record=box)  # the network knows the mailbox of the other one
+    still_open(p, o, 'the draft goes without the password')
+    press(p, o, MAIN, 'send')  # the draft itself, as it has waited
+    step(p, 'it has gone, and the form is still the answer to that person', lambda: not text(user.GetDlgItem(o, FIELD + 1)) and text(user.GetDlgItem(o, FIELD)) == address_of(sender), 90)
+    c.said('a draft' in jjnet(record=box), 'the other one can read it')
+    stands_once(p, o, 'what was sent stands in the conversation at once', 'a draft')
     read_box(p, o)
-    list_has_lines(p, o, 'something stands in the inbox')
-    opened_letter(p, o, 'from outside')
+    stands_once(p, o, 'read again: its copy is there, and it stands there once', 'a draft')
+    back_to_list(p, o)
+    still_open(p, o, 'before they are closed')
+    c.said(room_processes(), 'a process of the wallet program holds them open')
+    line_of_the_list(o, -24, 580)
+    step(p, 'they are closed with a click: the password is asked for', lambda: user.IsWindowVisible(user.GetDlgItem(o, PASS)))
+    step(p, 'and that process is gone', lambda: not room_processes(), 30)
+    c.said(not lines_there(o), 'and nothing that was read stands there')
     leave(p, o)
     step(p, 'nothing is unread any more', lambda: not count(), 60)
     if 'JJTepsi' in c.windows(p.pid):  # count() opened it; while it is open the program gives no notice, and the next trial waits for one
@@ -1363,7 +1501,7 @@ def notice(p, node, mine, sender):
     press_the_notice(p, h, send, sentence)
     o = arrived(p, window(p, ROOM), 1)
     read_box(p, o)
-    opened_letter(p, o, 'with a notice')
+    opened_talk(p, o, address_of(sender), 'with a notice')
     leave(p, o)
 
 
@@ -1523,8 +1661,18 @@ def while_it_is_open(p, node, mine, sender):
     o = arrived(p, window(p, ROOM), 1)
     c.said(bool(c.until(p, lambda: not there(), 5)), 'and the notice that was clicked is gone')
     read_box(p, o)
-    opened_letter(p, o, 'while it is open')
+    opened_talk(p, o, address_of(sender), 'while it is open')
     leave(p, o)
+
+
+def long_after_the_last(p):
+    """eight seconds after one of ours was shown Windows Server 2025 says that its time is over, also when it was taken back long before that, and takes away with it one that has just come (seen
+    twice, 31 ms after that one). While the messages stay open the room is read and left faster than that.
+    A user can lose a notice in this way too: the wait goes out again when the program is mended"""
+    def ago():
+        shown = re.findall(r'(?m)^(\S+ \S+) (?:bildirim: Windows dedi|notice: Windows said) 0', written())
+        return not shown or time.time() - time.mktime(time.strptime(shown[-1], '%Y-%m-%d %H:%M:%S')) > 12
+    step(p, 'the last notice is over for Windows too', ago, 20)
 
 
 def beside_a_notice(p, node, mine, sender, name, age=0):
@@ -1535,6 +1683,7 @@ def beside_a_notice(p, node, mine, sender, name, age=0):
 
     def comes():
         step(p, 'no notice is on the screen', lambda: not there(), 40)
+        long_after_the_last(p)
         from_outside(sender, node, mine, name)
         step(p, 'a notice has come', there, 90)
         now = time.time()
@@ -1761,6 +1910,67 @@ def owner(node, name):
     return ask(node.port, '/name/' + name).get('sahip')
 
 
+# what stands on the page of a purchase while it goes on: its steps, each in the words for "still to come", "at work" or "done", and below the one that is at work how far it is
+WAITS, PASSES, WRITES = {'tr': (('Ön kayıt gönderildi', 'Bir bloğa girmesi bekleniyor', 'İsim ağa açıklanıyor', 'Ağ ismi sana yazıyor'),
+                                ('Ön kayıt gönderildi', '{} / 3 blok geçti, ismin bu sırada gizli', 'İsim ağa açıklanıyor', 'Ağ ismi sana yazıyor'),
+                                ('Ön kayıt gönderildi', 'Ağ ön kaydı bekletti', 'İsim ağa açıklandı', 'Bir sonraki blokta görünür')),
+                         'en': (('First step sent', 'Waiting for it to get into a block', 'The name is told to the network', 'The network writes the name to you'),
+                                ('First step sent', '{} of 3 blocks have passed; your name stays hidden meanwhile', 'The name is told to the network', 'The network writes the name to you'),
+                                ('First step sent', 'The first step has waited long enough', 'The name was told to the network', 'It shows with the next block'))}[language]
+
+
+def step_stands(p, what, name, lines):
+    """the page of a purchase, as it can be read on the screen. Its lines are drawn anew all the time and are in the memory only for that moment, so that is not looked at. The node mines nothing meanwhile: it stands still"""
+    whole, seen = '\n'.join(({'tr': '{} alınıyor', 'en': 'Buying {}'}[language].format(name + '.jj'), *lines)), []
+    step(p, what, lambda: readable(whole, seen) or time.sleep(0.5), 60)
+
+
+def says_blocks(passed):
+    """how many blocks have passed, by the digit alone: for the reader of whole sentences 0 of 3 and 1 of 3 are as good as the same. It stands still meanwhile"""
+    wanted, read = {'tr': r'(\d)\s*/\s*3\s*bl', 'en': r'(\d)\s*of\s*3\s*bl'}[language], []
+    for turned in (False, True):
+        read += [n for x in on_screen(turned=turned) for n in re.findall(wanted, x)]
+        if str(passed) in read:
+            break
+    if not read:
+        print(f'::warning title=not tried::that the page counts {passed} of 3 blocks: no reading of the screen has that digit', flush=True)
+        return
+    c.said(str(passed) in read, f'and it says {passed} of 3', f'{read}')
+
+
+def one_block(node, most=1):
+    """lets the node find a block, and stops it again. It can find more before it hears that: how many came"""
+    before = node.height()
+    node.mines(True)
+    try:
+        assert wait(lambda: node.height() >= before + most, 90), 'the node finds no block'
+    finally:
+        node.mines(False)
+    return node.height() - before
+
+
+def buy_step_by_step(p, o, node, name):
+    """every step that waits for the network is held there until it was read: the node mines only from one to the next. The two others, sending the first step and telling the name, wait for nothing; they are seen as done in the next one"""
+    node.mines(False)
+    try:
+        buy(p, o, name)
+        step_stands(p, 'the first step is sent, and waits for a block', name, WAITS)
+        passed = one_block(node)
+        if passed < 3:  # with the third the name is told
+            step_stands(p, 'some of the blocks have passed', name, [x.format(passed) for x in PASSES])
+            says_blocks(passed)
+            one_block(node, 3 - passed)
+        else:
+            print(f'::warning title=not tried::the page of a purchase while its blocks pass: {passed} came at once, and the waiting was over before it could be read', flush=True)
+        if owner(node, name):
+            print('::warning title=not tried::the page of a purchase while the name is told: it was in a block before that could be read', flush=True)
+        else:
+            step_stands(p, 'the name is told, and waits for the next block', name, WRITES)
+            c.said(not owner(node, name) and purchases(0) == 0, 'until then it is not ours, and the purchase goes on', f'{owner(node, name)}, {purchases(0)}')
+    finally:
+        node.mines(True)
+
+
 def buy(p, o, name):
     fill(p, o, FIELD, name, 'name')
     fill(p, o, PASS, PASSWORD, 'password')
@@ -1779,7 +1989,8 @@ def bought(p, node, name, count):
 
 
 def told(p, name):
-    says(p, 'the room says so', *{'tr': (f'{name}.jj için kayıt gönderildi',), 'en': (f'The registration of {name}.jj was sent',)}[language])
+    says(p, 'the room says so', {'tr': f'{name}.jj artık senin. Bir yıl boyunca cüzdanının, mesajının, mailinin ve sayfanın adresi bu. Birkaç blok sonra kesinleşir.',
+                                 'en': f'{name}.jj is yours now. For one year it is the address of your wallet, your messages, your mail and your page. That is final after a few blocks.'}[language])
 
 
 def bought_meanwhile(p, node, mine):
@@ -1819,6 +2030,8 @@ def bought_meanwhile(p, node, mine):
     told(p, MEANWHILE)
     if not NOT_TRIED:  # taken back as the room opened. One that stays lies over the window of the icon in every trial after this one (Server 2022, five runs)
         step(p, 'the notice about it has gone', lambda: not notices_there(), 8)
+    press(p, o, MAIN, 'OK')
+    control(p, o, FIELD, 'the field for a name, there again')
     list_has_lines(p, o, 'its list has lines')
     since = len(written())
     leave(p, o)
@@ -1843,6 +2056,7 @@ def breaks_down(p, node):
     node.mines(False)
     try:
         buy(p, o, 'trial-three')
+        step_stands(p, 'its first step is sent', 'trial-three', WAITS)
 
         def ours():
             return {x['ProcessId'] for x in processes() if x['ParentProcessId'] == p.pid and x['ExecutablePath'] and os.path.normcase(os.path.realpath(x['ExecutablePath'])) == os.path.normcase(exe)}
@@ -1860,10 +2074,32 @@ def breaks_down(p, node):
         step(p, 'the log says that it did not end by itself', lambda: re.search(rf'(?:kendi bitmedi, cikis kodu|did not end by itself, exit code) 0x{BROKEN:08x}\b', written()))
         step(p, 'and that the purchase ended so', lambda: purchases(BROKEN) == 1)
         answers(p, 'after that')
+        says(p, 'the room says that the deposit is locked, and how the purchase is finished', {
+            'tr': 'İsim için ayırdığın depozito kilitli duruyor. Aynı ismi yeniden al: ikinci bir depozito olmadan biter.',
+            'en': 'The deposit you set aside for the name is locked. Register the same name again: it is finished without a second deposit.'}[language])
         c.said(not owner(node, 'trial-three'), 'the name is not bought')
     finally:
         node.mines(True)
+    # and so it is: with the same name, the password, and no other question. Left as it was, every picture after this one would say at its start that a purchase was cut off
+    ended_well = purchases(0)
+    press(p, o, MAIN, 'OK')
+    fill(p, o, FIELD, 'trial-three', 'name')
+    step(p, 'the button goes on with the purchase', lambda: text(user.GetDlgItem(o, MAIN)) == {'tr': 'Kaldığı yerden sürdür', 'en': 'Continue the purchase'}[language], 60)
+    fill(p, o, PASS, PASSWORD, 'password')
+    press(p, o, MAIN, 'go on')
+    by_block(p, node, 'trial-three is ours', lambda: owner(node, 'trial-three'), 60, 180)
+    step(p, 'and the program that finished it ended well', lambda: purchases(0) == ended_well + 1, 60)
+    told(p, 'trial-three')
+    press(p, o, MAIN, 'OK')
+    control(p, o, FIELD, 'the field for a name, there again')
     leave(p, o)
+
+
+def own_form(p, o):
+    """the form of the list. While the messages are open the room can have led to the newest one that is not read"""
+    tab(p, o, 0, 'write')
+    if user.GetWindowLongW(user.GetDlgItem(o, FIELD), -16) & 0x800:  # GWL_STYLE, ES_READONLY
+        back_to_list(p, o)
 
 
 def to_a_name(p, node, mine, other):
@@ -1882,21 +2118,21 @@ def to_a_name(p, node, mine, other):
     leave(p, o)
     o, count = room(p, 1), lambda: node.status().get('zarf')
     before = count()
-    tab(p, o, 0, 'write')
+    own_form(p, o)
     for i, t in enumerate((MEANWHILE, 'to a name')):
         fill(p, o, FIELD + i, t, f'field {i + 1}')
-    fill(p, o, PASS, PASSWORD, 'password')
+    password(p, o)
     press(p, o, MAIN, 'send')
     says(p, 'it shows whose name that is', {'tr': f'{MEANWHILE} şu adres:\n', 'en': f'{MEANWHILE} is this address:\n'}[language] + mine)
     step(p, 'and asks for the password again', lambda: text_of(user.GetDlgItem(o, PASS), 0xE, 0, None) == 0)
     time.sleep(4)
     c.said(count() == before, 'nothing was sent yet', f'{before} {count()}')
-    fill(p, o, PASS, PASSWORD, 'password')
+    password(p, o)
     press(p, o, MAIN, 'send')
     step(p, 'the node has it', lambda: (count() or 0) > before, 90)
     read_box(p, o)
     list_has_lines(p, o, 'something stands in the inbox')
-    opened_letter(p, o, 'to a name')
+    opened_talk(p, o, mine, 'to a name')
     c.said(count() == before + 1, 'exactly one message was sent', f'{before} {count()}')
     leave(p, o)
 
@@ -1937,11 +2173,13 @@ def violet(p, node, mine, other):
     name = NAME
     main_button(p, o, 'a name, with nothing typed')
     c.said(not lines_there(o), 'there is no name yet')
-    buy(p, o, name)
+    buy_step_by_step(p, o, node, name)
     bought(p, node, name, 1)
     first = owner(node, name)
     told(p, name)
     list_has_lines(p, o, 'the name comes into the list by itself')
+    press(p, o, MAIN, 'OK')
+    control(p, o, FIELD, 'the field for a name, there again')
     by_name, by_address = (f'{x}.localhost:{node.port + 10}' for x in (f'{name}.jj', mine))
     # a folder is a site, with the number of its files; a page that was typed (None) is called a page
     online = lambda files: says(p, 'and the program that published it ended well', {  # noqa: E731
@@ -2396,7 +2634,21 @@ def menu_watched(p):
     return lines
 
 
+def off_the_notice(p):
+    """a notice that comes while no other window is open gets the keyboard, and Windows gives it to no program then: one that is taken back can stay. A user has clicked somewhere before; here it is a click
+    on the empty desktop. What the menu does while a notice has the keyboard is tried by keyboard_with_a_notice"""
+    if user.GetForegroundWindow() not in notices_there():
+        return
+    at = user.GetSystemMetrics(0) - 40, 40
+    under = whose(user.GetAncestor(user.WindowFromPoint(w.POINT(*at)), 2))
+    press_at(*at)
+    c.until(p, lambda: user.GetForegroundWindow() not in notices_there(), 3)
+    print(f'    a notice had the keyboard; after a click on {under} it is with {whose(user.GetForegroundWindow())}', flush=True)
+
+
 def menu_once(p, tell=False):
+    if not tell:
+        off_the_notice(p)
     lines = menu_watched(p)
     held = esc_held()
     try:
