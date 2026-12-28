@@ -948,11 +948,11 @@ of both on the public port.** Programs that read the balance of known addresses 
 
 Network: the HTTP API.
 
-All of these are answered on the main and the public port. `<address>` is the 88-digit hex form. Where the table says 404, the answer is `{ "hata": "none" }`. A name, address, hash or tag that does not have the right form gets the same answer.
+All of these are answered on the main and the public port. `<address>` is the 88-digit hex form. Where the table says 404, the answer is `{ "hata": "none" }`. An address, hash or tag that does not have the right form gets the same answer; `/name/` checks only that the name has 1 to 32 characters from `a` to `z`, `0` to `9` and `-`.
 
 | Request | Answer |
 |---|---|
-| `GET /name/<name>` | For a taken name: `isim` (name), `sahip` (owner), `adres` (the `jj1...` form of the owner's address), `bitis` (expiry), and `ekSureSonu` (last height of the grace period) for a name in grace. For a free name: `isim`, `bos` (free) true and `fiyat` (price). |
+| `GET /name/<name>` | For a taken name: `isim` (name), `sahip` (owner), `adres` (the `jj1...` form of the owner's address), `bitis` (expiry), and `ekSureSonu` (last height of the grace period) if the name has a grace period, also before it expires. The name is in grace when the height of the tip is above `bitis`. For a free name: `isim`, `bos` (free) true and `fiyat` (price). |
 | `GET /names/<address>` | Array of the taken names that this address owns. |
 | `GET /name-list` | Array of taken names, at most 500. |
 | `GET /bind/<name>` | A name of another network: `isim` (name), `zaman` (time), `sahip` (owner), `durum` (state: `dogrulandi` verified, `dogrulanamiyor` re-check failing but still resolved, `askida` suspended, `denetlenmedi` unchecked), `dogrulama` (time of the last successful verification in ms, null if not verified since the node started), `basarisiz` (failures). If usable, also `adres` (address) and `jj` (the `jj1...` form). Otherwise, 503 with `hata` (`suspended` or `unchecked`) and no address. 404 if the node does not have the name. |
