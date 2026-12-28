@@ -503,11 +503,19 @@ static void takasYenile() {
   takasOkut();
 }
 // notice from the icon next to the clock: when a decision is awaited or a swap has ended while the window is hidden
-static void takasHaber(const char* ne, const std::wstring& y, int kutu = HB_TAKAS) { // taken back when the desk is opened (takasAc)
+static void takasHaber(const char* ne, const std::wstring& y, int kutu = HB_TAKAS, const std::string& soru = "", long long son = 0) { // taken back when the desk is opened (takasAc). soru: takasSoruNo · son: the hour that it says
   kayit("takas haberi: %s", ne); // no amounts in the log
-  haberVer(-1, L"JJ", y, kutu);
+  Haber h;
+  h.kutu = kutu;
+  h.ust = L"JJ";
+  h.yazi = y;
+  h.son = son;
+  if (!soru.empty()) h.neler.push_back(soru);
+  haberYolla(h);
 }
-static bool takasOnde() { return takasPencere && IsWindowVisible(takasPencere); }
+static std::string takasSoruNo(const TakasSart& q) { return q.takas + " " + q.adim; } // one question, by which its notice knows it
+static bool takasVar() { return takasPencere && IsWindowVisible(takasPencere); } // the desk is open, wherever its window stands
+static bool takasOnde() { return takasVar(); } // the user sees what the desk shows, so no notice is needed
 
 // ---- drawing
 static std::wstring takasAnlat(const TakasAcik& t) {
@@ -542,11 +550,19 @@ static int takasOnem(const TakasAcik& t, long long simdi) {
   if (t.donus <= simdi) return 3;
   return t.donus - simdi < 3 * 3600000LL ? 2 : 1;
 }
+static std::wstring takasHemen() { return D(L"Takas masası hemen açılmazsa paranı kaybedebilirsin."); }
 static std::wstring takasAcikHaberi(const TakasAcik& t, long long simdi) {
   const int o = takasOnem(t, simdi);
-  return o == 3   ? std::wstring(D(L"Takas masası hemen açılmazsa paranı kaybedebilirsin."))
+  return o == 3   ? takasHemen()
          : o > 0 ? yerKoy(D(L"Takas masası {1} olmadan açılmazsa paranı kaybedebilirsin."), takasSaat(t.donus))
                  : std::wstring(D(L"Takas masası kapalı olduğu için açık takasın ilerlemiyor."));
+}
+// What the notice says: whichever swap is the reason, the sentence is that of the most urgent one. It takes the place of the warning before it, which must not be followed by one that says there is time
+static const TakasAcik& takasEnAcil(const std::vector<TakasAcik>& l, long long simdi) {
+  return *std::min_element(l.begin(), l.end(), [&](const TakasAcik& a, const TakasAcik& b) {
+    const int x = takasOnem(a, simdi), y = takasOnem(b, simdi);
+    return x != y ? x > y : a.donus < b.donus;
+  });
 }
 struct TakasDendi {
   int onem = -1;                // what was said about this swap; -1: nothing that still counts
@@ -892,7 +908,7 @@ static void takasGeldi(const std::string& s) {
     if (!takasHazir) {
       takasHazir = true;
       takasAcikMasa = true;
-      haberGeri(HB_TAKAS); // what was said about a closed desk
+      haberGeri(HB_TAKAS | HB_UYARI); // what was said about a closed desk
       kayit("takas masasi acildi");
       takasSoz.clear();
     }
@@ -939,7 +955,7 @@ static void takasGeldi(const std::string& s) {
     for (const TakasSart& q : takasSoru) {
       const bool yeni = !var(eskiSoru, q);
       if (yeni) kayit("takas: karar bekliyor (%s)", q.adim.c_str());
-      if ((yeni || yine) && !takasOnde()) takasHaber("soru", takasSoruHaberi(), HB_SORU);
+      if ((yeni || yine) && !takasOnde()) takasHaber("soru", takasSoruHaberi(), HB_SORU, takasSoruNo(q));
     }
     if (takasG == TG_ONAY && takasSart.adim != "take-offer" && !takasBekler) { // are the terms on the screen still the same
       const TakasSart* yeni = nullptr;
@@ -1349,7 +1365,7 @@ static LRESULT CALLBACK takasIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
   return DefWindowProcW(h, m, w, l);
 }
 static void takasAc() {
-  haberGeri(HB_SORU | HB_TAKAS);
+  haberGeri(HB_SORU | HB_TAKAS | HB_UYARI);
   if (takasPencere) {
     ShowWindow(takasPencere, denemeKay ? SW_SHOWNA : SW_SHOW);
     if (!denemeKay) SetForegroundWindow(takasPencere);
@@ -1424,7 +1440,9 @@ static void takasDongu() {
     }
     const long long simdi = _time64(nullptr) * 1000;
     if (takasAcikMasa) continue; // opened while the swaps were read
-    if (const int i = takasUyar(l, simdi, GetTickCount64(), dendi); i >= 0) takasHaber("acik takas", takasAcikHaberi(l[i], simdi));
+    if (takasUyar(l, simdi, GetTickCount64(), dendi) < 0) continue;
+    const TakasAcik& t = takasEnAcil(l, simdi);
+    takasHaber("acik takas", takasAcikHaberi(t, simdi), HB_UYARI, "", takasOnem(t, simdi) % 3 ? t.donus : 0);
   }
 }
 #ifdef JJ_DENETIM

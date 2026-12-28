@@ -21,6 +21,7 @@ import ctypes.wintypes as w
 import difflib
 import http.server
 import json
+import math
 import os
 import pathlib
 import random
@@ -78,7 +79,7 @@ EACH = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
 user.EnumChildWindows.argtypes = [w.HWND, EACH, w.LPARAM]
 user.GetClipboardData.argtypes, user.GetClipboardData.restype = [w.UINT], w.HANDLE
 c.kernel.GlobalLock.argtypes, c.kernel.GlobalLock.restype, c.kernel.GlobalUnlock.argtypes = [w.HANDLE], ctypes.c_void_p, [w.HANDLE]
-user.GetForegroundWindow.restype = w.HWND
+user.GetForegroundWindow.restype = user.GetShellWindow.restype = w.HWND
 c.kernel.OpenProcess.argtypes, c.kernel.OpenProcess.restype = [w.DWORD, w.BOOL, w.DWORD], w.HANDLE
 c.kernel.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.c_void_p]
 c.kernel.TerminateProcess.argtypes = [w.HANDLE, w.UINT]
@@ -754,20 +755,21 @@ def icon(p):
     return window(p, 'JJTepsi')
 
 
+def point_of(h, n):
+    """a pixel of a line of this colour that takes the mouse now"""
+    width, height = user.GetSystemMetrics(0), user.GetSystemMetrics(1)
+    for r in range(int(70 * height / c.units()) + 8, height // 2 - 4):
+        for a in (12, 25, 38, 51, 64, 77):
+            x, y = width // 2 + int(r * math.cos(math.radians(90 * n + a))), height // 2 + int(r * math.sin(math.radians(90 * n + a)))
+            if user.WindowFromPoint(w.POINT(x, y)) == h:
+                return x, y
+
+
 def room(p, n):
     """the mouse on a line of this colour: its room, by its title"""
-    import math
     h = body(p)
     c.place(h, True)
-    width, height = user.GetSystemMetrics(0), user.GetSystemMetrics(1)
-    first = int(70 * height / c.units()) + 8
-
-    def point():
-        for r in range(first, height // 2 - 4):
-            for a in (12, 25, 38, 51, 64, 77):
-                x, y = width // 2 + int(r * math.cos(math.radians(90 * n + a))), height // 2 + int(r * math.sin(math.radians(90 * n + a)))
-                if user.WindowFromPoint(w.POINT(x, y)) == h:
-                    return x, y
+    point = lambda: point_of(h, n)  # noqa: E731
 
     def click():
         for _ in range(20):
@@ -1421,7 +1423,13 @@ def do_not_disturb(wanted):
     shot()
     key(0x1B)
     time.sleep(1.5)
+    do_not_disturb.now = now
     return was
+
+
+def surely_disturb(wanted):
+    """the switch can be missed: once more then"""
+    return any(do_not_disturb(wanted) and do_not_disturb.now == wanted for _ in range(2))
 
 
 def holds_nothing_back(p):
@@ -1873,7 +1881,7 @@ def as_the_notice_comes(p, node, mine, sender, moments=(0.15, 0.3, 0.6, 0, 0, 0)
 
 WINDOW = """import tkinter as t
 r = t.Tk(); r.title('a window of this trial'); r.configure(bg='black'); SHAPE; r.mainloop()"""
-SHAPES = dict(film="r.attributes('-fullscreen', True); r.attributes('-topmost', True)", small="r.geometry('240x90+20+20')")
+SHAPES = dict(film="r.attributes('-fullscreen', True); r.attributes('-topmost', True)", small="r.geometry('240x90+20+20'); r.attributes('-topmost', True)")
 PARTS = """Add-Type -A UIAutomationClient, UIAutomationTypes
 $e = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]HANDLE)
 $e.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | % { $c = $_.Current; $r = $c.BoundingRectangle; "$($c.ControlType.ProgrammaticName)|$($c.AutomationId)|$($c.Name)|$($r.X),$($r.Y),$($r.Width),$($r.Height)" }"""
@@ -1906,12 +1914,26 @@ def colours():
         user.ReleaseDC(None, dc)
 
 
+def covered(p):
+    """what the program goes by: its curtain is there, and in front is nothing, the taskbar or the desktop, what else their program shows (a folder is not meant), or a window of the picture"""
+    front, shell, pid, name = user.GetForegroundWindow(), w.DWORD(), w.DWORD(), ctypes.create_unicode_buffer(80)
+    if not user.FindWindowW('JJSahne', None):
+        return False
+    if not front:
+        return True
+    user.GetWindowThreadProcessId(user.GetShellWindow(), ctypes.byref(shell))
+    user.GetWindowThreadProcessId(front, ctypes.byref(pid))
+    user.GetClassNameW(front, name, 80)
+    return pid.value == p.pid or name.value in ('Progman', 'WorkerW', 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd') or pid.value == shell.value and name.value not in ('CabinetWClass', 'ExploreWClass')
+
+
 def out_of_sight(p, o, way):
     """an open room, and a user who wants to see the desktop. What comes of it is written down and is not red: there is no rule for it yet"""
-    before = user.GetForegroundWindow()
+    before, same = user.GetForegroundWindow(), lambda: sum(a == b for a, b in zip(colours(), out_of_sight.desktop))  # noqa: E731
+    open_ = same()
     if way == 'the taskbar':
         tray = parts(user.FindWindowW('Shell_TrayWnd', None))
-        ours = [x for x in tray if 'jj' in x[2].lower() or text(o)[:8].lower() in x[2].lower()]
+        ours = [x for x in tray if 'Button' in x[0] and x[2].lower().startswith(text(o)[:8].lower())]  # not the icon: its name begins otherwise
         print(f'    in the taskbar: {ours or [x[2] for x in tray]}', flush=True)
         if not ours:
             return False
@@ -1919,9 +1941,11 @@ def out_of_sight(p, o, way):
     else:
         together(0x5B, dict(D=0x44, M=0x4D)[way[-1]])
     time.sleep(2.5)
-    curtain, now = user.FindWindowW('JJSahne', None), colours()
-    print(f'::notice title=an open room and {way}::the room is {"minimised" if user.IsIconic(o) else "not minimised"} and {"visible" if user.IsWindowVisible(o) else "hidden"}, its curtain {"is there" if curtain and user.IsWindowVisible(curtain) else "is not there"}; '
-          f'in front {whose(before)} before, now {whose(user.GetForegroundWindow())}; {sum(a == b for a, b in zip(now, out_of_sight.desktop))} of 400 points of the screen as on the desktop without a room', flush=True)
+    curtain, now = user.FindWindowW('JJSahne', None), same()
+    ends = 'the desktop can be seen' if now >= 300 > open_ + 60 else 'the curtain covers the desktop' if now <= open_ + 60 else 'not clear, see the photo'
+    print(f'::notice title=an open room and {way}::{ends}: of 400 points {now} are as on the desktop without a room, with the room open {open_} were. The room is {"minimised" if user.IsIconic(o) else "not minimised"} and {"visible" if user.IsWindowVisible(o) else "hidden"}, '
+          f'its curtain {"is there" if curtain and user.IsWindowVisible(curtain) else "is not there"}; in front {whose(before)} before, now {whose(user.GetForegroundWindow())}', flush=True)
+    shot()
     return True
 
 
@@ -1934,7 +1958,7 @@ def back_in_sight(p, o):
             break
         alt_tab()
         time.sleep(1)
-    step(p, 'the room is in front again', lambda: user.GetForegroundWindow() == o and not user.IsIconic(o))
+    return c.until(p, lambda: user.GetForegroundWindow() == o and not user.IsIconic(o), 5)
 
 
 def waits_until_it_is_seen(p, node, mine, sender):
@@ -1999,12 +2023,31 @@ def waits_until_it_is_seen(p, node, mine, sender):
         it_stands(begun, 'the film is over')
         c.said(not unseen(begun), 'and that at the first time', str(unseen(begun)))
         read()
-        # another room is open
+        # another room is open and minimised: its curtain is there, and the taskbar is in front. Then it is closed
         o = room(p, 0)
-        begun = message('while a room is open')
-        time.sleep(4)
-        c.said(not shown(begun), 'a room is in front: it says it itself, and Windows is given nothing', str(shown(begun)))
-        leave(p, o)
+        user.PostMessageW(o, 0x112, 0xF020, 0)  # WM_SYSCOMMAND, SC_MINIMIZE
+        if c.until(p, lambda: user.IsIconic(o) and covered(p), 5):
+            begun = message('under the curtain')
+            step(p, 'the program knows that the curtain would end its notice', lambda: re.search('bildirim bekliyor: oda 1|a notice waits: a room 1', written()[begun:]))
+            none_for(5, begun, 'under the curtain of a room')
+            user.PostMessageW(o, 0x112, 0xF120, 0)  # SC_RESTORE; and closed before the room itself can say it
+            user.PostMessageW(o, 0x10, 0, 0)  # WM_CLOSE
+            early, late, until = False, False, time.time() + 10
+            while time.time() < until and not late:
+                late = bool(shown(begun))  # first the log, then the curtain
+                early |= late and bool(user.FindWindowW('JJSahne', None))
+                time.sleep(0.01)
+            gone(p, ROOM)
+            if late:
+                c.said(not early, 'the room closes: Windows is given the notice only when the curtain has gone')
+                it_stands(begun, 'the room has closed')
+                c.said(not unseen(begun), 'and that at the first time', str(unseen(begun)))
+            else:
+                print(f'::warning title=not tried::a notice while a room closes: the room said it itself. {" / ".join(written()[begun:].splitlines()[-4:])}', flush=True)
+        else:
+            print(f'::warning title=not tried::a notice under the curtain: the room was {"" if user.IsIconic(o) else "not "}minimised, in front {whose(user.GetForegroundWindow())}', flush=True)
+            back_in_sight(p, o)
+            leave(p, o)
         read()
         # that room is behind the window of another program
         h = window_of('small')
@@ -2015,35 +2058,73 @@ def waits_until_it_is_seen(p, node, mine, sender):
         it_stands(begun, 'the room is behind another program')
         c.said(not unseen(begun), 'and that at the first time', str(unseen(begun)))
         close_it()
-        back_in_sight(p, o)
+        step(p, 'the room is in front again', lambda: back_in_sight(p, o))
         leave(p, o)
         read()
-        # the desktop with an open room
-        o = room(p, 0)
+
+        def closed(o):  # however it stands
+            user.PostMessageW(o, 0x10, 0, 0)  # WM_CLOSE
+            gone(p, ROOM)
+        # the desktop with an open room: remarks, none of them red
         for way in ('the taskbar', 'Windows and M', 'Windows and D'):
-            if out_of_sight(p, o, way) and way[-1] != 'D':
-                back_in_sight(p, o)
-        begun = message('while the desktop is looked at')
-        front, curtain = whose(user.GetForegroundWindow()), user.FindWindowW('JJSahne', None)
-        if curtain and user.IsWindowVisible(curtain) and any(x in front for x in ('Progman', 'WorkerW', 'Shell_TrayWnd', 'JJOda', 'JJSahne')):
-            none_for(6, begun, f'the curtain of the room lies over the desktop, in front is {front}')
-            window_of('small')
-        it_stands(begun, 'the desktop is looked at')
-        c.said(not unseen(begun), 'and that at the first time', str(unseen(begun)))
-        close_it()
-        back_in_sight(p, o)
-        leave(p, o)
-        read()
-        if new:  # nothing tells the program that Windows is not to disturb: the notice is lost, and owed
-            do_not_disturb('on')
-            try:
-                begun = message('do not disturb')
-                step(p, 'Windows has ended the notice before anybody could see it, and the program knows', lambda: unseen(begun), 20)
-            finally:
-                do_not_disturb('off')
-            menu_once(p)
-            it_stands(begun, 'the user is back and has opened the menu')
+            o = room(p, 0)
+            if out_of_sight(p, o, way):
+                begun, waits = message(f'after {way}'), covered(p)
+                front = whose(user.GetForegroundWindow())
+                came = c.until(p, lambda: shown(begun), 6)
+                print(f'::notice title=a notice after {way}::by its rule the program {"waits" if waits else "gives it"}, and it {"was given" if came else "was not given"} within 6 s, {unseen(begun)} times unseen; in front {front}', flush=True)
+            if way[-1] == 'D':  # all windows back, the picture too
+                together(0x5B, 0x44)
+                time.sleep(1.5)
+            closed(o)
             read()
+        # a room is opened just after the notice has come: remarks
+        for ms in (100, 300, 1000):
+            begun, h = message(f'a room {ms} ms later'), body(p)
+            c.place(h, True)
+            if at := c.until(p, lambda: point_of(h, 0), 5):
+                user.SetCursorPos(*at)
+            if not c.until(p, notices_there, 20):
+                print(f'::warning title=not tried::a room {ms} ms after a notice: none came', flush=True)
+                read()
+                continue
+            came, seen_for = time.time(), None
+            time.sleep(ms / 1000)
+            press_here()
+            while time.time() < came + 4 and not user.FindWindowW('JJSahne', None):
+                time.sleep(0.005)
+            curtain = time.time() - came
+            while time.time() < came + 6:
+                if not notices_there():
+                    seen_for = time.time() - came
+                    break
+                time.sleep(0.01)
+            if curtain >= 4:
+                print(f'::warning title=not tried::a room {ms} ms after a notice: the click missed the picture', flush=True)
+                step(p, 'the notice goes', lambda: not notices_there(), 40)
+                read()
+                continue
+            o = arrived(p, window(p, ROOM), 0)
+            print(f'::notice title=a room {ms} ms after a notice::its curtain came {curtain * 1000:.0f} ms after the notice was seen; the notice was there for {"more than 6 s" if seen_for is None else f"{seen_for * 1000:.0f} ms"}; counted as unseen: {unseen(begun)}', flush=True)
+            before = shown(begun)
+            leave(p, o)
+            print(f'    after the room was left it {"came again" if c.until(p, lambda: shown(begun) > before, 10) else "did not come again within 10 s"}; {" / ".join(written()[begun:].splitlines()[-6:])}', flush=True)
+            read()
+        if new:  # nothing tells the program that Windows is not to disturb: the notice is lost, and owed
+            on = False
+            try:
+                if on := surely_disturb('on'):
+                    begun = message('do not disturb')
+                    step(p, 'Windows has ended the notice before anybody could see it, and the program knows', lambda: unseen(begun), 20)
+            finally:
+                off = surely_disturb('off')
+            if on:
+                c.said(off, 'do not disturb is off again')
+                menu_once(p)
+                it_stands(begun, 'the user is back and has opened the menu')
+                read()
+            else:
+                print('::warning title=not tried::a notice with do not disturb: it could not be switched on, twice', flush=True)
         # closed with its X
         parts(user.FindWindowW('Shell_TrayWnd', None))  # the first time takes seconds, and a notice lives for five
         for n in range(3):

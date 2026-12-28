@@ -396,7 +396,7 @@ static void odaKapat();
 static void kendiSor();
 static void kapiPenceresiAc();
 static void kutuHaber(int ne);
-enum { HB_MESAJ = 1, HB_MAIL = 2, HB_SONUC = 4, HB_SORU = 8, HB_TAKAS = 16, HB_YARIM = 32 }; // news.h: a message, a mail, work that has ended, a question of the swap desk, anything else of that desk, a purchase of a name that was cut off
+enum { HB_MESAJ = 1, HB_MAIL = 2, HB_SONUC = 4, HB_SORU = 8, HB_TAKAS = 16, HB_YARIM = 32, HB_UYARI = 64 }; // news.h: a message, a mail, work that has ended, a question of the swap desk, anything else of that desk, a purchase of a name that was cut off
 static void haberVer(int oda, const wchar_t* ust, const std::wstring& y, int kutu = 0);
 static bool haberGeri(int kutu, int oda = -1);
 static void acikBasla(HWND pencere, bool resimde = false), acikBitti(HWND pencere); // tray.h: a menu (nullptr; resimde: the one on the picture) or the window of the icon opens · it is closed
