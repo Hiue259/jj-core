@@ -990,7 +990,15 @@ elif job[0] == 'address':""", 1).replace("    time.sleep(0 if job[0] in", f"""  
         code, log, _ = go('bekle:9000;oda:3;oda:1;oda:3;bekle:4000', program, at=grows)
         check('it is said once, however often the list is read and whatever room is opened', code == 0 and notices(log) == 1 and log.count('yarim isimler: 1') > 4, f'{code} {notices(log)} {log.count("yarim isimler: 1")} {log[-900:]}')
         (work / 'every.txt').unlink(missing_ok=True)
-        code, log, _ = go(f'bekle:6000;ag:other-test-1;bekle:5000;ag:{NET};bekle:6000', program, at=grows)
+        # the node itself names it, from its first answer on: the name in the program is written over by the next answer
+        first = []
+
+        def names_another(h, path, body):
+            if path == '/status' and not first:
+                first.append(time.time())
+            there = {**rules, 'network': 'other-test-1' if first and 7 <= time.time() - first[0] < 14 else NET}
+            return {'/rules': there, '/tip': {'yukseklik': 41, 'tepe': 'aa'}, '/status': status(rulesHash='aa', kural=there, yukseklik=41 + int(time.time() - began) // 3)}.get(path, {})
+        code, log, _ = go('bekle:23000', program, at=Node(names_another))
         names = [json.loads(x).get('expect-network') for x in (work / 'every.txt').read_text().splitlines()] if (work / 'every.txt').exists() else []
         check('another network of the same node is chosen and this one again: it is not said a second time', code == 0 and notices(log) == 2 and [x for i, x in enumerate(names) if i == 0 or names[i - 1] != x] == [NET, 'other-test-1', NET], f'{code} {notices(log)} {names} {log[-900:]}')
         # a network in which there is no wallet: nothing is read there, and the notice about the other one goes all the same

@@ -2031,6 +2031,18 @@ def breaks_down(p, node):
         c.said(not owner(node, 'trial-three'), 'the name is not bought')
     finally:
         node.mines(True)
+    # and so it is: with the same name, the password, and no other question. Left as it was, every picture after this one would say at its start that a purchase was cut off
+    ended_well = purchases(0)
+    press(p, o, MAIN, 'OK')
+    fill(p, o, FIELD, 'trial-three', 'name')
+    step(p, 'the button goes on with the purchase', lambda: text(user.GetDlgItem(o, MAIN)) == {'tr': 'Kaldığı yerden sürdür', 'en': 'Continue the purchase'}[language], 60)
+    fill(p, o, PASS, PASSWORD, 'password')
+    press(p, o, MAIN, 'go on')
+    by_block(p, node, 'trial-three is ours', lambda: owner(node, 'trial-three'), 60, 180)
+    step(p, 'and the program that finished it ended well', lambda: purchases(0) == ended_well + 1, 60)
+    told(p, 'trial-three')
+    press(p, o, MAIN, 'OK')
+    control(p, o, FIELD, 'the field for a name, there again')
     leave(p, o)
 
 
