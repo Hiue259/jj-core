@@ -1,3 +1,91 @@
+// where a text stands in the memory of this program: every piece that can be written to is looked through. The text is given unreadable (each letter ^ 0x155), so that the search does not find itself.
+// Gives the kinds of the pieces, or nothing
+struct IzYeri {
+  const BYTE* p;
+  size_t n;
+  const char* tur;
+};
+static std::string izBul(const std::vector<wchar_t>& ters) {
+  std::vector<IzYeri> parca;
+  parca.reserve(1 << 18);
+  HANDLE yigin[256];
+  const DWORD adet = std::min<DWORD>(GetProcessHeaps(256, yigin), 256);
+  for (DWORD i = 0; i < adet; i++) {
+    HeapLock(yigin[i]);
+    PROCESS_HEAP_ENTRY e{};
+    while (HeapWalk(yigin[i], &e))
+      if (!(e.wFlags & (PROCESS_HEAP_REGION | PROCESS_HEAP_UNCOMMITTED_RANGE)) && parca.size() < parca.capacity()) parca.push_back({(const BYTE*)e.lpData, e.cbData, e.wFlags & PROCESS_HEAP_ENTRY_BUSY ? "in use" : "freed"});
+    HeapUnlock(yigin[i]);
+  }
+  std::sort(parca.begin(), parca.end(), [](const IzYeri& a, const IzYeri& b) { return a.p < b.p; });
+  auto alan = [&](const BYTE* a) { // of a field of Windows
+    for (const HWND h : {ozAlan[0], ozAlan[1], ozAlan[2], ozCikti}) {
+      if (!h) continue;
+      if (const HLOCAL l = (HLOCAL)SendMessageW(h, EM_GETHANDLE, 0, 0)) {
+        const BYTE* const b = (const BYTE*)LocalLock(l);
+        const size_t n = LocalSize(l);
+        LocalUnlock(l);
+        if (a >= b && a < b + n) return true;
+      }
+    }
+    return false;
+  };
+  std::map<std::string, int> bulunan;
+  const size_t K = 1 << 20;
+  BYTE* const t = (BYTE*)VirtualAlloc(nullptr, K + 4096, MEM_COMMIT, PAGE_READWRITE);
+  if (!t) return "no memory";
+  MEMORY_BASIC_INFORMATION m;
+  for (const BYTE* a = nullptr; VirtualQuery(a, &m, sizeof m); a = (const BYTE*)m.BaseAddress + m.RegionSize) {
+    const DWORD izin = m.Protect & 0xff;
+    if (m.State != MEM_COMMIT || (m.Protect & PAGE_GUARD) || (izin != PAGE_READWRITE && izin != PAGE_WRITECOPY && izin != PAGE_EXECUTE_READWRITE) || m.AllocationBase == t) continue;
+    for (size_t o = 0; o < m.RegionSize; o += K) {
+      SIZE_T n = 0;
+      const size_t al = std::min(m.RegionSize - o, K + ters.size() * 2);
+      if (!ReadProcessMemory(GetCurrentProcess(), (const BYTE*)m.BaseAddress + o, t, al, &n) && !n) continue;
+      const BYTE bir = (BYTE)(ters[0] ^ 0x155);
+      for (size_t i = 0; i + ters.size() <= n && i < K; i++) {
+        if (t[i] != bir) continue;
+        size_t dar1 = 0, genis1 = 0;
+        while (dar1 < ters.size() && t[i + dar1] == (BYTE)(ters[dar1] ^ 0x155)) dar1++;
+        while (genis1 < ters.size() && i + 2 * genis1 + 1 < n && t[i + 2 * genis1] == (BYTE)(ters[genis1] ^ 0x155) && !t[i + 2 * genis1 + 1]) genis1++;
+        if (dar1 < ters.size() && genis1 < ters.size()) continue;
+        const BYTE* const y = (const BYTE*)m.BaseAddress + o + i;
+        std::string tur;
+        if (m.Type == MEM_IMAGE) tur = "a variable";
+        else if (m.Type == MEM_MAPPED) tur = "a mapped piece";
+        else {
+          auto p = std::upper_bound(parca.begin(), parca.end(), y, [](const BYTE* v, const IzYeri& x) { return v < x.p; });
+          if (alan(y)) tur = "the text of a field";
+          else if (p != parca.begin() && y < (p - 1)->p + (p - 1)->n) tur = std::string("a piece ") + (p - 1)->tur + " of " + std::to_string((p - 1)->n);
+          else {
+            ULONG_PTR alt = 0, ust = 0;
+            GetCurrentThreadStackLimits(&alt, &ust);
+            tur = (ULONG_PTR)y >= alt && (ULONG_PTR)y < ust ? "the stack" : "elsewhere (another stack)";
+          }
+        }
+        bulunan[tur + (genis1 == ters.size() ? ", wide" : ", narrow")]++;
+      }
+    }
+  }
+  SecureZeroMemory(t, K + 4096);
+  VirtualFree(t, 0, MEM_RELEASE);
+  std::string s;
+  for (const auto& b : bulunan) s += (s.empty() ? "" : "; ") + b.first + (b.second > 1 ? " x" + std::to_string(b.second) : "");
+  return s;
+}
+static bool izYok(const std::string& bulunan) { // nothing but what Windows has let go by itself: when a field grows, its old place is freed as it is
+  for (size_t a = 0; a < bulunan.size(); a = bulunan.find("; ", a) == std::string::npos ? bulunan.size() : bulunan.find("; ", a) + 2)
+    if (bulunan.compare(a, 13, "a piece freed")) return false;
+  return true;
+}
+static std::vector<wchar_t> izHarf() { // new letters each time, and not as they are looked for
+  std::vector<wchar_t> v;
+  for (int i = 0; i < 12; i++) v.push_back((wchar_t)(L'a' + rast(0, 25.9f)) ^ 0x155);
+  return v;
+}
+static void izYaz(HWND h, const std::vector<wchar_t>& iz) { // typed one by one, as a user does
+  for (int k = 0; k < 18; k++) SendMessageW(h, WM_CHAR, (WPARAM)(k < 6 ? L"giden "[k] : iz[k - 6] ^ 0x155), 0); // what is looked for does not stand at the beginning: whoever empties a text without wiping it sets its first letter to zero, and leaves the others
+}
 // ---------------------------------------------------------------- the picture tries its own rules (check build only: --ag-klasor <a folder of its own> --kendini-dene <file>)
 // What a node, a site or the sender of a letter wrote must not become anything else here. What a hostile node can do from outside is in attacks.py.
 // from room to room (edges.h): each way by each of its three methods, what holds it back, and the text that waits
@@ -629,6 +717,29 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
     odaGec(2);
     bak("a mail that was sent: nothing of it waits, not even its recipient", oldu && don(vardi, 20000) && alanOku(ozAlan[0]).empty());
     odaKalan.clear();
+    for (const bool uzakta : {false, true}) { // and nowhere in the memory
+      const std::vector<wchar_t> iz = izHarf();
+      SetWindowTextW(ozAlan[0], L"ayse");
+      SetWindowTextW(ozAlan[1], L"konu");
+      SetWindowTextW(ozAlan[2], L"");
+      izYaz(ozAlan[2], iz);
+      const bool gorur = !izYok(izBul(iz));
+      isVer(2, "mail-send", 0, {L"ayse", L"konu", alanHam(ozAlan[2])});
+      if (uzakta) {
+        odaGec(1);
+        don(vardi, 20000);
+      } else gidenSil({"mail-send", "ayse", "konu", alanOku(ozAlan[2])});
+      odaBitti(uzakta ? odaNo - 1 : odaNo, "mail-send", "gitti", 0, simdikiKasa());
+      gidenBitti(2, "mail-send");
+      don([] { return false; }, 300);
+      const std::string bulunan = izBul(iz);
+      bak((std::string("a mail that was sent is nowhere in the memory") + (uzakta ? ", also when its room was left" : "") + (izYok(bulunan) ? "" : ": " + bulunan)).c_str(), gorur && izYok(bulunan));
+      if (uzakta) {
+        odaGec(2);
+        don(vardi, 20000);
+      }
+      odaKalan.clear();
+    }
   }
   { // a payment of which nobody knows whether it went. The list on the left follows the tabs of this room, and is read at each change
     gir(0);
@@ -5345,6 +5456,63 @@ static int kendiniDene(const std::wstring& yol) {
           odaDurumYazi.clear();
           SetWindowTextW(ozAlan[0], genis(kendi).c_str());
           SetWindowTextW(ozAlan[1], L"taslak");
+        }
+        { // a text that was sent: the whole memory is looked through
+          const char* const nasil[] = {"they are closed", "the user leaves the computer", "their process is silent", "they end before the word about the copy", "another room is opened while it is on its way", "the room is closed"};
+          auto bekle1 = [](int ms) {
+            MSG m;
+            for (int i = 0; i < ms / 10; i++, Sleep(10))
+              while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+          };
+          auto cevapli1 = [](bool c) {
+            std::lock_guard<std::mutex> k(agKilit);
+            agCevapli = c;
+          };
+          for (int son = 0; son < 6; son++) {
+            acik();
+            oturumYenile(false);
+            der(hepsi);
+            odaSatirAc(0);
+            SetWindowTextW(ozAlan[1], L"");
+            const std::vector<wchar_t> iz = izHarf();
+            izYaz(ozAlan[1], iz);
+            const bool gorur = !izYok(izBul(iz)); // it stands in the field
+            odaYenile();
+            denemeBeklerken = [&] {
+              der("{\"tamam\":true,\"zaman\":" + std::to_string(simdi) + "}");
+              if (son == 3) {
+                moKapat(MO_SUSTU);
+                oturumDagit();
+                return;
+              }
+              if (son == 4) ozellikAc(0);
+              der("{\"kopya\":true,\"id\":\"0123456789abcd0" + std::to_string(son) + "\"}");
+            };
+            cevapli1(true);
+            parolaYer = simdikiKasa();
+            const size_t once = odaKalan.size();
+            ozCalistir(0);
+            cevapli1(false);
+            denemeBeklerken = nullptr;
+            const bool gitti = son == 4 ? odaKalan.size() == once + 1 : (son == 3 ? alanOku(ozAlan[1]) == "taslak" : !GetWindowTextLengthW(ozAlan[1])) && /* the row went, and the form of the list has its own text, which was not sent */ odaDurumYazi.find(D(L"Mesaj gönderildi.")) != std::wstring::npos;
+            if (son == 3)
+              bak("open messages: and it does not stand in the list as a draft", std::none_of(odaSatirlar.begin(), odaSatirlar.end(), [&](const OdaSatir& r) { return r.taslak && r.metin.find(iz[0] ^ 0x155) != std::wstring::npos && r.metin.size() == 18; }));
+            if (son == 0) oturumKapat();
+            if (son == 1) ayrilisBak(WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK);
+            if (son == 2) {
+              moKapat(MO_SUSTU);
+              oturumDagit();
+            }
+            if (son == 5) odaKapat();
+            bekle1(son < 4 ? 300 : 3000);
+            const std::string bulunan = izBul(iz);
+            bak((std::string("open messages: a text that was sent is nowhere in the memory when ") + nasil[son] + (izYok(bulunan) ? "" : ": " + bulunan)).c_str(), gorur && gitti && izYok(bulunan));
+            if (son < 4) continue;
+            odaKalan.clear();
+            ozellikAc(1);
+            for (int i = 0; i < 100 && !(odaHazir && odaYaziBitti); i++) bekle1(100);
+          }
+          for (int i = 0; i < 2; i++) SetWindowTextW(ozAlan[i], i ? L"taslak" : genis(kendi).c_str());
         }
         // it ends while a message is on its way
         acik();

@@ -124,6 +124,7 @@ static void formGec(const std::wstring& yeni, const std::wstring& ad) { // the o
     if (yeni.empty()) kimeBag = f.bag;
     formKuruluyor = true;
     SetWindowTextW(ozAlan[0], yeni.empty() ? f.kime.c_str() : yeni == FORM_YOK ? L"" : yeni.c_str());
+    alanIzsiz(ozAlan[1]); // the longer one before it would stay behind the end of this one
     SetWindowTextW(ozAlan[1], f.metin.c_str()); // Windows forgets with it what undo could bring back
     SendMessageW(ozAlan[1], EM_SETSEL, 0x7FFFFFFF, 0x7FFFFFFF); // to go on writing
     formKuruluyor = false;
@@ -369,7 +370,7 @@ static void konusmaGoster(int i, const KonusmaYeri& yer = {}) { // the row i is 
   konusmaYerineDon(yer);
   konusmaOkundu();
   if (ozCikti) {
-    SetWindowTextW(ozCikti, L"");
+    alanIzsiz(ozCikti);
     ShowWindow(ozCikti, SW_HIDE);
   }
   formGec(formAnahtar(i), mesajKisi[i].ad);

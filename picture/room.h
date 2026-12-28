@@ -1851,7 +1851,7 @@ static void odaSatirAc(int i) {
   }
   const RECT& c = odaCiktiYeri;
   if (odaAcikSatir < 0) {
-    SetWindowTextW(ozCikti, L"");
+    alanIzsiz(ozCikti);
     MoveWindow(ozCikti, c.left, c.top, c.right - c.left, c.bottom - c.top, FALSE);
     ShowWindow(ozCikti, SW_HIDE);
   } else {

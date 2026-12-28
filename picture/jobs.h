@@ -665,6 +665,7 @@ static void odaDurum(const std::wstring& y);
 static void odaSonucYaz(const std::wstring& y);
 static void odaKalanVer(int renk, const std::wstring& y);
 static void odaSonuc(const std::string& komut, const std::string& c, DWORD kod, const KasaYeri& yer, bool arkadan = false, bool dendi = false);
+static void gidenBitti(int renk, const std::string& komut); // edges.h
 static void odaBitti(int no, const std::string& komut, const std::string& c, DWORD kod, const KasaYeri& yer, bool belirsiz = false);
 // Work that sends out JJ or a name (send, buy a name, hand over a name): the full terms are shown and the amount (for a name, the name) is typed again (onayAl). If the jjnet next to us does not know "resolve" and "fee-exact"
 // (onayHazirla looks) none of it is done: only with them is it certain that the address and fee shown are the ones signed.
@@ -1225,8 +1226,8 @@ static void gidenSil(const std::vector<std::string>& giden) { // command, recipi
   for (size_t k = 1; k + 1 < giden.size() && k < 3; k++)
     if (ozAlan[k] && alanOku(ozAlan[k]) == giden[k + 1]) {
       for (OdaIs& s : odaIsler[ozRenk])
-        if (s.komut == giden[0] && s.form == isForm(ozRenk)) s.alan[k].clear(); // the same text, written once more, is a new one
-      SetWindowTextW(ozAlan[k], L"");
+        if (s.komut == giden[0] && s.form == isForm(ozRenk)) sil(s.alan[k]); // the same text, written once more, is a new one
+      alanIzsiz(ozAlan[k]);
     }
 }
 static int odaIste = 0, odaIsteNo = 0; // a job has the password it needs, and in which room (odaNo) it began: the field there is empty because of that, and nothing is asked for
@@ -1452,5 +1453,6 @@ static void ozCalistir(int i) {
   if (kod && (komut == "msg-send" || komut == "mail-send")) c = gonderiSozu(c, belirsiz);
   if (!kod && komut == "name-transfer") odaYineEkle({isimSade(kalan[1]), "", true, 5});
   odaBitti(no, komut, c, kod, yer, belirsiz);
+  if (!kod && (komut == "msg-send" || komut == "mail-send")) gidenBitti(renk, komut);
   if (kod && no == odaNo) odaIsSozuAlta(i); // of the attempt before this one
 }

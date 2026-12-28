@@ -208,6 +208,17 @@ static void sil(T& x) {
   SecureZeroMemory(&x[0], x.size() * sizeof x[0]);
   x.clear();
 }
+// Empties a field of several lines. Windows keeps the memory of the field, and in it the letters that stood there: that is wiped too
+static void alanIzsiz(HWND h) {
+  if (!h) return;
+  SetWindowTextW(h, L"");
+  if (!(GetWindowLongW(h, GWL_STYLE) & ES_MULTILINE) || GetWindowTextLengthW(h)) return;
+  if (const HLOCAL l = (HLOCAL)SendMessageW(h, EM_GETHANDLE, 0, 0))
+    if (void* p = LocalLock(l)) {
+      SecureZeroMemory(p, LocalSize(l));
+      LocalUnlock(l);
+    }
+}
 // Whatever holds a password, the 24 words, or a record with one of them in it gets one of these in the next line: it is wiped on every way out. texts.py looks for it
 template <class T>
 struct Silen {
