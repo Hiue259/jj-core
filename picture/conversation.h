@@ -340,30 +340,6 @@ static void konusmaOkundu() { // what has stood on the screen is read. The newes
     if (!mesajlar.l[i].giden) z.push_back({mesajlar.l[i].zarf, mesajlar.l[i].zaman});
   if (odaOnde()) kutuZarf(z, true); // else the notice about it stays, and it is read when the user is back (oturumOnde)
 }
-static int konusmaGorulen() { // the text at the lower end of what is seen; -1: the newest end
-  int i = -1;
-  if (konusmaKay)
-    for (const Balon& b : konusma)
-      if (balonYeri(b).top < konusmaAlt) i = b.i;
-  return i;
-}
-static void konusmaYerles(int gorulen) { // the open conversation has another width: measured anew, and the text that was seen is seen again
-  auto bul = [&] { return std::find_if(konusma.begin(), konusma.end(), [&](const Balon& b) { return b.i == gorulen; }); };
-  konusma.clear();
-  konusmaBoy = konusmaKay = 0;
-  konusmaKalan = mesajKisi[odaAcikSatir].l.size();
-  konusmaOlc(konusmaEkran());
-  while (gorulen >= 0 && konusmaKalan && bul() == konusma.end()) konusmaOlc(konusmaBoy + 1);
-  odaStatikCiz(); // the place where it is seen
-  const auto b = bul();
-  if (gorulen < 0 || b == konusma.end()) return;
-  const int kay = gorulen == konusma.back().i ? 0 : konusmaBoy - b->ust - b->boy;
-  konusmaOlc(kay + konusmaEkran());
-  konusmaKay = std::clamp(kay, 0, konusmaEnCok());
-  if (konusmaKay) return;
-  konusmaYeni = false; // a taller screen shows the newest end too
-  konusmaOkundu();
-}
 static void konusmaTeker(int delta) {
   const int once = konusmaKay;
   const int yeni = konusmaKay + delta * ow(96) / 120;
@@ -378,7 +354,7 @@ static void konusmaTeker(int delta) {
 }
 struct KonusmaYeri { // where the reader of an older part of a conversation stands: at which message, and how far from the upper edge. Empty: at the newest end
   std::string id;
-  int ust = 0;
+  int ust = 0, boy = 0;           // boy: the height of that message then
   bool yeni = false;              // something new was below it already
   std::set<std::string> gelenler; // what was there
 };
@@ -459,6 +435,7 @@ static KonusmaYeri konusmaYeriAl() {
     if (const RECT r = balonYeri(b); r.bottom > konusmaUst) {
       y.id = mesajlar.l[b.i].id;
       y.ust = (int)r.top - konusmaUst;
+      y.boy = b.boy;
       break;
     }
   y.yeni = konusmaYeni;
@@ -474,7 +451,8 @@ static void konusmaYerineDon(const KonusmaYeri& y) { // the same conversation wa
       const Balon b = konusma[konusma.size() - 1 - bakilan];
       if (mesajlar.l[b.i].id != y.id) continue;
       const int ust = b.ust - konusmaBoy; // measured from the newest end it does not change
-      konusmaKay = std::max(0, konusmaUst + y.ust - konusmaAlt - ust);
+      const int kac = y.ust < 0 && y.boy != b.boy ? MulDiv(y.ust, b.boy, y.boy) : y.ust; // another width: as far inside it as before
+      konusmaKay = std::max(0, konusmaUst + kac - konusmaAlt - ust);
       konusmaOlc(konusmaKay + konusmaEkran());
       konusmaKay = std::min(konusmaKay, konusmaEnCok());
       konusmaYeni = konusmaKay && y.yeni;
@@ -485,6 +463,16 @@ static void konusmaYerineDon(const KonusmaYeri& y) { // the same conversation wa
     if (!konusmaKalan) return;
     konusmaOlc(konusmaBoy + konusmaEkran());
   }
+}
+static void konusmaYerles(const KonusmaYeri& y) { // the open conversation has another width: measured anew, and the reader stays where he was
+  konusma.clear();
+  konusmaBoy = konusmaKay = 0;
+  konusmaKalan = mesajKisi[odaAcikSatir].l.size();
+  konusmaOlc(konusmaEkran());
+  odaStatikCiz(); // the place where it is seen
+  if (y.id.empty()) return; // at the newest end
+  konusmaYerineDon(y);
+  if (!konusmaKay) konusmaOkundu(); // a taller screen shows the newest end too
 }
 static std::string mesajAcikKim() { return konusmaAcik() ? mesajKisi[odaAcikSatir].kisi : std::string(); }
 static void mesajListeKur(const std::string& c, const KasaYeri& yer) { // the answer to a reading

@@ -284,10 +284,16 @@ static OdaCizim odaHazirla(int renk, std::vector<uint32_t> resim, int rw, int rh
   c.olcek = sc;
   return c;
 }
-static void odaCizimAl(OdaCizim& c) { // under odaKilit: this one is shown from now on
+static void odaCizimAl(OdaCizim& c, bool dis = true) { // under odaKilit: this one is shown from now on. dis: the picture outside too, whose size and place always go with it
   odaKatlar.swap(c.katlar);
-  odaDiger.swap(c.diger);
-  odaSecili.swap(c.secili);
+  if (dis) {
+    odaDiger.swap(c.diger);
+    odaSecili.swap(c.secili);
+    odaRW = c.rw;
+    odaRH = c.rh;
+    oRx = c.rx;
+    oRy = c.ry;
+  }
   odaQx = c.qx;
   odaQy = c.qy;
   odaKatOlcek = c.olcek;

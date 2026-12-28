@@ -196,6 +196,7 @@ static void sorKaydir(int satir) {
   panelCiz(sorPan);
   InvalidateRect(sorPencere, nullptr, FALSE);
 }
+static void sorOlc() { sorTam = yaziBoyu(sorYazi, L"Segoe UI", (float)pyazi(sorPan, 16), (float)pw(sorPan, 568)); }
 static void sorCizim(Panel& P, Gdiplus::Graphics& g) {
   auto F = [&](float v) { return (float)pw(P, v); };
   panelBaslik(P, g, sorEvetYazi ? D(L"JJ AĞI") : L"JJ", sorBaslik);
@@ -289,13 +290,17 @@ static bool sorPenceresi(const std::wstring& yazi, const wchar_t* baslik, const 
   GetMonitorInfoW(MonitorFromPoint(f, MONITOR_DEFAULTTOPRIMARY), &mi);
   float d = 0;
   for (float s = panelOlcek(mi, 720, 700), i = 0; i < 4; i++) { // as in durumAc: the height of the text and the scale of the window depend on each other
-    sorYuk = std::clamp(ceilf(yaziBoyu(yazi, L"Segoe UI", (float)std::max(lroundf(16 * s), (long)MulDiv(12, (int)GetDpiForSystem(), 96)), (float)lroundf(568 * s)) / s) + 6, 60.f, 460.f);
+    sorYuk = std::clamp(ceilf(yaziBoyu(yazi, L"Segoe UI", (float)std::max(lroundf(16 * s), (long)MulDiv(12, denemeDpi ? denemeDpi : (int)GetDpiForSystem(), 96)), (float)lroundf(568 * s)) / s) + 6, 60.f, 460.f);
     d = 146 + sorYuk + 20 + 32;
     s = panelOlcek(mi, 720, d + 102);
   }
   if (!panelAc(sorPan, L"JJSoru", korunan<sorIslem>, L"JJ", 720, d + 102, ozPencere ? ozRenk : 0, sorCizim)) return false;
-  sorTam = yaziBoyu(yazi, L"Segoe UI", (float)pyazi(sorPan, 16), (float)pw(sorPan, 568));
   sorPencere = sorPan.p;
+  sorOlc();
+  sorPan.yerlesti = [] {
+    sorOlc();
+    sorKaydir(0);
+  };
   sorOkundu = sorSonda();
   HWND v = panelDugme(sorPan, evet ? D(L"Vazgeç") : D(L"Tamam"), KS_HAYIR, 1, 56, d, 170, 52);
   if (evet || !sorOkundu) sorEvet = panelDugme(sorPan, sorOkundu ? evet : D(L"Devamını oku"), KS_EVET, 0, 244, d, 220, 52);

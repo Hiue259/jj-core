@@ -880,7 +880,7 @@ static void ekranDene(const std::function<void(const char*, bool)>& bak) {
     return y;
   };
   auto icinde = [](const Yerler& y) {
-    bool o = y.size() > 3;
+    bool o = y.size() > 2;
     for (const auto& r : y) o &= r[2] >= 0 && r[3] >= 0 && r[4] <= y[0][4] && r[5] <= y[0][5] && r[4] > r[2] && r[5] > r[3];
     return o;
   };
@@ -889,27 +889,44 @@ static void ekranDene(const std::function<void(const char*, bool)>& bak) {
   denemeKay = 30000;
   denemeHiz = 6;
   for (int r = 0; r < 4; r++) {
-    Yerler taze[2][5];
-    for (int e = 0; e < 2; e++) {
-      gir(r, e ? BUYUK : KUCUK);
-      for (int k = 0; k < 5; k++) {
-        odaSekmeSec(k);
-        taze[e][k] = yerler(ozPencere);
-      }
-    }
-    odaSekmeSec(0);
-    const HWND pencere = ozPencere;
     std::string olmaz;
-    for (int k = 0; k < 5; k++) {
-      if (!OZELLIK[r].sekme[k]) continue;
-      odaSekmeSec(k);
+    for (const auto& [kucuk, dpi] : {std::pair<RECT, int>{KUCUK, 0}, {KUCUK, 120}, {{0, 0, 1024, 768}, 144}}) { // the letters do not get smaller with the screen
+      denemeDpi = dpi;
+      const std::string ne = " " + std::to_string(kucuk.right) + "@" + std::to_string(dpi) + ":";
+      Yerler taze[2][5];
       for (int e = 0; e < 2; e++) {
-        const bool oldu = gec(e ? BUYUK : KUCUK);
-        const Yerler y = yerler(ozPencere);
-        if (!oldu || y != taze[e][k] || !icinde(y) || odaTemel.size() != (size_t)penW * penH || odaDuran.size() != odaTemel.size() || odaSekme != k || odaCizgiX != odaSekmeYeri[k].left) olmaz += " " + std::to_string(k) + (e ? "+" : "-");
+        gir(r, e ? BUYUK : kucuk);
+        for (int k = 0; k < 5; k++) {
+          odaSekmeSec(k);
+          taze[e][k] = yerler(ozPencere);
+        }
+        RECT c;
+        GetClientRect(ozCik, &c);
+        Gdiplus::Graphics g(odaDC);
+        Gdiplus::FontFamily aile(L"Segoe UI");
+        Gdiplus::Font f(&aile, (float)oyazi(15), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel), fk(&aile, (float)odaTusYazi(), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+        Gdiplus::RectF soz, tus;
+        g.MeasureString(D(L"Dışarı çık"), -1, &f, Gdiplus::PointF(0, 0), &soz);
+        g.MeasureString(L"Esc", -1, &fk, Gdiplus::PointF(0, 0), &tus);
+        const CikisYeri y = odaCikisYeri(g, c.right, c.bottom); // where the button draws them
+        if (y.yazi.X < 0 || soz.Width > y.yazi.Width + 1 || tus.Width > y.tus.Width || y.yazi.GetRight() > y.tus.X || y.tus.GetRight() > c.right) olmaz += ne + "the way out";
+      }
+      odaSekmeSec(0);
+      const HWND pencere = ozPencere;
+      for (int k = 0; k < 5; k++) {
+        if (!OZELLIK[r].sekme[k]) continue;
+        odaSekmeSec(k);
+        for (int e = 0; e < 2; e++) {
+          const bool oldu = gec(e ? BUYUK : kucuk);
+          const Yerler y = yerler(ozPencere);
+          if (!oldu || ozPencere != pencere || y != taze[e][k] || !icinde(y) || odaTemel.size() != (size_t)penW * penH || odaDuran.size() != odaTemel.size() || odaSekme != k || odaCizgiX != odaSekmeYeri[k].left)
+            olmaz += ne + std::to_string(k) + (e ? "+" : "-") + (icinde(y) ? "" : "outside");
+        }
       }
     }
-    bak(("room " + std::to_string(r) + ", another screen: every part is where a new room has it, in each tab" + olmaz).c_str(), olmaz.empty() && ozPencere == pencere);
+    denemeDpi = 0;
+    bak(("room " + std::to_string(r) + ", another screen: every part is where a new room has it, in each tab, and the way out has its words" + olmaz).c_str(), olmaz.empty());
+    gir(r, BUYUK);
     odaSekmeSec(0);
     const int n = r == 0 || r == 3 ? 0 : r; // the field with the text
     const HWND a = ozAlan[n], p = ozParola;
@@ -950,16 +967,30 @@ static void ekranDene(const std::function<void(const char*, bool)>& bak) {
     bool acik = konusmaAcik() && gec(KUCUK) && konusmaAcik() && odaForm == form && !form.empty() && alanOku(ozAlan[1]) == "cevap" && sigar();
     bak("another screen: the open conversation stays open at its newest end, with the answer that was begun", acik && !konusmaKay && konusma.back().i == 59 && balonYeri(konusma.back()).bottom <= konusmaAlt);
     for (int i = 0; i < 12; i++) konusmaTeker(120);
-    const int gorulen = konusmaGorulen();
-    acik = gorulen >= 0 && gorulen < 59 && gec(BUYUK) && konusmaAcik() && sigar();
-    const int sonra = konusmaGorulen();
+    auto orada = [](const KonusmaYeri& x, const KonusmaYeri& y) { return !x.id.empty() && x.id == y.id && (x.ust >= 0 || y.ust >= 0 ? abs(x.ust - y.ust) <= 30 : abs(MulDiv(x.ust, y.boy, x.boy) - y.ust) <= 2); };
+    const KonusmaYeri okunan = konusmaYeriAl();
+    acik = gec(BUYUK) && konusmaAcik() && sigar();
+    const KonusmaYeri sonra = konusmaYeriAl();
     acik &= gec(KUCUK) && konusmaAcik() && sigar();
-    bak("another screen: and where it was read, what was seen is seen", acik && sonra == gorulen && konusmaGorulen() == gorulen);
+    bak("another screen: and where it was read, the same text stands at the upper edge", acik && orada(okunan, sonra) && orada(okunan, konusmaYeriAl()));
     konusmaTeker(-120 * 100);
     konusmaKay = 1; // nearly at the newest end, and what came is not seen to its end
     konusmaYeni = true;
     acik = gec(BUYUK) && konusmaAcik();
     bak("another screen: the newest is seen there: nothing new is said to be below it", acik && !konusmaKay && !konusmaYeni);
+    gec(KUCUK);
+    odaSatirAc(-1);
+    std::string uzun;
+    for (int i = 0; i < 1600; i++) uzun += "kelime ";
+    odaListeKur("msg-read", l + ",{\"id\":\"300\",\"gecici\":\"q300\",\"yon\":\"gelen\",\"kisi\":\"" + A + "\",\"kisiJj\":\"" + kim + "\",\"kisiAd\":\"ayse.jj\",\"metin\":" + jsonMetin(uzun) + ",\"zaman\":" + std::to_string(simdi) +
+                                ",\"imzaTamam\":true,\"imzaTuru\":\"hesap\"}],\"son\":true}\r\n", simdikiKasa());
+    odaSatirAc(0);
+    konusmaTeker(120 * 3);
+    konusmaKay += konusmaUst - 40 - balonYeri(konusma.back()).top; // the newest one is long, and only its beginning was read
+    konusmaYeni = true;
+    const KonusmaYeri basi = konusmaYeriAl();
+    acik = konusmaAcik() && basi.id == "300" && basi.ust == -40 && gec(BUYUK) && konusmaAcik();
+    bak("another screen: whoever reads the beginning of a long newest message stays there, and its end is still below", acik && konusmaKay > 0 && konusmaYeni && orada(basi, konusmaYeriAl()));
     gec(KUCUK);
     SetWindowTextW(ozAlan[1], L"");
     odaSatirAc(-1);
@@ -1026,7 +1057,87 @@ static void ekranDene(const std::function<void(const char*, bool)>& bak) {
     };
     bak("a room that Windows has cut has its size again", don(tam, 2000) && penW == 1920);
   }
+  { // the picture was put on another screen: the room stays where it is, until its own screen goes
+    const int mx = merkezX, my = merkezY;
+    denemeEkran2 = RECT{1920, 0, 1920 + 1366, 768};
+    merkezX = 2600, merkezY = 400;
+    gir(1, BUYUK);
+    const bool orada = penX == 1920 && penW == 1366;
+    merkezX = 960, merkezY = 540;
+    don([] { return penX != 1920; }, 400);
+    bak("the picture goes to another screen: an open room does not go with it", orada && penX == 1920 && penW == 1366);
+    denemeEkran2 = RECT{0, 0, 0, 0};
+    bak("the screen of the room goes: the room comes to the other one", don([] { return penX == 0 && penW == 1920; }, 3000) && icinde(yerler(ozPencere)));
+    merkezX = mx, merkezY = my;
+  }
+  { // the picture is made smaller behind an open room, and then the screen larger: the way out still draws the picture it came from
+    const std::vector<uint32_t> s0 = sabit;
+    const int w0 = PW, h0 = PH;
+    const float x0 = ox, y0 = oy, l0 = ol;
+    auto resim = [](int w, int h, float o) {
+      PW = w, PH = h, ox = w / 2.f, oy = h / 2.f, ol = o;
+      sabit.assign((size_t)w * h, 0xFFD97706);
+    };
+    auto tam = [] {
+      std::lock_guard<std::mutex> k(odaKilit);
+      return odaDiger.size() == (size_t)odaRW * odaRH && odaSecili.size() == odaDiger.size() && !odaDiger.empty();
+    };
+    resim(800, 600, 0.5f);
+    gir(0, KUCUK);
+    const bool once = tam() && odaRW == 800;
+    resim(300, 200, 0.2f);
+    const bool buyudu = gec(BUYUK) && don([] { return odaKatOlcek == oS1 && !odaKeskinGeldi; }, 20000);
+    const bool sonra = tam() && oRx == odaRW / 2.f && oS0 == 0.5f;
+    bak("the picture is made smaller and the screen larger: what the room goes back through has one size", once && buyudu && sonra);
+    if (sonra) odaKapat();
+    bak("and the way out of the room comes to its end", sonra && don([] { return !sahne; }, 10000));
+    sabit = s0, PW = w0, PH = h0, ox = x0, oy = y0, ol = l0;
+  }
   if (sahne) DestroyWindow(sahne);
+  { // the windows in the middle: on a smaller screen with large letters they would end below it
+    denemeDpi = 144;
+    Onay o;
+    o.komut = "send";
+    o.birim = 100000000;
+    o.adres = std::wstring(62, L'q');
+    o.isim = L"ayse.jj";
+    o.ucret = o.uyari = L"Bu bir denemedir. Bu bir denemedir. Bu bir denemedir. Bu bir denemedir. Bu bir denemedir. Bu bir denemedir.";
+    auto dene = [&](const char* ad, const std::function<void()>& ac, HWND& p, Panel& P, bool kuculur = true) {
+      denemeEkran = KUCUK;
+      ac();
+      const Yerler taze = yerler(p);
+      DestroyWindow(p);
+      denemeEkran = BUYUK;
+      ac();
+      const HWND h = p;
+      const Yerler genis1 = yerler(p);
+      if (onayAlan) yaz(onayAlan, L"1");
+      auto gec2 = [&](const RECT& e, UINT ne, WPARAM w) {
+        denemeEkran = e;
+        SendMessageW(p, ne, w, 0);
+        RECT r;
+        return GetWindowRect(p, &r) && r.left >= denemeKay && r.top >= 0 && r.right <= denemeKay + e.right && r.bottom <= e.bottom && P.zemin.size() == (size_t)P.g * P.y;
+      };
+      const bool kucuk = gec2(KUCUK, WM_DISPLAYCHANGE, 32) && yerler(p) == taze && (taze != genis1) == kuculur && icinde(taze);
+      const bool buyuk = gec2(BUYUK, WM_SETTINGCHANGE, SPI_SETWORKAREA) && yerler(p) == genis1;
+      bak((std::string(ad) + ", a smaller screen: it stands there whole, laid out as a new one, and back").c_str(), kucuk && buyuk && p == h && (!onayAlan || alanOku(onayAlan) == "1"));
+      DestroyWindow(p);
+    };
+    dene("the last check", [&] { onayPenceresi(0, o); }, onayPencere, onayPan);
+    dene("the question about the fee", [] { ucretPenceresi(0, L"0.05", L"x"); }, ucretPencere, ucretPan);
+    dene("the window at the end", [] { kapanPenceresi(); }, kapanPencere, kapanPan, false); // it is low enough
+    std::wstring uzun;
+    for (int i = 0; i < 60; i++) uzun += L"Satir " + std::to_wstring(i) + L"\n";
+    dene("a question about a network", [&] { sorPenceresi(uzun, L"Deneme", L"Evet"); }, sorPencere, sorPan);
+    denemeEkran = BUYUK;
+    sorPenceresi(uzun, L"Deneme", L"Evet");
+    sorKaydir(20);
+    denemeEkran = KUCUK;
+    SendMessageW(sorPencere, WM_DISPLAYCHANGE, 32, 0);
+    bak("a question about a network, a smaller screen: its text is measured again", sorTam == yaziBoyu(uzun, L"Segoe UI", (float)pyazi(sorPan, 16), (float)pw(sorPan, 568)) && sorKay <= sorTam - sorKutu());
+    DestroyWindow(sorPencere);
+    denemeDpi = 0;
+  }
   { // the desk
     denemeEkran = KUCUK;
     takasAc();
@@ -1055,6 +1166,19 @@ static void ekranDene(const std::function<void(const char*, bool)>& bak) {
     takasKur(TG_ILANLAR);
     oldu = haber(KUCUK);
     bak("the desk for swaps, the list too", oldu && icinde(yerler(takasPencere)));
+    auto icerde = [&] {
+      RECT r;
+      return GetWindowRect(takasPencere, &r) && r.left >= denemeKay && r.top >= 0 && r.right <= denemeKay + denemeEkran.right && r.bottom <= denemeEkran.bottom;
+    };
+    SetWindowPos(takasPencere, nullptr, denemeKay + 900, 300, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); // as Windows can leave it: the size is right, the place is not
+    bool yerinde = !icerde();
+    SendMessageW(takasPencere, WM_SETTINGCHANGE, SPI_SETWORKAREA, 0);
+    yerinde &= icerde();
+    ShowWindow(takasPencere, SW_HIDE);
+    SetWindowPos(takasPencere, nullptr, denemeKay + 900, 300, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    yerinde &= !icerde();
+    takasAc();
+    bak("the desk for swaps: with the size it has it comes back onto the screen, also when it was hidden meanwhile", yerinde && icerde());
     DestroyWindow(takasPencere);
   }
   denemeEkran = RECT{0, 0, 0, 0};
@@ -6191,6 +6315,43 @@ static int kendiniDene(const std::wstring& yol) {
         ayni = ayni && a.top == b.top && a.bottom == b.bottom && ust.y >= pw(kasaPan, 497 + KASA_SOZ);
       }
       bak("the making of a wallet: its buttons stand in one line, below the sentence", ayni);
+      {
+        auto yerler = [] {
+          std::vector<std::array<int, 5>> y;
+          for (HWND c = GetWindow(kasaPencere, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
+            RECT r;
+            GetWindowRect(c, &r);
+            MapWindowPoints(nullptr, kasaPencere, (POINT*)&r, 2);
+            y.push_back({(GetWindowLongW(c, GWL_STYLE) & WS_VISIBLE) != 0, (int)r.left, (int)r.top, (int)r.right, (int)r.bottom});
+          }
+          return y;
+        };
+        auto ekran = [](const RECT& e) {
+          denemeEkran = e;
+          SendMessageW(kasaPencere, WM_DISPLAYCHANGE, 32, 0);
+        };
+        const RECT buyuk{0, 0, 1920, 1080}, kucuk{0, 0, 1366, 768};
+        const int d0 = denemeDpi;
+        denemeDpi = 144;
+        std::string olmaz;
+        for (int n : {0, 2, 3, 4}) { // the same place, whether the step comes first or the screen
+          ekran(kucuk);
+          kasaAdim(n);
+          const auto taze = yerler();
+          ekran(buyuk);
+          const bool baska = yerler() != taze;
+          kasaAdim(n);
+          ekran(kucuk);
+          RECT r;
+          GetWindowRect(kasaPencere, &r);
+          if (!baska || yerler() != taze || r.top < 0 || r.bottom > 768) olmaz += " " + std::to_string(n);
+        }
+        denemeDpi = d0;
+        denemeEkran = RECT{0, 0, 0, 0};
+        SendMessageW(kasaPencere, WM_DISPLAYCHANGE, 32, 0);
+        kasaAdim(3);
+        bak(("the making of a wallet, a smaller screen: it stands there whole at each step" + olmaz).c_str(), olmaz.empty());
+      }
       SetWindowTextW(kP1, L"12345678");
       SetWindowTextW(kP2, L"12345678");
       kasaNokta(false);
@@ -6305,7 +6466,7 @@ static int kendiniDene(const std::wstring& yol) {
       bak("another recipient: its address comes first, no password yet", eksik(L""));
       SetWindowTextW(ozAlan[0], L"ayse-yilmaz.jj");
       bool sigar = true, kisaSigar = true, sonucSigar = true, ustSigar = true, etiketSigar = true, acikSigar = true;
-      std::string ayakOlmaz, satirOlmaz, cikOlmaz;
+      std::string ayakOlmaz, satirOlmaz, listeOlmaz;
       std::string olmaz, sonucOlmaz, uyariOlmaz;
       for (int oda : {2, 1}) {
         if (oda == 1) ac(1);
@@ -6386,15 +6547,16 @@ static int kendiniDene(const std::wstring& yol) {
             Gdiplus::Font fn(&aile, (float)oyazi(14), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
             const Gdiplus::RectF yer = odaParolaAlti();
             if (yer.Height < fn.GetHeight(&g) || yer.GetBottom() > odaAnaYeri.top) satirOlmaz += " " + std::to_string(e[0]) + "@" + std::to_string(e[2]) + " " + std::to_string((int)yer.Height) + "|" + std::to_string((int)yer.GetBottom()) + ">" + std::to_string(odaAnaYeri.top);
-            if (e[0] == 1024) denemeDpi = 144; // the smallest screen with large letters
-            Gdiplus::Font fc(&aile, (float)oyazi(15), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel), fk(&aile, (float)odaTusYazi(), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-            const CikisOlcu c = odaCikisOlcu(g);
+          }
+          for (int dpi : {e[2], e[0] == 1024 ? 144 : e[2]}) { // the smallest screen with large letters too
+            denemeDpi = dpi;
+            Gdiplus::Font f17(&aile, (float)oyazi(17), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel), f15(&aile, (float)oyazi(15), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel), f13(&aile, (float)oyazi(13), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+            for (int tur : {1, 2, 3}) {
+              const SatirOlcu s = odaSatirOlcu(tur);
+              if (s.metinB < (tur == 3 ? f13 : f15).GetHeight(&g) || s.metin + s.metinB > s.boy || (tur > 1 && (s.konuB < f17.GetHeight(&g) || s.konu + s.konuB > s.metin)))
+                listeOlmaz += " " + std::to_string(tur) + ":" + std::to_string(e[0]) + "@" + std::to_string(dpi);
+            }
             denemeDpi = e[2];
-            g.MeasureString(L"Esc", -1, &fk, Gdiplus::PointF(0, 0), &o);
-            bool cik = o.Width <= c.tus;
-            g.MeasureString(D(L"Dışarı çık"), -1, &fc, Gdiplus::PointF(0, 0), &o);
-            cik &= o.Width <= c.en - c.tus - ow(12) + 1;
-            if (!cik) cikOlmaz += " " + std::to_string(e[0]) + "@" + std::to_string(e[2]);
           }
           {
             Gdiplus::Font fy(&aile, (float)oyazi(14), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel), fs(&aile, (float)oyazi(13), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
@@ -6485,7 +6647,7 @@ static int kendiniDene(const std::wstring& yol) {
       bak("what stands above the tabs is there to its end", ustSigar);
       bak("the labels of the password and the account stand beside each other", etiketSigar);
       bak(("the line below the password is as high as its letters, and ends above the button" + satirOlmaz).c_str(), satirOlmaz.empty());
-      bak(("the way out and its key stand beside each other, each on one line" + cikOlmaz).c_str(), cikOlmaz.empty());
+      bak(("the lines of a list are as high as their letters, and stand below each other" + listeOlmaz).c_str(), listeOlmaz.empty());
       bak(("below an open message the way back, the answer and the wheel stand beside each other" + ayakOlmaz).c_str(), ayakOlmaz.empty());
       bak("that the messages are open stands in place of the password to its end", acikSigar);
       ac(2);

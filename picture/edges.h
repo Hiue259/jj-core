@@ -310,10 +310,6 @@ static void akisVaris() { // the next colour takes the place of the one that a r
   }
   odaCizimAl(c);
   odaEkran.swap(c.ekran);
-  odaRW = c.rw;
-  odaRH = c.rh;
-  oRx = c.rx;
-  oRy = c.ry;
 }
 static void sahneGecirgen(bool evet) { // during the way nothing below the stage gets a click that was meant for a room
   if (!sahne) return;
@@ -405,7 +401,7 @@ static bool gecOlur(bool onde) { // onde: only if the room itself has the keys, 
 }
 static bool baskaEkran() { // the room was made for a screen that is not there any more, or has another size by now
   MONITORINFO mi;
-  if (!ekranBilgi(POINT{merkezX, merkezY}, mi)) return false;
+  if (!ekranBilgi(POINT{penX + penW / 2, penY + penH / 2}, mi)) return false; // of the room, not of the picture: that one can be put on another screen meanwhile
   const RECT &r = mi.rcMonitor, o{penX, penY, penX + penW, penY + penH};
   return r.right > r.left && r.bottom > r.top && !EqualRect(&r, &o);
 }
@@ -479,11 +475,11 @@ static void kartYerles();
 static void odaYeniEkran() { // the screen has another size: the open room is laid out anew where it stands. Its windows stay, and with them what was typed, the password, the open conversation, and the work that is waited for
   const double t0 = simdiMs();
   const int kw = bulanikEn(penW), kh = bulanikEn(penH);
-  const int gorulen = konusmaAcik() ? konusmaGorulen() : -1;
+  const KonusmaYeri okunan = konusmaYeriAl();
   const bool acik = odaAcikSatir >= 0 && !konusmaAcik();
   const LRESULT harf = acik ? SendMessageW(ozCikti, EM_LINEINDEX, SendMessageW(ozCikti, EM_GETFIRSTVISIBLELINE, 0, 0), 0) : 0;
-  odaEkranBul();
-  odaSahneOlc();
+  odaEkranBul(POINT{penX + penW / 2, penY + penH / 2});
+  odaSahneOlc(false);
   odaBulanik = std::make_shared<const std::vector<float>>(bulanikUydur(*odaBulanik, kw, kh, bulanikEn(penW), bulanikEn(penH)));
   odaEkran = odaBoya(ozRenk, *odaBulanik, penW, penH);
   sahnePx = nullptr;
@@ -511,7 +507,7 @@ static void odaYeniEkran() { // the screen has another size: the open room is la
   odaCizgiKoy();
   MoveWindow(ozCikti, odaCiktiYeri.left, odaListeUst(), odaCiktiYeri.right - odaCiktiYeri.left, odaCiktiYeri.bottom - odaListeUst(), FALSE);
   odaZeminKur();
-  if (konusmaAcik()) konusmaYerles(gorulen);
+  if (konusmaAcik()) konusmaYerles(okunan);
   if (acik) {
     odaSatirAc(odaAcikSatir);
     SendMessageW(ozCikti, EM_LINESCROLL, 0, SendMessageW(ozCikti, EM_LINEFROMCHAR, harf, 0) - SendMessageW(ozCikti, EM_GETFIRSTVISIBLELINE, 0, 0));

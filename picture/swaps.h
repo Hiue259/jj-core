@@ -1318,7 +1318,6 @@ static LRESULT CALLBACK takasIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     return 0;
   case WM_MOUSEWHEEL: takasKaydir(GET_WHEEL_DELTA_WPARAM(w) < 0 ? 1 : -1); return 0;
   case WM_TIMER: takasYenile(); return 0;
-  case WM_DISPLAYCHANGE: panelYeniEkran(takasPan); return 0;
   case WM_CLOSE:
     if (takasIlanVeriliyor()) return 0; // from the taskbar too
     if (takasYaz) {
@@ -1340,6 +1339,7 @@ static LRESULT CALLBACK takasIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
 static void takasAc() {
   haberGeri(HB_SORU | HB_TAKAS);
   if (takasPencere) {
+    panelYeniEkran(takasPan); // it can have been hidden while the screen changed
     ShowWindow(takasPencere, denemeKay ? SW_SHOWNA : SW_SHOW);
     if (!denemeKay) SetForegroundWindow(takasPencere);
     if (!takasSoru.empty() && takasG == TG_ILANLAR) takasKur(TG_TAKASLAR);
