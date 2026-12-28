@@ -153,6 +153,21 @@ The order matters. Do not start a step before the one above it is confirmed.
 7. **After H:** `/status` `finalityV2`: `active`, then the first final voted by the members, then finals at a normal pace, `halted` stays null.
 8. Only then consider `bondHeight`.
 
+## Probers: which node is their own
+
+A prober now takes the word of its own nodes only, and hands its rounds to them only ([`PROBERS.md`](PROBERS.md), "Its own nodes"). Without a new option that is the **first entry of `--nodes`**.
+If none of its own nodes is up to date, the rounds wait. If the second entry is yours too, add `--own 2`; with the server scripts that is `PROBE_OWN=2` in `node.conf`.
+If the first one is not a node that you run or trust, change the order.
+
+On a prober machine of the server scripts: `setup.sh install` with the new program and its checksum, as the first time. It puts the new program and the new unit in place; nothing else runs there that would need a backup. The unit belongs to the program: with the old one `PROBE_OWN` has no effect, and its limit of 64 tasks is too low for a long list
+(`TasksMax` is 200 now). Whoever has a unit of his own changes both there.
+Then `sudo systemctl restart jj-testnet-prober.service`, and look at the first line of its log: `(--own N)` has to be the number that you mean.
+After the first round there has to be one line `<node> is measured as <identity>` for each entry of `--nodes`. An entry without it gets no results until it answers, and an old score of it stands still (with `proberRecordHeight` it goes after a week); the log names it (`it is not known who they are`).
+The way back is the same command with the old program and its checksum, and the restart. An older program starts with this unit too: it does not know `--own` and ignores it, and the first line of its log does not have it.
+
+Probers keep a new small file beside the key, `<key file>.state`: the next number and the identities of the entries ([`PROBERS.md`](PROBERS.md)). It holds no secret. Copy it together with the key, while the prober is stopped.
+If the prober does not start and names this file, the file is damaged or belongs to another key: put the right one back, or move it away; without it the prober takes the next number and the identities from the nodes anew.
+
 ## Activating compact prober records
 
 `proberRecordHeight` H changes how probers write their results ([`PROBERS.md`](PROBERS.md), "Compact records"). The same results give the same scores as before. What changes: scores for nodes that a prober
@@ -199,7 +214,7 @@ What the node does (tests: `tests/chain_file.rs`, `blocks_on_disk.rs`, `votelog_
 | `finality-halt.json` present | Stays halted until you decide | README.md, "The limit W" |
 
 These files are replaced in one step (a new version is written beside the old one, synced, and renamed), so a crash leaves the old one or the new one: `rules.json`,
-`kilit.json`, `zarflar.jsonl`, `hizmet.jsonl`, `peer-ids.json`, `finality-halt.json`, `vote-log-marker.json`, `join.json`, the chain file when another chain is adopted, and the wallet's
+`kilit.json`, `zarflar.jsonl`, `hizmet.jsonl`, `peer-ids.json`, `finality-halt.json`, `vote-log-marker.json`, `join.json`, a prober's `<key file>.state`, the chain file when another chain is adopted, and the wallet's
 `name-commits.json`. `kimlik.json`, `noise-key.json`, the prober's key and the keystore are made whole or not at all, and never overwritten. A backup that fails leaves the earlier one of the
 day. A leftover `*.new` is an unfinished version and can be deleted while the node is stopped.
 

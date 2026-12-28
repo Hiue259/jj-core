@@ -119,7 +119,7 @@ struct PublicCounter { open_: u32, request: u32, window: std::time::Instant }
 fn public_counters() -> &'static Mutex<HashMap<std::net::IpAddr, PublicCounter>> { static S: std::sync::OnceLock<Mutex<HashMap<std::net::IpAddr, PublicCounter>>> = std::sync::OnceLock::new(); S.get_or_init(|| Mutex::new(HashMap::new())) }
 fn trusted_peers() -> &'static Mutex<Vec<String>> { static S: std::sync::OnceLock<Mutex<Vec<String>>> = std::sync::OnceLock::new(); S.get_or_init(|| Mutex::new(Vec::new())) }      // addresses given by the operator with --peers
 fn trusted(url: &str) -> bool { trusted_peers().lock().unwrap().iter().any(|e| url == e || url.strip_prefix(e.as_str()).map(|k| k.starts_with('/')).unwrap_or(false)) }
-fn private_address(ip: &std::net::IpAddr) -> bool {
+pub(crate) fn private_address(ip: &std::net::IpAddr) -> bool {
     match ip {
         std::net::IpAddr::V4(a) => { let o = a.octets(); a.is_loopback() || a.is_private() || a.is_link_local() || a.is_unspecified() || a.is_broadcast() || o[0] >= 224 || o[0] == 0 || (o[0] == 100 && (o[1] & 0xC0) == 64) }
         std::net::IpAddr::V6(a) => { let b = a.segments(); a.is_loopback() || a.is_unspecified() || (b[0] & 0xfe00) == 0xfc00 || (b[0] & 0xffc0) == 0xfe80 || (b[0] & 0xff00) == 0xff00 || (b[..5] == [0, 0, 0, 0, 0] && b[5] == 0xffff) }
@@ -4551,6 +4551,16 @@ mod tests {
         assert!(st["diskWarnings"][0].as_str().unwrap().contains("cannot read back 1 blocks from zincir.jsonl"), "{}", st["diskWarnings"]);
         mined(&mut d, 1, &me);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// A prober reads the `/status` of a node that it only measures up to `adres` and no further (`prober`). Behind a list it could be cut
+    #[test]
+    fn the_identity_stands_before_the_lists_in_status() {
+        let mut d = test_node(mpsc::channel().0);
+        let st: Value = serde_json::from_slice(&d.request("GET", "/status", b"").body).unwrap();
+        let l: Vec<_> = st.as_object().unwrap().iter().collect();
+        let at = l.iter().position(|x| x.0 == "adres").expect("adres is in it");
+        assert_eq!(*l[at].1, json!(d.identity.address));
+        assert!(l.iter().any(|x| x.0 == "bakiye" && x.1.is_object()) && l[..at].iter().all(|x| !x.1.is_object() && !x.1.is_array()), "a list stands before adres");
     }
     #[test]
     fn a_reward_address_is_read_or_refused() {
