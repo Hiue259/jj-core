@@ -29,7 +29,7 @@ static void taslakVerilen(int renk) { // what was given to a job, and is done, d
   if (!t.var && (renk != 1 || !formYazili(-1))) t = OdaTaslak{};
 }
 static void gidenBitti(int renk, const std::string& komut) { // a message or a mail has gone, wherever the user is by now: its text stays neither with the job nor with what waits. Only in a field in which it stands again it is seen, and stays until that changes
-  const bool burada = ozPencere && ozRenk == renk;
+  const bool burada = ozPencere && !odaSonuyor && ozRenk == renk; // one that fades is left
   if (!burada) taslakVerilen(renk);
   else if (renk == 1) formVerilen();
   for (OdaIs& s : odaIsler[renk])
@@ -70,6 +70,7 @@ static void taslakAl() { // the room is left for another one
     SendMessageW(ozAlan[i], EM_GETSEL, (WPARAM)&t.bas, (LPARAM)&t.son);
   }
   odaTaslak[ozRenk] = std::move(t);
+  for (std::wstring& s : t.alan) sil(s); // a short one is still there
   if (ozRenk == 1) formKalir = true;
   taslakVerilen(ozRenk);
 }

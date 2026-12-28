@@ -109,11 +109,14 @@ static bool takasHazir = false, takasIlanVar = false, takasIlanOkunuyor = false,
 // What was wished for (to close, another network, the setup) and the questions about it that were answered with yes: they count until it is done or given up, whichever question comes next
 static bool takasBirak = false; // the locked swap
 static int kapanEvet = 0;       // the work that runs (surenIs)
+static std::wstring kapanYazi;  // the texts of which it was said that they may go
 struct KapanSoz { // carries them over the end of the window that asked
   const int evet = kapanEvet;
   const bool birak = takasBirak, kur = kapanKur;
+  const Silinen<std::wstring> yazi{kapanYazi.c_str(), kapanYazi.size()};
   void geri() const {
     kapanEvet = evet;
+    kapanYazi = yazi;
     takasBirak = birak;
     kapanKur = kur;
   }

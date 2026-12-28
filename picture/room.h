@@ -1861,7 +1861,7 @@ static void odaSatirAc(int i) {
     int y = odaAcikMetinUst,
         yuk = std::max(ow(40),
                        (int)c.bottom - ow(44) - y); // the place of the text is computed while drawing (from the number of lines the subject took)
-    SetWindowTextW(ozCikti, r.metin.c_str());
+    alanKoy(ozCikti, r.metin.c_str());
     MoveWindow(ozCikti, c.left, y, c.right - c.left, yuk, FALSE);
     ShowWindow(ozCikti, SW_SHOWNA);
     HDC dc = GetDC(ozCikti);
@@ -2064,7 +2064,7 @@ static void odaListeKur(const std::string& komut, const std::string& c, const Ka
     }
   }
   if (ozCikti) {
-    SetWindowTextW(ozCikti, odaSatirlar.empty() ? gorunen(kalan).c_str() : L"");
+    alanKoy(ozCikti, odaSatirlar.empty() ? gorunen(kalan).c_str() : L"");
     ShowWindow(ozCikti, odaSatirlar.empty() ? SW_SHOWNA : SW_HIDE);
   }
   if (!odaSatirlar.empty() && !kalan.empty()) odaDurumYazi += (odaDurumYazi.empty() ? L"" : L"\n") + kalan; // lines with warnings (a name about to expire) go below the button, after a result that stands there
@@ -2887,7 +2887,7 @@ static void odaKutuBasa() { // the room of messages or mails as it opens when so
 }
 static void odaBosYaz() {
   odaBosYazi = odaBosSoz();
-  SetWindowTextW(ozCikti, odaBosYazi.c_str());
+  alanKoy(ozCikti, odaBosYazi.c_str());
 }
 static void odaBosBak() { // the network or the wallet is another one: the sentence follows, unless something else was written there meanwhile
   if (ozCikti && !OZELLIK[ozRenk].acilis && !odaBosYazi.empty() && alanOku(ozCikti) == dar(odaBosYazi)) odaBosYaz();
@@ -3433,6 +3433,7 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
     odaSecilen = -1;
     odaAnaKutu = false;
     if (ozParola) SetWindowTextW(ozParola, L"");
+    for (const HWND a : {ozAlan[0], ozAlan[1], ozAlan[2], ozCikti}) alanIzsiz(a, true); // Windows frees the memory of a field as it is. What waits was taken before (taslakAl)
     hesapNo();
     ozHesap = ozParola = ozCikti = ozCik = ozAna = nullptr;
     if (hesapOnce >= 0) parolaYer.hesap = seciliHesap = std::exchange(hesapOnce, -1); // the account of the text that waited was that of this room only

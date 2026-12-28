@@ -1,11 +1,14 @@
-// where a text stands in the memory of this program: every piece that can be written to is looked through. The text is given unreadable (each letter ^ 0x155), so that the search does not find itself.
+// where a text stands in the memory of this program: every piece that can be written to is looked through. The text is given unreadable (each byte ^ 0x55), so that the search does not find itself.
 // Gives the kinds of the pieces, or nothing
 struct IzYeri {
   const BYTE* p;
   size_t n;
   const char* tur;
 };
-static std::string izBul(const std::vector<wchar_t>& ters) {
+struct Iz { // a part of a text that stands nowhere else, as Windows writes it and as UTF-8. Its letters are of a script that the program does not use: a few of them are enough
+  std::vector<BYTE> genis, dar;
+};
+static std::string izBul(const Iz& iz) {
   std::vector<IzYeri> parca;
   parca.reserve(1 << 18);
   HANDLE yigin[256];
@@ -40,30 +43,35 @@ static std::string izBul(const std::vector<wchar_t>& ters) {
     if (m.State != MEM_COMMIT || (m.Protect & PAGE_GUARD) || (izin != PAGE_READWRITE && izin != PAGE_WRITECOPY && izin != PAGE_EXECUTE_READWRITE) || m.AllocationBase == t) continue;
     for (size_t o = 0; o < m.RegionSize; o += K) {
       SIZE_T n = 0;
-      const size_t al = std::min(m.RegionSize - o, K + ters.size() * 2);
+      const size_t al = std::min(m.RegionSize - o, K + iz.genis.size() * 2);
       if (!ReadProcessMemory(GetCurrentProcess(), (const BYTE*)m.BaseAddress + o, t, al, &n) && !n) continue;
-      const BYTE bir = (BYTE)(ters[0] ^ 0x155);
-      for (size_t i = 0; i + ters.size() <= n && i < K; i++) {
-        if (t[i] != bir) continue;
-        size_t dar1 = 0, genis1 = 0;
-        while (dar1 < ters.size() && t[i + dar1] == (BYTE)(ters[dar1] ^ 0x155)) dar1++;
-        while (genis1 < ters.size() && i + 2 * genis1 + 1 < n && t[i + 2 * genis1] == (BYTE)(ters[genis1] ^ 0x155) && !t[i + 2 * genis1 + 1]) genis1++;
-        if (dar1 < ters.size() && genis1 < ters.size()) continue;
-        const BYTE* const y = (const BYTE*)m.BaseAddress + o + i;
-        std::string tur;
-        if (m.Type == MEM_IMAGE) tur = "a variable";
-        else if (m.Type == MEM_MAPPED) tur = "a mapped piece";
-        else {
-          auto p = std::upper_bound(parca.begin(), parca.end(), y, [](const BYTE* v, const IzYeri& x) { return v < x.p; });
-          if (alan(y)) tur = "the text of a field";
-          else if (p != parca.begin() && y < (p - 1)->p + (p - 1)->n) tur = std::string("a piece ") + (p - 1)->tur + " of " + std::to_string((p - 1)->n);
+      for (const bool genis1 : {true, false}) {
+        const std::vector<BYTE>& v = genis1 ? iz.genis : iz.dar;
+        const size_t ilk = v[0] == 0x55; // a letter that is not zero: most of the memory is, and is passed over quickly
+        for (size_t i = 0; i + v.size() <= n && i < K; i++) {
+          const void* const b = memchr(t + i + ilk, v[ilk] ^ 0x55, n - i - ilk);
+          if (!b) break;
+          i = (const BYTE*)b - t - ilk;
+          if (i + v.size() > n || i >= K) break;
+          size_t k = 0;
+          while (k < v.size() && t[i + k] == (BYTE)(v[k] ^ 0x55)) k++;
+          if (k < v.size()) continue;
+          const BYTE* const y = (const BYTE*)m.BaseAddress + o + i;
+          std::string tur;
+          if (m.Type == MEM_IMAGE) tur = "a variable";
+          else if (m.Type == MEM_MAPPED) tur = "a mapped piece";
           else {
-            ULONG_PTR alt = 0, ust = 0;
-            GetCurrentThreadStackLimits(&alt, &ust);
-            tur = (ULONG_PTR)y >= alt && (ULONG_PTR)y < ust ? "the stack" : "elsewhere (another stack)";
+            auto p = std::upper_bound(parca.begin(), parca.end(), y, [](const BYTE* v, const IzYeri& x) { return v < x.p; });
+            if (alan(y)) tur = "the text of a field";
+            else if (p != parca.begin() && y < (p - 1)->p + (p - 1)->n) tur = std::string("a piece ") + (p - 1)->tur + " of " + std::to_string((p - 1)->n);
+            else {
+              ULONG_PTR alt = 0, ust = 0;
+              GetCurrentThreadStackLimits(&alt, &ust);
+              tur = (ULONG_PTR)y >= alt && (ULONG_PTR)y < ust ? "the stack" : "elsewhere (another stack)";
+            }
           }
+          bulunan[tur + (genis1 ? ", wide" : ", narrow")]++;
         }
-        bulunan[tur + (genis1 == ters.size() ? ", wide" : ", narrow")]++;
       }
     }
   }
@@ -73,18 +81,37 @@ static std::string izBul(const std::vector<wchar_t>& ters) {
   for (const auto& b : bulunan) s += (s.empty() ? "" : "; ") + b.first + (b.second > 1 ? " x" + std::to_string(b.second) : "");
   return s;
 }
-static bool izYok(const std::string& bulunan) { // nothing but what Windows has let go by itself: when a field grows, its old place is freed as it is
+static Silinen<std::wstring> izYazi(Iz& iz, size_t boy) { // a text of so many letters, with new ones each time. Looked for is not its first letter: whoever empties a text without wiping it sets that one to zero, and leaves the others
+  Silinen<std::wstring> y;
+  const size_t n = std::min<size_t>(boy - 1, 12);
+  y.reserve(boy);
+  for (size_t i = 0; i < n; i++) y += (wchar_t)(0xA000 + (int)rast(0, 1164.9f));
+  std::string d = dar(y);
+  Silen dSil(d);
+  iz = Iz{};
+  for (const wchar_t c : y) iz.genis.push_back((BYTE)(c ^ 0x55)), iz.genis.push_back((BYTE)((c >> 8) ^ 0x55));
+  for (const char c : d) iz.dar.push_back((BYTE)(c ^ 0x55));
+  const Silinen<std::wstring> parca = y; // at the beginning, in the middle and at the end of a long one
+  y.assign(1, L'g');
+  y += parca;
+  while (y.size() + 2 * n + 2 <= boy) {
+    if (y.size() >= boy / 2 && y.size() < boy / 2 + 7) y += parca;
+    y += L"kelime ";
+  }
+  if (y.size() < boy) {
+    if (boy < 40) y.assign(1, L'g'); // a short one: only at the end, so that no smaller place of a field in which it is typed has held it whole
+    while (y.size() + n < boy) y += L'.';
+    y += parca;
+  }
+  return y;
+}
+static bool izCizim(const std::string& bulunan) { // nothing, or only freed pieces. For a text that is also drawn: GDI+ copies what it measures and draws, and gives the copies back as they are. A mail is not drawn: there a freed piece is a fault
   for (size_t a = 0; a < bulunan.size(); a = bulunan.find("; ", a) == std::string::npos ? bulunan.size() : bulunan.find("; ", a) + 2)
     if (bulunan.compare(a, 13, "a piece freed")) return false;
   return true;
 }
-static std::vector<wchar_t> izHarf() { // new letters each time, and not as they are looked for
-  std::vector<wchar_t> v;
-  for (int i = 0; i < 12; i++) v.push_back((wchar_t)(L'a' + rast(0, 25.9f)) ^ 0x155);
-  return v;
-}
-static void izYaz(HWND h, const std::vector<wchar_t>& iz) { // typed one by one, as a user does
-  for (int k = 0; k < 18; k++) SendMessageW(h, WM_CHAR, (WPARAM)(k < 6 ? L"giden "[k] : iz[k - 6] ^ 0x155), 0); // what is looked for does not stand at the beginning: whoever empties a text without wiping it sets its first letter to zero, and leaves the others
+static void izYaz(HWND h, const std::wstring& y) { // typed one by one, as a user does: until its last letter stands there no old place of the field holds the whole trace
+  for (const wchar_t c : y) SendMessageW(h, WM_CHAR, c, 0);
 }
 // ---------------------------------------------------------------- the picture tries its own rules (check build only: --ag-klasor <a folder of its own> --kendini-dene <file>)
 // What a node, a site or the sender of a letter wrote must not become anything else here. What a hostile node can do from outside is in attacks.py.
@@ -717,28 +744,84 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
     odaGec(2);
     bak("a mail that was sent: nothing of it waits, not even its recipient", oldu && don(vardi, 20000) && alanOku(ozAlan[0]).empty());
     odaKalan.clear();
-    for (const bool uzakta : {false, true}) { // and nowhere in the memory
-      const std::vector<wchar_t> iz = izHarf();
-      SetWindowTextW(ozAlan[0], L"ayse");
-      SetWindowTextW(ozAlan[1], L"konu");
-      SetWindowTextW(ozAlan[2], L"");
-      izYaz(ozAlan[2], iz);
-      const bool gorur = !izYok(izBul(iz));
-      isVer(2, "mail-send", 0, {L"ayse", L"konu", alanHam(ozAlan[2])});
-      if (uzakta) {
+    const char* const nerede[] = {"", ", also when its room was left", ", also when its room fades just then"};
+    for (int son = 0; son < 3; son++)
+      for (const int boy : {18, 5, 3000}) { // and nowhere in the memory, neither its text nor its subject
+        Iz iz, konuIz;
+        SetWindowTextW(ozAlan[0], L"ayse");
+        {
+          const Silinen<std::wstring> konu = izYazi(konuIz, boy == 5 ? 5 : 14), metin = izYazi(iz, boy);
+          SetWindowTextW(ozAlan[1], konu.c_str());
+          SetWindowTextW(ozAlan[2], L"");
+          if (boy == 18) izYaz(ozAlan[2], metin);
+          else SetWindowTextW(ozAlan[2], metin.c_str());
+          std::array<std::wstring, 3> a{L"ayse", konu, metin};
+          const SilenHepsi aSil(a);
+          isVer(2, "mail-send", 0, a);
+        }
+        const bool gorur = !izBul(iz).empty() && !izBul(konuIz).empty();
+        const int no = odaNo;
+        if (son) odaGec(1);
+        if (son == 1) don(vardi, 20000);
+        else if (!son) {
+          std::vector<std::string> a{"mail-send", "ayse"};
+          for (const int i : {1, 2}) a.push_back(alanOku(ozAlan[i]));
+          const SilenHepsi aSil(a);
+          gidenSil(a);
+        }
+        const bool soner = son < 2 || (odaSonuyor && ozPencere && ozRenk == 2);
+        odaBitti(no, "mail-send", "gitti", 0, simdikiKasa());
+        gidenBitti(2, "mail-send");
+        if (son == 2) don(vardi, 20000);
+        don([] { return false; }, 300);
+        const std::string bulunan = izBul(iz), konusu = izBul(konuIz);
+        bak((std::string("a mail that was sent is nowhere in the memory") + nerede[son] + ", " + std::to_string(boy) + " letters" + (bulunan.empty() ? "" : ": " + bulunan) + (konusu.empty() ? "" : "; its subject: " + konusu)).c_str(), gorur && soner && bulunan.empty() && konusu.empty());
+        if (son) {
+          odaGec(2);
+          don(vardi, 20000);
+        }
+        odaKalan.clear();
+      }
+    for (const bool acik : {true, false}) { // one that was read: another one is opened, or the room is left
+      Iz iz;
+      odaSekmeSec(1);
+      odaListeSil();
+      for (int i = 0; i < 2; i++) {
+        OdaSatir r;
+        r.tur = 2;
+        r.ad = L"ayse.jj";
+        r.konu = L"konu";
+        if (i) r.metin = L"baska";
+        else r.metin = izYazi(iz, 3000);
+        odaSatirlar.push_back(std::move(r));
+      }
+      odaSatirAc(0);
+      const bool gorur = izBul(iz).find("the text of a field") != std::string::npos;
+      if (acik) {
+        odaSatirAc(-1);
+        sil(odaSatirlar[0].metin);
+        odaSatirAc(1);
+      } else {
         odaGec(1);
         don(vardi, 20000);
-      } else gidenSil({"mail-send", "ayse", "konu", alanOku(ozAlan[2])});
-      odaBitti(uzakta ? odaNo - 1 : odaNo, "mail-send", "gitti", 0, simdikiKasa());
-      gidenBitti(2, "mail-send");
+      }
       don([] { return false; }, 300);
       const std::string bulunan = izBul(iz);
-      bak((std::string("a mail that was sent is nowhere in the memory") + (uzakta ? ", also when its room was left" : "") + (izYok(bulunan) ? "" : ": " + bulunan)).c_str(), gorur && izYok(bulunan));
-      if (uzakta) {
+      bak((std::string("a mail that was read is nowhere in the memory when ") + (acik ? "another one stands there" : "its room was left") + (bulunan.empty() ? "" : ": " + bulunan)).c_str(), gorur && bulunan.empty());
+      if (acik) odaSatirAc(-1);
+      else {
         odaGec(2);
         don(vardi, 20000);
       }
-      odaKalan.clear();
+      odaSekmeSec(0);
+    }
+    { // of the texts that may go nothing is kept once the question is over
+      Iz iz;
+      kapanYazi = izYazi(iz, 18);
+      const bool gorur = !izBul(iz).empty();
+      kapanBitti();
+      const std::string bulunan = izBul(iz);
+      bak((std::string("the texts that may go are nowhere in the memory after the question") + (bulunan.empty() ? "" : ": " + bulunan)).c_str(), gorur && bulunan.empty());
     }
   }
   { // a payment of which nobody knows whether it went. The list on the left follows the tabs of this room, and is read at each change
@@ -5585,15 +5668,16 @@ static int kendiniDene(const std::wstring& yol) {
             std::lock_guard<std::mutex> k(agKilit);
             agCevapli = c;
           };
-          for (int son = 0; son < 6; son++) {
+          for (int son = 0; son < 6; son++)
+            for (const int boy : {18, 5}) {
             acik();
             oturumYenile(false);
             der(hepsi);
             odaSatirAc(0);
             SetWindowTextW(ozAlan[1], L"");
-            const std::vector<wchar_t> iz = izHarf();
-            izYaz(ozAlan[1], iz);
-            const bool gorur = !izYok(izBul(iz)); // it stands in the field
+            Iz iz;
+            izYaz(ozAlan[1], izYazi(iz, boy));
+            const bool gorur = !izBul(iz).empty(); // it stands in the field
             odaYenile();
             denemeBeklerken = [&] {
               der("{\"tamam\":true,\"zaman\":" + std::to_string(simdi) + "}");
@@ -5607,13 +5691,16 @@ static int kendiniDene(const std::wstring& yol) {
             };
             cevapli1(true);
             parolaYer = simdikiKasa();
+            const auto enCok0 = std::exchange(mesajEnCok, 4000); // set by a trial before
+            moEnCok = 4000;
             const size_t once = odaKalan.size();
             ozCalistir(0);
             cevapli1(false);
             denemeBeklerken = nullptr;
+            mesajEnCok = enCok0;
             const bool gitti = son == 4 ? odaKalan.size() == once + 1 : (son == 3 ? alanOku(ozAlan[1]) == "taslak" : !GetWindowTextLengthW(ozAlan[1])) && /* the row went, and the form of the list has its own text, which was not sent */ odaDurumYazi.find(D(L"Mesaj gönderildi.")) != std::wstring::npos;
             if (son == 3)
-              bak("open messages: and it does not stand in the list as a draft", std::none_of(odaSatirlar.begin(), odaSatirlar.end(), [&](const OdaSatir& r) { return r.taslak && r.metin.find(iz[0] ^ 0x155) != std::wstring::npos && r.metin.size() == 18; }));
+              bak("open messages: and it does not stand in the list as a draft", std::none_of(odaSatirlar.begin(), odaSatirlar.end(), [&](const OdaSatir& r) { return r.taslak && r.metin.size() == (size_t)boy && r.metin[1] >= 0xA000; }));
             if (son == 0) oturumKapat();
             if (son == 1) ayrilisBak(WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK);
             if (son == 2) {
@@ -5623,7 +5710,7 @@ static int kendiniDene(const std::wstring& yol) {
             if (son == 5) odaKapat();
             bekle1(son < 4 ? 300 : 3000);
             const std::string bulunan = izBul(iz);
-            bak((std::string("open messages: a text that was sent is nowhere in the memory when ") + nasil[son] + (izYok(bulunan) ? "" : ": " + bulunan)).c_str(), gorur && gitti && izYok(bulunan));
+            bak((std::string("open messages: a text that was sent is held nowhere by the program when ") + nasil[son] + ", " + std::to_string(boy) + " letters" + (izCizim(bulunan) ? "" : ": " + bulunan)).c_str(), gorur && gitti && izCizim(bulunan));
             if (son < 4) continue;
             odaKalan.clear();
             ozellikAc(1);

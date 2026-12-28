@@ -15,9 +15,11 @@ along the web to the next colour; the desktop is not shown in between.
   would open mails as well, for whoever could read its memory. The room says until when they are open and has a button that ends it. They also end after 15 minutes without use, when the user leaves the computer, when the network, the wallet or the account is another one, when the clock
   jumps, when that process does not answer, and with the picture. Everything that was read is then wiped from the room, and until then it stays in the memory of the picture, also when the room
   is left: the open process cannot read all of it again.
-- The room of messages keeps the texts that were read, received and sent, in its memory until it is left (while the messages stay open: until they are closed), and then wipes them. That goes for every copy the program makes,
-  also of a message or a mail that was sent and in the field it was typed in. One thing it cannot reach: while a text is typed, Windows gives its field a larger place now and then and lets the
-  old one go as it is, so a part of the text can stand in free memory until that is used again. A text that was not sent
+- The room of messages keeps the texts that were read, received and sent, in its memory until it is left (while the messages stay open: until they are closed), and then wipes them. The same goes for a message or
+  a mail that was sent, once it has gone. Wiped are the texts that the program holds itself (with the job, with what waits, in the list, in the question before closing) and the fields they stood in: other letters are written over them, also before a window goes.
+  Not reached is what Windows copies for itself and gives back as it is: the smaller place a field had while its text was still growing (a part of the text), what was marked and deleted in a
+  field (kept to be able to undo it), and the copies made while a text is drawn, as every message in a conversation is. These stay in the memory of this process until it is used again; to read
+  them somebody has to read the memory of this process while it runs. A text that was not sent
   belongs to the conversation it was written in; it waits there, also while another room is open, until the room is closed. Nothing of them is written to the disk; what is kept
   there is only which envelopes were read. Who wrote a message is told by the full address; one whose signature does not hold stands in no conversation (`messages.h`).
 - Before anything is sent the full terms are shown and the amount (or the name) has to be typed again (`confirm.h`, `swaps.h`). What is signed is what was shown.

@@ -208,16 +208,35 @@ static void sil(T& x) {
   SecureZeroMemory(&x[0], x.size() * sizeof x[0]);
   x.clear();
 }
-// Empties a field of several lines. Windows keeps the memory of the field, and in it the letters that stood there: that is wiped too
-static void alanIzsiz(HWND h) {
+// A text that wipes itself: a short one stands in the object, also in one that lives for a moment only, and no operator delete comes by there
+template <class T>
+struct Silinen : T {
+  using T::T;
+  ~Silinen() { sil(static_cast<T&>(*this)); }
+};
+// Empties a field that held something not to be kept. Windows keeps the memory of a field that is only emptied, and the letters in it: other letters are written over them first, while the field still
+// has its whole size. sessiz: its window hears nothing of it, also not that it is empty
+static bool alanDolar = false; // these other letters are nobody's typing (korunan)
+static void alanIzsiz(HWND h, bool sessiz = false) {
   if (!h) return;
+  const int n = GetWindowTextLengthW(h);
+  const bool once = std::exchange(alanDolar, true);
+  if (n > 0) SetWindowTextW(h, std::wstring((size_t)n, L' ').c_str());
+  alanDolar = once || sessiz;
   SetWindowTextW(h, L"");
+  alanDolar = once;
+  // One step more, for what lies behind the end of the text. Microsoft says of this memory "The application may not change the contents of the buffer", and that a window without DS_LOCALEDIT must not ask for
+  // it: so nothing depends on this step, and if it does nothing one day the letters are gone all the same
   if (!(GetWindowLongW(h, GWL_STYLE) & ES_MULTILINE) || GetWindowTextLengthW(h)) return;
   if (const HLOCAL l = (HLOCAL)SendMessageW(h, EM_GETHANDLE, 0, 0))
     if (void* p = LocalLock(l)) {
       SecureZeroMemory(p, LocalSize(l));
       LocalUnlock(l);
     }
+}
+static void alanKoy(HWND h, const wchar_t* y) { // another text, and nothing of the one before
+  alanIzsiz(h);
+  SetWindowTextW(h, y);
 }
 // Whatever holds a password, the 24 words, or a record with one of them in it gets one of these in the next line: it is wiped on every way out. texts.py looks for it
 template <class T>
@@ -226,6 +245,15 @@ struct Silen {
   explicit Silen(T& x) : s(x) {}
   ~Silen() { sil(s); }
   Silen(const Silen&) = delete;
+};
+template <class T>
+struct SilenHepsi { // for each of several texts
+  T& l;
+  explicit SilenHepsi(T& x) : l(x) {}
+  ~SilenHepsi() {
+    for (auto& s : l) sil(s);
+  }
+  SilenHepsi(const SilenHepsi&) = delete;
 };
 struct SilenDizi { // the same for a field of letters
   wchar_t* p;

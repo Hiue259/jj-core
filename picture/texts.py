@@ -184,6 +184,7 @@ ONLY = {
     ('ayarYolu', 'agKlasor'): 'the check build',
     ('odaSusYazi', 'agAciliyor'): 'why the node does not answer: can only refuse', ('odaSusYazi', 'agAcilamadi'): 'the same',
     ('takasOkut', 'agVar'): 'reads again only while a node answers',
+    ('alanIzsiz', 'alanDolar'): 'a field is wiped: keeps back only that its letters were written over',
 }
 # a variable that a function keeps from one call to the next: what was read for one place could be shown for another
 KEPT = {

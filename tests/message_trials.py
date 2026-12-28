@@ -70,7 +70,7 @@ def held(p, texts):
 
 
 def wiped(p, read_, sent, what):
-    """the messages are closed: what was read and what was sent is nowhere in the memory. Windows lets the old place of a field go as it is while a text is typed; that one holds only its
+    """the messages are closed: what was read and what was sent is wiped, wherever the program held it. Windows lets the old place of a field go as it is while a text is typed; that one holds only its
     beginning, and the whole text is looked for here (picture/README.md)"""
     texts = [*read_, sent]
     t.wait(lambda: not held(p, texts), 20)
