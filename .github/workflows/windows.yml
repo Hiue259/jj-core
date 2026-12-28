@@ -67,8 +67,8 @@ jobs:
         shell: bash
         run: python picture/options.py "$(ls "$RUNNER_TEMP"/dist/jjnet-*.exe)"
 
-  # the picture as a program of its own, with the trial options: whoever works on it builds it this way, and cargo never does. The path that build.bat itself
-  # has for Visual Studio is that of another computer, so the tools are set up before it
+  # the picture as a program of its own, with the trial options: whoever works on it builds it this way, and cargo never does. The tools are set
+  # up before it, with fixed versions, so that it does not matter here where build.bat itself looks for Visual Studio
   alone:
     runs-on: windows-2022
     timeout-minutes: 15

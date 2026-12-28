@@ -1,6 +1,6 @@
 # Upgrading a node
 
-For operators. How releases are made and how to check a download: [`RELEASING.md`](RELEASING.md).
+For operators; the section "The desktop program" is for everyone who uses the window on Windows. How releases are made and how to check a download: [`RELEASING.md`](RELEASING.md).
 
 ## Two things that are upgraded separately
 
@@ -36,6 +36,23 @@ that somebody wrote in a session as "signature invalid", and does not show what 
 
 Upgrade one node at a time. If you run several finality members, wait until one votes again (`/status`
 `finalityV2`: `voteQuarantine` is null, and `voteWarning` is null or only names the height where finality v2 starts) before you stop the next.
+
+## The desktop program
+
+For the picture and its rooms on Windows. A node that you run yourself is upgraded as above.
+
+1. Download the new file and check it ([`RELEASING.md`](RELEASING.md)).
+2. Finish what is under way: a purchase of a name, and a swap in which coins are locked.
+3. Choose "Close" in the menu of the picture. The node that the program started ends with it. Wait until it is gone; Windows does not replace a file that runs.
+4. Keep the old file under another name, put the new one in its place under the old name, and open it.
+
+It asks nothing. Address, balance, names, messages, open swaps, the language and the settings are as before, and the node goes on from the block where it stopped. Offers on the board are in the memory of
+the node only: look whether yours is still there. The wallet is in the folder `JJ` in your user folder, not in the program file; the 24 words are its backup, not a copy of the program.
+
+**Going back** works in the same way, with the old file in the place of the new one. The older file keeps the wallet, the names and the open swaps, and its node goes on where the newer one stopped. It shows only what its version knows:
+messages written in a session appear as "signature invalid", and one from before the room of messages shows none that you sent to others.
+
+[`tests/update_trials.py`](../tests/update_trials.py) tries both ways with a build of 24 December 2026, and says at its top what it does not prove.
 
 ## Backup
 

@@ -19,6 +19,12 @@
 //!        be in the data directory; --block-time makes the rules of a NEW chain from the options)
 //!        [--mine-alone 1] (mines also on an old chain of which no peer has said that it knows it: `Node::hold`; off by default)
 //!        [--offers 0] (carries no offers and no takes, node/offers.rs; blocks with swaps are taken like by any other node)
+//!        [--mining-thread n] (threads that mine, default 1; 0: only a miner at --stratum) [--mine-only-idle 1] (not while mouse or keyboard are in use; Windows only)
+//!        [--mine-low-priority 1] (a quarter of the speed while they are in use; Windows only) [--stratum 1|<port>] (work for a miner such as xmrig on 127.0.0.1, at port + 20 or this port; needs RandomX in the rules)
+//!        [--public-port <port>] [--public-ip <address>] (a second port for other nodes and readers, only the paths in `public_allowed`; default address 0.0.0.0)
+//!        [--eth-rpc url,...] [--polygon-rpc ...] [--base-rpc ...] [--kaia-rpc ...] [--sol-rpc ...] (name bridge: whom to ask on other networks; off without one)
+//!        [--bind-renew s] (looks at bound names again, default 600) [--bind-fail-limit n] (failed looks in a row until one is suspended, default 6) [--bind-max-age days] (0: any)
+//!        [--randomx-height h] [--randomx-version 1|2] (a NEW test chain only)
 //!        [--join <name>] (join.rs: a network in the list built into the program: its rules hash and seeds; the first start needs a signed
 //!        checkpoint) [--checkpoint-file <file>] (a newer signed checkpoint) [--trust-peers-from-genesis] (start there without one)
 //!        [--check-entry 1] (a folder that somebody else made: the checks of a first start count although it brings a chain, and what its files decide about where it begins does not: checkpoint and fromGenesis in join.json, the decision in finality-halt.json; it starts only if the folder is as its user was shown it, `jjnet folder-yes`)
@@ -27,7 +33,8 @@
 //!        [--discovery 0] (tests only: keep the peer list exactly --peers; no discovery, no announcements, no anchors or seeds)
 //!        peer selection (peers.rs): [--seeds url,...] [--min-outgoing 8] [--max-outgoing 16] [--max-incoming 16] [--peer-groups 0]
 //!        (one discovered outgoing peer per /16 or /32 group unless 0) [--peer-drop s] (drop a silent found peer, default 600) [--stall-warn s]
-//!        for tests: [--cleanup-interval s] [--file-hold s] [--peer-interval s] [--exit-with-parent] (exits when the parent process exits)
+//!        for tests: [--cleanup-interval s] [--file-hold s] [--peer-interval s] [--discovery-interval s] [--queue-limit n] [--site-grace blocks] [--gateway-wait s]
+//!        [--exit-with-parent] (exits when the parent process exits)
 use crate::services::{mail_stamp_text, message_stamp_text, ENVELOPE_FIELDS, content_type_ok, read_address, write_address, base64_decode, stamp_ok, file_hash, verify_mailbox_manifest, verify_site, site_proof, parse_percent, Identity, SiteFile, FILE_LIMIT, SITE_LIMIT, MAILBOX_BITS, MAIL_BITS, MESSAGE_BITS};
 use crate::services::is_address;
 use crate::bridge::{bind_decode, bind_fresh, bind_state, check_owner, endpoints, is_bridge_name, tomb_decode, tomb_fresh, tomb_key_jj, BindState, BridgeConfig, TombBy, Verdict, BIND_FAIL_LIMIT, BIND_MAX_AGE_MS};
