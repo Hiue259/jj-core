@@ -728,9 +728,23 @@ def lines_of(at):
 
 
 def choose(m, i):
-    r = w.RECT()
+    """a line of an open menu, once nothing lies over it: a click on a notice that is just going would not reach the menu"""
+    r, name = w.RECT(), ctypes.create_unicode_buffer(80)
     assert user.GetMenuItemRect(None, m, i, ctypes.byref(r)), ctypes.get_last_error()
-    press_at((r.left + r.right) // 2, (r.top + r.bottom) // 2)
+    at = (r.left + r.right) // 2, (r.top + r.bottom) // 2
+
+    def free():
+        name.value = ''
+        user.GetClassNameW(user.WindowFromPoint(w.POINT(*at)), name, 80)
+        return name.value == c.MENU
+    begun = time.time()
+    if not wait(free, 10):
+        c.said(False, 'a line of the menu can be pressed', f'over it lies {whose(user.GetAncestor(user.WindowFromPoint(w.POINT(*at)), 2))}')
+        shot()
+        raise Red
+    if time.time() - begun > 0.1:
+        print(f'    the line of the menu was free after {time.time() - begun:.1f} s', flush=True)
+    press_at(*at)
 
 
 def icon(p):
@@ -1896,6 +1910,67 @@ def owner(node, name):
     return ask(node.port, '/name/' + name).get('sahip')
 
 
+# what stands on the page of a purchase while it goes on: its steps, each in the words for "still to come", "at work" or "done", and below the one that is at work how far it is
+WAITS, PASSES, WRITES = {'tr': (('Ön kayıt gönderildi', 'Bir bloğa girmesi bekleniyor', 'İsim ağa açıklanıyor', 'Ağ ismi sana yazıyor'),
+                                ('Ön kayıt gönderildi', '{} / 3 blok geçti, ismin bu sırada gizli', 'İsim ağa açıklanıyor', 'Ağ ismi sana yazıyor'),
+                                ('Ön kayıt gönderildi', 'Ağ ön kaydı bekletti', 'İsim ağa açıklandı', 'Bir sonraki blokta görünür')),
+                         'en': (('First step sent', 'Waiting for it to get into a block', 'The name is told to the network', 'The network writes the name to you'),
+                                ('First step sent', '{} of 3 blocks have passed; your name stays hidden meanwhile', 'The name is told to the network', 'The network writes the name to you'),
+                                ('First step sent', 'The first step has waited long enough', 'The name was told to the network', 'It shows with the next block'))}[language]
+
+
+def step_stands(p, what, name, lines):
+    """the page of a purchase, as it can be read on the screen. Its lines are drawn anew all the time and are in the memory only for that moment, so that is not looked at. The node mines nothing meanwhile: it stands still"""
+    whole, seen = '\n'.join(({'tr': '{} alınıyor', 'en': 'Buying {}'}[language].format(name + '.jj'), *lines)), []
+    step(p, what, lambda: readable(whole, seen) or time.sleep(0.5), 60)
+
+
+def says_blocks(passed):
+    """how many blocks have passed, by the digit alone: for the reader of whole sentences 0 of 3 and 1 of 3 are as good as the same. It stands still meanwhile"""
+    wanted, read = {'tr': r'(\d)\s*/\s*3\s*bl', 'en': r'(\d)\s*of\s*3\s*bl'}[language], []
+    for turned in (False, True):
+        read += [n for x in on_screen(turned=turned) for n in re.findall(wanted, x)]
+        if str(passed) in read:
+            break
+    if not read:
+        print(f'::warning title=not tried::that the page counts {passed} of 3 blocks: no reading of the screen has that digit', flush=True)
+        return
+    c.said(str(passed) in read, f'and it says {passed} of 3', f'{read}')
+
+
+def one_block(node, most=1):
+    """lets the node find a block, and stops it again. It can find more before it hears that: how many came"""
+    before = node.height()
+    node.mines(True)
+    try:
+        assert wait(lambda: node.height() >= before + most, 90), 'the node finds no block'
+    finally:
+        node.mines(False)
+    return node.height() - before
+
+
+def buy_step_by_step(p, o, node, name):
+    """every step that waits for the network is held there until it was read: the node mines only from one to the next. The two others, sending the first step and telling the name, wait for nothing; they are seen as done in the next one"""
+    node.mines(False)
+    try:
+        buy(p, o, name)
+        step_stands(p, 'the first step is sent, and waits for a block', name, WAITS)
+        passed = one_block(node)
+        if passed < 3:  # with the third the name is told
+            step_stands(p, 'some of the blocks have passed', name, [x.format(passed) for x in PASSES])
+            says_blocks(passed)
+            one_block(node, 3 - passed)
+        else:
+            print(f'::warning title=not tried::the page of a purchase while its blocks pass: {passed} came at once, and the waiting was over before it could be read', flush=True)
+        if owner(node, name):
+            print('::warning title=not tried::the page of a purchase while the name is told: it was in a block before that could be read', flush=True)
+        else:
+            step_stands(p, 'the name is told, and waits for the next block', name, WRITES)
+            c.said(not owner(node, name) and purchases(0) == 0, 'until then it is not ours, and the purchase goes on', f'{owner(node, name)}, {purchases(0)}')
+    finally:
+        node.mines(True)
+
+
 def buy(p, o, name):
     fill(p, o, FIELD, name, 'name')
     fill(p, o, PASS, PASSWORD, 'password')
@@ -1914,7 +1989,8 @@ def bought(p, node, name, count):
 
 
 def told(p, name):
-    says(p, 'the room says so', *{'tr': (f'{name}.jj için kayıt gönderildi',), 'en': (f'The registration of {name}.jj was sent',)}[language])
+    says(p, 'the room says so', {'tr': f'{name}.jj artık senin. Bir yıl boyunca cüzdanının, mesajının, mailinin ve sayfanın adresi bu. Birkaç blok sonra kesinleşir.',
+                                 'en': f'{name}.jj is yours now. For one year it is the address of your wallet, your messages, your mail and your page. That is final after a few blocks.'}[language])
 
 
 def bought_meanwhile(p, node, mine):
@@ -1954,6 +2030,8 @@ def bought_meanwhile(p, node, mine):
     told(p, MEANWHILE)
     if not NOT_TRIED:  # taken back as the room opened. One that stays lies over the window of the icon in every trial after this one (Server 2022, five runs)
         step(p, 'the notice about it has gone', lambda: not notices_there(), 8)
+    press(p, o, MAIN, 'OK')
+    control(p, o, FIELD, 'the field for a name, there again')
     list_has_lines(p, o, 'its list has lines')
     since = len(written())
     leave(p, o)
@@ -1978,6 +2056,7 @@ def breaks_down(p, node):
     node.mines(False)
     try:
         buy(p, o, 'trial-three')
+        step_stands(p, 'its first step is sent', 'trial-three', WAITS)
 
         def ours():
             return {x['ProcessId'] for x in processes() if x['ParentProcessId'] == p.pid and x['ExecutablePath'] and os.path.normcase(os.path.realpath(x['ExecutablePath'])) == os.path.normcase(exe)}
@@ -1995,9 +2074,24 @@ def breaks_down(p, node):
         step(p, 'the log says that it did not end by itself', lambda: re.search(rf'(?:kendi bitmedi, cikis kodu|did not end by itself, exit code) 0x{BROKEN:08x}\b', written()))
         step(p, 'and that the purchase ended so', lambda: purchases(BROKEN) == 1)
         answers(p, 'after that')
+        says(p, 'the room says that the deposit is locked, and how the purchase is finished', {
+            'tr': 'İsim için ayırdığın depozito kilitli duruyor. Aynı ismi yeniden al: ikinci bir depozito olmadan biter.',
+            'en': 'The deposit you set aside for the name is locked. Register the same name again: it is finished without a second deposit.'}[language])
         c.said(not owner(node, 'trial-three'), 'the name is not bought')
     finally:
         node.mines(True)
+    # and so it is: with the same name, the password, and no other question. Left as it was, every picture after this one would say at its start that a purchase was cut off
+    ended_well = purchases(0)
+    press(p, o, MAIN, 'OK')
+    fill(p, o, FIELD, 'trial-three', 'name')
+    step(p, 'the button goes on with the purchase', lambda: text(user.GetDlgItem(o, MAIN)) == {'tr': 'Kaldığı yerden sürdür', 'en': 'Continue the purchase'}[language], 60)
+    fill(p, o, PASS, PASSWORD, 'password')
+    press(p, o, MAIN, 'go on')
+    by_block(p, node, 'trial-three is ours', lambda: owner(node, 'trial-three'), 60, 180)
+    step(p, 'and the program that finished it ended well', lambda: purchases(0) == ended_well + 1, 60)
+    told(p, 'trial-three')
+    press(p, o, MAIN, 'OK')
+    control(p, o, FIELD, 'the field for a name, there again')
     leave(p, o)
 
 
@@ -2079,11 +2173,13 @@ def violet(p, node, mine, other):
     name = NAME
     main_button(p, o, 'a name, with nothing typed')
     c.said(not lines_there(o), 'there is no name yet')
-    buy(p, o, name)
+    buy_step_by_step(p, o, node, name)
     bought(p, node, name, 1)
     first = owner(node, name)
     told(p, name)
     list_has_lines(p, o, 'the name comes into the list by itself')
+    press(p, o, MAIN, 'OK')
+    control(p, o, FIELD, 'the field for a name, there again')
     by_name, by_address = (f'{x}.localhost:{node.port + 10}' for x in (f'{name}.jj', mine))
     # a folder is a site, with the number of its files; a page that was typed (None) is called a page
     online = lambda files: says(p, 'and the program that published it ended well', {  # noqa: E731
@@ -2538,7 +2634,21 @@ def menu_watched(p):
     return lines
 
 
+def off_the_notice(p):
+    """a notice that comes while no other window is open gets the keyboard, and Windows gives it to no program then: one that is taken back can stay. A user has clicked somewhere before; here it is a click
+    on the empty desktop. What the menu does while a notice has the keyboard is tried by keyboard_with_a_notice"""
+    if user.GetForegroundWindow() not in notices_there():
+        return
+    at = user.GetSystemMetrics(0) - 40, 40
+    under = whose(user.GetAncestor(user.WindowFromPoint(w.POINT(*at)), 2))
+    press_at(*at)
+    c.until(p, lambda: user.GetForegroundWindow() not in notices_there(), 3)
+    print(f'    a notice had the keyboard; after a click on {under} it is with {whose(user.GetForegroundWindow())}', flush=True)
+
+
 def menu_once(p, tell=False):
+    if not tell:
+        off_the_notice(p)
     lines = menu_watched(p)
     held = esc_held()
     try:
