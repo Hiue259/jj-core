@@ -155,7 +155,7 @@ jobs:
   picture:
     needs: file
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 50 # the first trial stops itself after 33, the second after 8
     strategy:
       fail-fast: false
       matrix:
@@ -176,11 +176,52 @@ jobs:
           PYTHONUTF8: "1"
         run: python tests/picture_trials.py "$(ls dist/jjnet-*.exe)" --mouse --language ${{ matrix.language }}
 
+      - name: The lines of the icon
+        if: ${{ !cancelled() }} # what is red above says nothing about these
+        timeout-minutes: 10
+        shell: bash
+        env:
+          PYTHONUTF8: "1"
+        run: python tests/icon_trials.py "$(ls dist/jjnet-*.exe)" --mouse --language ${{ matrix.language }}
+
       # the screen at each red step, and what the picture and the nodes wrote
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure() || cancelled()
+        with:
+          name: screens-${{ matrix.language }}
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # the finished file on other screens than the runner's own, and on one that changes while it runs
+  screens:
+    needs: file
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40 # the trial stops itself after 33
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { language: tr, os: windows-2022 }
+          - { language: en, os: windows-2025 }
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: finished-file
+          path: dist
+
+      - name: Other screens
+        shell: bash
+        env:
+          PYTHONUTF8: "1"
+        run: python tests/screen_trials.py "$(ls dist/jjnet-*.exe)" --mouse --language ${{ matrix.language }}
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
-          name: screens-${{ matrix.language }}
+          name: screens-other-${{ matrix.language }}
           path: ${{ runner.temp }}/shots
           if-no-files-found: ignore
           retention-days: 30
@@ -222,12 +263,72 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+  # an update as its user does it: an older file makes the folder, the new one takes its place, and then the older one again
+  update:
+    needs: file
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      # the first version on main whose window a user could work with; there is no published release to take. It is built here in every run, out of the history, from a commit
+      # named by its full hash, and is not kept: so there is no older file to trust
+      OLDER: 90189a20f6929984e13e5253e35a428657b26cd9
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0 # the older file is built out of the history
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: finished-file
+          path: dist
+
+      - name: Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install "$(git show "$OLDER:rust-toolchain.toml" | sed -n 's/^channel = "\(.*\)"/\1/p')" --profile minimal
+          rustc --version
+
+      - name: Build the older file
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set VS=%%i
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" 10.0.26100.0 -vcvars_ver=14.44 || exit /b 1
+          "C:\Program Files\Git\usr\bin\bash.exe" scripts/repro-build.sh --commit %OLDER% --work "%RUNNER_TEMP%\repro" --out older --differ "%RUNNER_TEMP%\differ"
+
+      # as in `file`
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: differing-builds-older
+          path: ${{ runner.temp }}/differ
+          if-no-files-found: ignore
+          retention-days: 30
+
+      # as in `swap`: the folder has an open swap in it
+      - name: The real node of the other chain cannot be reached
+        shell: bash
+        run: printf '\r\n127.0.0.1 rpc.testnet.nimiqwatch.com\r\n::1 rpc.testnet.nimiqwatch.com\r\n' >> /c/Windows/System32/drivers/etc/hosts
+
+      - name: The older file, the new one, the older one again
+        shell: bash
+        env:
+          PYTHONUTF8: "1"
+        run: python tests/update_trials.py "$(ls dist/jjnet-*.exe)" "$(ls older/jjnet-*.exe)" --mouse --language tr
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure() || cancelled()
+        with:
+          name: screens-update
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
+          retention-days: 30
+
   # one name for all of it. A job that was skipped or ran out of time is no success, although GitHub shows a skipped one without red.
   # Not in a run that was cancelled: with always() the old run would keep the new one of the same branch waiting until this job has found a computer (27 minutes
   # once). A run that somebody cancelled by hand therefore leaves this check skipped, and GitHub lets that pass: start it again before merging
   windows:
     if: ${{ !cancelled() }}
-    needs: [texts, file, alone, suite, libraries, picture, swap]
+    needs: [texts, file, alone, suite, libraries, picture, screens, swap, update]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

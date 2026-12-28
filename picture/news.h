@@ -49,8 +49,15 @@ static void haberIleri() { // the next one, if none is on the screen
     haberSira.erase(haberSira.begin());
     kutuKart(ne);
   }
+  // of a purchase that was cut off: not on the way into the room that lists it, which takes it back once it stands there. And one that waited or was taken back does not come up over a window of this
+  // program: a menu takes it back, and what was chosen in the menu can be that window. It has time until the window is closed
+  const bool yolda = ozPencere && ozRenk == 3 && !odaSonuyor && (!odaHazir || odaOnde()), acik = pencereAcik();
+  auto durur = [&](const Haber& h) { return (h.kutu & HB_YARIM) && (yolda || (h.bekledi && acik)); };
+  std::stable_partition(haberSira.begin(), haberSira.end(), [&](const Haber& h) { return !durur(h); }); // it holds up no other one
+  if (!haberSira.empty() && durur(haberSira[0])) return;
   if (haberSira.empty() || !haberGonder(haberSira[0].ust, haberSira[0].yazi)) return; // not taken (the taskbar is gone): it waits for haberBak or tepsiKoy
   haberBu = haberSira[0];
+  if (haberBu.kutu & HB_YARIM) haberBu.bekledi = true; // if it is ever given again
   haberSira.erase(haberSira.begin());
   haberAn = GetTickCount64();
   haberGoruldu = false;
@@ -58,8 +65,9 @@ static void haberIleri() { // the next one, if none is on the screen
   haberVar = haberVerildi = true;
 }
 static bool takasMi(const Haber& h) { return h.kutu & (HB_SORU | HB_TAKAS); }
-static void haberYeniden() { // the icon was put there again: what stood on the screen is gone with the old one, and what Windows still held back too. One that nobody has seen is given again; of the others only one of the swap desk, for the desk says it only once
-  if (haberVar && (!haberGoruldu || (haberVerildi && takasMi(haberBu)))) {
+static bool birKezMi(const Haber& h) { return takasMi(h) || (h.kutu & HB_YARIM); } // said only once, and money waits for its user: a deposit is locked in a purchase that was cut off too
+static void haberYeniden() { // the icon was put there again: what stood on the screen is gone with the old one, and what Windows still held back too. One that nobody has seen is given again; of the others only one that is said only once
+  if (haberVar && (!haberGoruldu || (haberVerildi && birKezMi(haberBu)))) {
     haberSira.insert(haberSira.begin(), haberBu);
     haberVar = false;
   }
@@ -105,8 +113,8 @@ static void haberCek(bool resimde) { // resimde: the menu on the picture. Whoeve
   if (!resimde) haberSira.erase(std::remove_if(haberSira.begin(), haberSira.end(), ilk), haberSira.end());
   if (!haberVar) return;
   const Haber h = haberBu;
-  if (takasMi(h) && haberBitmis()) return; // it stays in the list of Windows, where a click still leads to the desk
-  if (takasMi(h) || (resimde && haberVerildi && ilk(h))) haberSira.insert(haberSira.begin(), h); // said only once: given again after that, if it still holds (haberGeri)
+  if (birKezMi(h) && haberBitmis()) return; // it stays in the list of Windows, where a click still leads to what it is about
+  if (birKezMi(h) || (resimde && haberVerildi && ilk(h))) haberSira.insert(haberSira.begin(), h); // said only once: given again after that, if it still holds (haberGeri)
   if (h.kutu & HB_SONUC) haberCekilen |= 1 << h.oda;
   const bool bitmis = haberBitmis();
   haberVar = haberVerildi = false;
@@ -121,6 +129,50 @@ static void haberSal() {
 static void haberKapan() { // the program closes: its last words stand in a box, and no notice comes up beside it
   haberDurur++;
   haberSira.clear();
+}
+#ifdef JJ_DENETIM
+static void (*denemeUyu)() = nullptr; // check build: what happens on the screen meanwhile
+#endif
+// Every window of this program that is to be seen, and that is not the picture's own: a room, the desk, a panel, the curtain. Not ShowWindow: the room below would become the active one, which takes
+// notices back (ozIslem). They are told nothing by this
+static void pencereOrt(bool ort) {
+  using Koy = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+  static const HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  static const Koy koy = dwm ? (Koy)(void*)GetProcAddress(dwm, "DwmSetWindowAttribute") : nullptr;
+  if (koy) EnumThreadWindows(GetCurrentThreadId(), [](HWND h, LPARAM l) -> BOOL {
+    const BOOL evet = (BOOL)l;
+    if (IsWindowVisible(h)) koy(h, 13 /* DWMWA_CLOAK */, &evet, sizeof evet);
+    return TRUE;
+  }, ort);
+}
+// The icon goes, and the program with it. On Server 2025 a notice that stands there when its icon goes stays, and no later program can take it away: so it is taken back first, and it is waited for
+// that it has gone. One taken back before it is on the screen comes up after that: up to a second after it was given it is waited for. A notice that stands there can be another one, so Windows has to have said that it shows ours too. On Server 2022 it can stay until the icon goes, so not for long
+static void haberGider() {
+  auto uyu = [] {
+#ifdef JJ_DENETIM
+    if (denemeUyu) return denemeUyu();
+#endif
+    Sleep(10);
+  };
+  if (!tepsiVar) return;
+  if (haberVar || haberGec || haberBakis) {
+    if (GetTickCount64() - haberAn < 1000 || bildirimVar()) pencereOrt(true); // it is waited for, and they would take no click meanwhile
+    bool dedi = haberGoruldu;
+    auto ekranda = [&] {
+      MSG m;
+      while (PeekMessageW(&m, ana, WM_APP + 7, WM_APP + 7, PM_REMOVE)) dedi |= LOWORD(m.lParam) == NIN_BALLOONSHOW;
+      return dedi && bildirimVar();
+    };
+    while (GetTickCount64() - haberAn < 1000 && !ekranda()) uyu();
+    const bool vardi = bildirimVar();
+    haberGonder(L"", L"");
+    for (int n = 0; n < 30 && bildirimVar(); n++) uyu();
+    if (vardi) kayit("kapanirken bildirim geri alindi: ekranda %d", (int)bildirimVar());
+    haberVar = haberVerildi = haberGec = false;
+    haberBakis = 0;
+  }
+  tepsiGonder(NIM_DELETE, &tepsi);
+  tepsiVar = false;
 }
 static void haberKoy(const Haber& h) {
   auto ayni = [&](const Haber& o) { return o.kutu == h.kutu && o.oda == h.oda && o.ust == h.ust && o.yazi == h.yazi; };
@@ -239,13 +291,12 @@ static void isHaberi(int renk) {
 }
 static bool odaYazili() { // a text or a password that is lost with the room
   for (HWND a : {ozAlan[0], ozAlan[1], ozAlan[2], ozParola})
-    if (a && GetWindowTextLengthW(a)) return true;
-  return false;
+    if (a && GetWindowTextLengthW(a) && !(a == ozAlan[0] && konusmaAdresi())) return true;
+  return ozRenk == 1 && formYazili(-1);
 }
+static bool odaMesgul() { return beklenen > 0 || !IsWindowEnabled(ozPencere) || (odaGorulmedi && !odaDurumYazi.empty()); } // work, a question, a result nobody has seen
 static bool odaDolu() { // something would be lost if another room took its place
-  if (!ozPencere || odaSonuyor) return false;
-  if (beklenen > 0 || !IsWindowEnabled(ozPencere) || (odaGorulmedi && !odaDurumYazi.empty())) return true; // work, a question, a result nobody has seen
-  return odaYazili();
+  return ozPencere && !odaSonuyor && (odaMesgul() || odaYazili());
 }
 static HWND odaUstu() { // the window that takes the keys: the question that stands open over the room, or the room
   HWND on = ozPencere;
@@ -307,7 +358,7 @@ static void haberAc(const Haber& h) {
   }
   if (odaDolu() || (burasi && !baskaHesap)) { // what is written there stays
     if (!burasi) odaBaska |= 1 << h.oda;
-    else if ((h.kutu & 3) && !baskaHesap && !odaDolu()) odaKutuBasa();
+    else if ((h.kutu & 3) && !baskaHesap && !(h.oda == 1 ? odaMesgul() || GetWindowTextLengthW(ozParola) : odaDolu())) odaKutuBasa();
     if ((h.kutu & 3) && hesapNo()) odaAnaKutu = true;
     if (!burasi || baskaHesap) odaYenile();
     return odaOne();

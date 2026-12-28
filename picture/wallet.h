@@ -236,6 +236,8 @@ static DWORD enCokSure(const std::string& girdi) {
   return 600000;
 }
 static std::string calistirIs(const Komut& komut, const std::string& girdi, DWORD& kod);
+static void isimSatirGeldi(const std::string& l);
+static thread_local const std::atomic<bool>* isVazgec = nullptr; // of a job behind the windows that nobody waits for: once it is true its program is ended with everything that it has started, and nothing of what it said stays. So it is too when the picture ends
 // The program ends with 0 to 3 by itself; anything else is a crash, or somebody ended it. The user reads the sentence of the job, the log says what it was
 static void cikisYaz(const std::string& is, DWORD kod) {
   if (kod == STILL_ACTIVE) kayit("cuzdan: %s: cikti bitti, ama program hala calisiyor", is.c_str());
@@ -248,7 +250,13 @@ static std::string isAdi(const Komut& komut, const std::string& girdi) { // the 
 }
 static std::string calistir(const Komut& komut, const std::string& girdi, DWORD& kod) {
   std::string c;
-  arkada([&] { c = calistirIs(komut, girdi, kod); });
+  const auto v = std::exchange(isVazgec, nullptr); // of this job alone: while it is waited for, the thread of the windows does other things
+  arkada([&] {
+    isVazgec = v;
+    c = calistirIs(komut, girdi, kod);
+    isVazgec = nullptr;
+  });
+  isVazgec = v;
   return c;
 }
 static std::string calistirIs(const Komut& komut, const std::string& girdi, DWORD& kod) { // girdi: the record of JSON, or empty for a command line
@@ -266,11 +274,22 @@ static std::string calistirIs(const Komut& komut, const std::string& girdi, DWOR
     return D("HATA: Cüzdan programıyla bağlantı kurulamadı; yeniden dene.");
   }
   PROCESS_INFORMATION pi{};
-  const bool oldu = surecAc(komut, !girdi.empty(), gOku, cYaz, cYaz, 0, pi);
+  const HANDLE grup = isVazgec ? CreateJobObjectW(nullptr, nullptr) : nullptr;
+  if (grup) {
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION sinir{};
+    sinir.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    SetInformationJobObject(grup, JobObjectExtendedLimitInformation, &sinir, sizeof sinir);
+  }
+  const bool oldu = surecAc(komut, !girdi.empty(), gOku, cYaz, cYaz, grup ? CREATE_SUSPENDED : 0, pi);
+  if (oldu && grup) { // it belongs to the job before it has done anything
+    AssignProcessToJobObject(grup, pi.hProcess);
+    ResumeThread(pi.hThread);
+  }
   if (!oldu) baslamadi();
   CloseHandle(gOku);
   CloseHandle(cYaz);
   if (!oldu) {
+    if (grup) CloseHandle(grup);
     CloseHandle(gYaz);
     CloseHandle(cOku);
     return D("HATA: Cüzdan programı açılamadı. Bu programın yanında jjnet.exe var mı?");
@@ -282,14 +301,24 @@ static std::string calistirIs(const Komut& komut, const std::string& girdi, DWOR
   char t[8192];
   const ULONGLONG bit = GetTickCount64() + enCokSure(girdi);
   bool durduruldu = false;
+  const bool isimAlinir = girdi.find("\"kalan\":[\"name-register\"") != std::string::npos; // takes minutes: its lines are handed over as they come
+  size_t satirBas = 0;
   for (bool bitti = false;;) {
     DWORD var = 0;
     if (!PeekNamedPipe(cOku, nullptr, 0, nullptr, &var, nullptr)) break;
     if (var) {
       if (!ReadFile(cOku, t, std::min<DWORD>(var, sizeof t), &n, nullptr) || !n) break;
       cikti.append(t, n);
+      for (size_t j; isimAlinir && (j = cikti.find('\n', satirBas)) != std::string::npos; satirBas = j + 1)
+        isimSatirGeldi(cikti.substr(satirBas, j - satirBas - (j > satirBas && cikti[j - 1] == '\r')));
     } else if (bitti) break;
     else bitti = WaitForSingleObject(pi.hProcess, 15) == WAIT_OBJECT_0; // once more round the loop: what it wrote last
+    if (isVazgec && *isVazgec) {
+      if (grup) TerminateJobObject(grup, 998);
+      TerminateProcess(pi.hProcess, 998);
+      sil(cikti);
+      break;
+    }
     if (GetTickCount64() > bit || cikti.size() > EN_COK_CEVAP) {
       durduruldu = true;
       TerminateProcess(pi.hProcess, 998);
@@ -302,6 +331,12 @@ static std::string calistirIs(const Komut& komut, const std::string& girdi, DWOR
   GetExitCodeProcess(pi.hProcess, &kod);
   CloseHandle(pi.hProcess);
   CloseHandle(pi.hThread);
+  if (grup) CloseHandle(grup);
+  if (isVazgec && *isVazgec) {
+    sil(cikti);
+    kod = 998;
+    return "";
+  }
   if (durduruldu) {
     kod = 998;
     kayit("cuzdan: %s: program cevap vermedi, durduruldu", isAdi(komut, girdi).c_str());
@@ -398,9 +433,12 @@ static std::string hataSatiri(const std::string& c) {
 static const Ceviri HATA_CUMLE[] = {
     // the rest of an "ERROR: " line; the upper ones are tried first
     {"wrong password", "Parola yanlış."},
+    {"NOT KNOWN: * (the commitment is kept in *",
+     "Düğüm ön kaydı aldıktan sonra cevap vermedi. Gidip gitmediği bilinmiyor. Aynı ismi yeniden al: iş aynı ön kayıtla sürer, ikinci bir depozito kilitlenmez."},
     {"NOT KNOWN: *", "Düğüm bunu aldıktan sonra cevap vermedi. Gidip gitmediği bilinmiyor; yeniden denemeden önce Hareketler'e bak."},
     {"cannot reach node: *", "Düğüme ulaşılamadı. JJ ağı bu bilgisayarda çalışıyor mu?"},
     {"cannot reach the node: *", "Düğüme ulaşılamadı. JJ ağı bu bilgisayarda çalışıyor mu?"},
+    {"the node is still opening: *", "Düğüm açılıyor, zincir okunuyor. Birkaç dakika sonra yeniden dene."}, // for a purchase, what becomes of its deposit is said behind it (isimKesikSozu)
     {"commands: *", "Bu programın yanındaki jjnet.exe eski; bu iş için yenisi gerekiyor."},
     {"the fee changed: the node now asks for * JJ, you agreed to * JJ*",
      "Ağ ücreti değişti: düğüm şimdi {1} JJ istiyor, sen {2} JJ'yi onayladın. Hiçbir şey gönderilmedi."},
@@ -419,7 +457,34 @@ static const Ceviri HATA_CUMLE[] = {
     {"node rejected it: insufficient balance (* JJ needed) (the commitment is kept in *",
      "Bakiyen yetmiyor; bu isim için {1} JJ gerekiyor. Ön kaydın duruyor; bakiyen yetince aynı ismi yeniden al."},
     {"node rejected it: * (the commitment is kept in *", "Düğüm kabul etmedi: {k1}. Ön kaydın duruyor; aynı ismi yeniden almayı dene."},
-    {"the commitment is neither pending nor in a recent block *", "İsim ön kaydı ağda bulunamadı. Aynı ismi yeniden al."},
+    {"the second step of your purchase of *.jj is sent, and it is not known who has the name now: *",
+     "{1}.jj için ikinci adım gönderildi, ama ismin şimdi kimde olduğu bilinmiyor: düğüm bunu söylemedi. Biraz sonra soldaki listeye yeniden bak."},
+    // a purchase that was begun before. The first three are asked about before a new deposit is locked (yarimSonuc)
+    {"the deposit of * JJ of the earlier purchase of *.jj is burned: its commitment in block * is too old. No new deposit was locked. *",
+     "{2}.jj için kilitlediğin {1} JJ depozito yandı: ön kaydı {3}. blokta kaldı, süresi doldu. Yeni depozito kilitlenmedi. İsmi yine de almak istersen parolanı yazıp İsmi al'a bas; önce sorulur."},
+    {"the second step of the earlier purchase of *.jj was sent, and what became of it is too far back to be seen; if it never got into a block, its deposit of * JJ is burned. No new deposit was locked. *",
+     "{1}.jj için önceki alımın ne olduğu artık görülemiyor; bir bloğa girmediyse {2} JJ depozito yandı. Yeni depozito kilitlenmedi. İsmi yine de almak istersen parolanı yazıp İsmi al'a bas; önce sorulur."},
+    {"the chain has no commitment for *.jj that can be finished now; if an older block had it, its deposit of * JJ is burned. No new deposit was locked. *",
+     "{1}.jj için ağda tamamlanabilecek bir ön kayıt yok; eski bir bloktaysa {2} JJ depozito yandı. Yeni depozito kilitlenmedi. İsmi yine de almak istersen parolanı yazıp İsmi al'a bas; önce sorulur."},
+    {"the chain has the earlier commitment for *.jj, but does not take its second step now: *",
+     "{1}.jj için ön kaydın ağda duruyor, ama ikinci adımı şu an kabul edilmiyor: ya çok yeni ya da süresi yeni doldu. Yeni depozito kilitlenmedi. Birkaç blok sonra yeniden dene."},
+    {"the registration of *.jj is sent already and waits for the next block. Nothing was sent.", "{1}.jj için kayıt zaten gönderildi, sonraki bloğu bekliyor. Bu kez bir şey gönderilmedi."},
+    {"the registration of *.jj is in a block already. Nothing was sent.", "{1}.jj için kayıt zaten bir blokta. Bu kez bir şey gönderilmedi."},
+    {"*.jj has become yours just now. Nothing was sent.", "{1}.jj az önce senin oldu. Bu kez bir şey gönderilmedi."},
+    {"*.jj is yours already. Nothing was sent.", "{1}.jj zaten senin. Hiçbir şey gönderilmedi."},
+    {"BUSY: another run *", "Bu cüzdan aynı ismi başka bir pencerede zaten alıyor. Hiçbir şey gönderilmedi."},
+    {"not known whether a registration of *.jj waits already: *", "{1}.jj için bekleyen bir kayıt olup olmadığı görülemedi: ağ çok yoğun. Hiçbir şey gönderilmedi; sonra yeniden dene."},
+    {"a node said that it did not take the commitment of the earlier purchase of *", "Önceki alımın ön kaydını ağ kabul etmemiş; kilitli bir depozito yok. Hiçbir şey gönderilmedi. İsmi baştan al."},
+    {"the commitment of the earlier purchase of *.jj never left this computer, *", "Önceki alımın ön kaydı bu bilgisayardan hiç çıkmamış; kilitli bir depozito yok. Hiçbir şey gönderilmedi. İsmi baştan al."},
+    {"what became of the earlier purchase of *.jj is not known: *", "{1}.jj için önceki alımın ne olduğu bu düğümde şu an görülemiyor. Yeni depozito kilitlenmedi. Sonra yeniden dene."},
+    {"the earlier purchase of *.jj cannot be finished. Nothing was sent.", "{1}.jj için önceki alım tamamlanamıyor. Hiçbir şey gönderilmedi."},
+    {"no unfinished purchase of *.jj by account * is kept here. Nothing was sent.", "{1}.jj için yarım kalan bir alım yok. Hiçbir şey gönderilmedi."},
+    {"this chain takes no second step for names now. Nothing was sent.", "Ağ şu an isim ön kayıtlarını tamamlamıyor. Hiçbir şey gönderilmedi."},
+    {"a deposit of * JJ is more than an amount on this chain can be. Nothing was sent.", "{1} JJ depozito bu ağda olamayacak kadar büyük. Hiçbir şey gönderilmedi."},
+    {"the deposit that is kept for *.jj is more than an amount on this chain can be. Nothing was sent. *", "{1}.jj için saklanan depozito bu ağda olamayacak kadar büyük. Hiçbir şey gönderilmedi."},
+    {"* cannot be read, so nothing in it is used and nothing was sent. *", "Yarım kalan isimlerin yazıldığı dosya okunamıyor. Hiçbir şey gönderilmedi."},
+    {"*would lose what finishes a purchase, or could not be read again; it stays as it is. Nothing was sent.", "Yarım kalan isimlerin yazıldığı dosya güvenle yazılamadı; olduğu gibi duruyor. Hiçbir şey gönderilmedi."},
+    {"the commitment is neither pending nor in a recent block *", "İsim ön kaydı ağda bulunamadı. Aynı ismi yeniden al: aynı ön kayıt yeniden gönderilir, ikinci bir depozito kilitlenmez."},
     {"*.jj was registered first by *; your deposit is refunded *",
      "{1}.jj ismini senden önce {2} aldı. Depozitonun tamamı sonraki blokta geri gelir; yalnız ön kaydın ağ ücreti gitti."},
     {"no keystore: ?  *", "Düğüm cevap vermiyor. Hangi ağ olduğu bilinmeden cüzdan açılmaz."},
@@ -526,7 +591,19 @@ static const Ceviri SONUC_CUMLE[] = {
     {"commitment mined in block *", ""},
     {"waiting for the commitment *", ""},
     {"resuming the earlier commitment *", ""},
-    {"the earlier commitment is no longer usable*", ""},
+    {"asking the chain for the earlier commitment for *", ""},
+    {"the node does not answer; it is asked again for * seconds", ""}, // a purchase shows both in its step (isimSatirGeldi)
+    {"the node is opening; it is asked again for * minutes", ""},
+    {"the deposit of * JJ of the earlier purchase of *.jj is burned: *", "{2}.jj için önceki {1} JJ depozito yandı."},
+    {"the second step of the earlier purchase of *.jj was sent, and what became of it is too far back to be seen; if it never got into a block, its deposit of * JJ is burned",
+     "{1}.jj için önceki alımın ne olduğu görülemedi; bir bloğa girmediyse {2} JJ depozito yandı."},
+    {"the chain has no commitment for *.jj that can be finished now; if an older block had it, its deposit of * JJ is burned",
+     "{1}.jj için önceki ön kayıt ağda bulunamadı; eski bir bloktaysa {2} JJ depozito yandı."},
+    {"the deposit of * JJ of your purchase of *.jj does not come back", "{2}.jj için kilitlediğin {1} JJ depozito geri gelmez."},
+    {"*.jj was registered before your commitment, so your deposit does not come back", "{1}.jj senin ön kaydından önce alınmıştı; depoziton geri gelmez."},
+    {"the second step of your purchase of *.jj is sent: your deposit comes back in the next block if *",
+     "{1}.jj için ikinci adım gönderildi. Öteki kayıt senin ön kaydından sonraysa depoziton sonraki blokta geri gelir."},
+    {"what became of your own purchase of *.jj is not known: *", "{1}.jj için kendi alımının ne olduğu bu düğümde görülemiyor; ön kaydın duruyor."},
     {"step 2/2: *.jj revealed (* JJ burned, *",
      "{1}.jj için kayıt gönderildi; {2} JJ yakılır. Bir sonraki blokta senin olur. O arada başkası aldıysa depoziton geri gelir."},
     {"earlier commitment revealed for *.jj * (* JJ burned); *",

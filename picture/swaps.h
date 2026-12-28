@@ -217,6 +217,19 @@ static std::wstring yerKoy(std::wstring s, const std::wstring& v) {
   for (size_t i = 0; (i = s.find(L"{1}", i)) != std::wstring::npos; i += v.size()) s.replace(i, 3, v); // what was put in is not looked at again: a file can be called {1}
   return s;
 }
+static std::wstring yerKoy(const std::wstring& s, const std::wstring& v, const std::wstring& v2) { // {1} and {2}, in the order of the language
+  std::wstring o;
+  for (size_t i = 0; i < s.size(); i++) {
+    const bool bir = !s.compare(i, 3, L"{1}"), iki = !s.compare(i, 3, L"{2}");
+    if (!bir && !iki) {
+      o += s[i];
+      continue;
+    }
+    o += bir ? v : v2;
+    i += 2;
+  }
+  return o;
+}
 static const TakasDurum* takasDurumu(const std::string& k) {
   for (const TakasDurum& d : TAKAS_DURUM)
     if (k == d.kod) return &d;
@@ -1461,8 +1474,32 @@ static int takasAdimlar(const std::wstring& adimlar) {
     if (a.empty()) continue;
     const size_t k = a.find(L':');
     const std::wstring ne = a.substr(0, k), v = k == std::wstring::npos ? L"" : a.substr(k + 1);
-    gunluk("takas-dene: %s", ne == L"yaz" ? "yaz" : dar(a).c_str());
+    gunluk("takas-dene: %s", ne == L"yaz" || ne == L"oturumac" || ne == L"oturumyaz" ? dar(ne).c_str() : dar(a).c_str());
     if (ne == L"kapat") PostMessageW(ana, WM_APP + 11, 0, 0);
+    else if (ne != L"oturum" && ne.rfind(L"oturum", 0) == 0) { // the messages that stay open: oturumac:<password>, oturumoku, oturumyaz:<text>, oturumbekle:<what is to happen>, oturumkilit (Windows is locked), oturumkapat
+      static std::vector<int> olanlar;
+      denemeOturum = true;
+      auto al = [] {
+        for (MoHaber h; moAl(h);) {
+          olanlar.push_back(h.olan);
+          gunluk("oturum olay %d, is %d, neden %d, kod [%s], mesaj %d, atlanan %d, eksik %d%d, zaman %d, kopya [%s] %d", h.olan, h.no, h.neden, h.kod.c_str(), (int)h.mesaj.size(), (int)h.atlanan.size(), h.gidenEksik,
+                 h.dahaVar, h.zaman > 0, h.id.c_str(), h.kopyaBelli);
+        }
+      };
+      const ULONGLONG simdi = GetTickCount64();
+      if (ne == L"oturumac") moAc(dar(v), simdikiKasa());
+      else if (ne == L"oturumoku") moOku(true, simdi);
+      else if (ne == L"oturumyaz") moGonder(std::string(88, 'a'), dar(v), simdi);
+      else if (ne == L"oturumkapat") moKapat(MO_ISTEK);
+      else if (ne == L"oturumkilit") SendMessageW(ana, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, 0);
+      else
+        for (int n = 0; n < 300 && std::find(olanlar.begin(), olanlar.end(), _wtoi(v.c_str())) == olanlar.end(); n++) {
+          don(100);
+          al();
+        }
+      al();
+      if (ne == L"oturumbekle") olanlar.clear();
+    }
     else if (ne == L"agdegis") {
       if (!takasSuren()) return 6;
       AgSecenek b{};
@@ -1485,6 +1522,8 @@ static int takasAdimlar(const std::wstring& adimlar) {
       don(4000);
     } else if (ne == L"odasoz") gunluk("takas-dene: oda soz: %s", dar(odaDurumYazi).c_str());
     else if (ne == L"odayaz") odaDurum(v);
+    else if (ne == L"hesap") seciliHesap = _wtoi(v.c_str());
+    else if (ne == L"hesapyaz") SetWindowTextW(ozHesap, v.c_str()); // the same in the field of the room that is open
     else if (ne == L"kilitle") EnableWindow(ozPencere, v == L"1");
     else if (ne == L"isimsonuc") {
       {
@@ -1531,15 +1570,61 @@ static int takasAdimlar(const std::wstring& adimlar) {
       if (!isimSuruyor) return 9;
       odaEksikBak();
       gunluk("takas-dene: isim, eksik: %s.", dar(odaEksikYazi).c_str());
-    } else if (ne == L"gonder" || ne == L"mesaj") {
+    } else if (ne == L"sekme") {
+      if (!ozPencere) return 8;
+      SendMessageW(ozPencere, WM_COMMAND, O_DUGME + _wtoi(v.c_str()), 0);
+      don(700);
+    } else if (ne == L"isimson") { // until the purchase has ended, but so many ms at most; and then until that is shown
+      for (const DWORD bas = GetTickCount(); isimSuruyor && GetTickCount() - bas < (DWORD)_wtoi(v.c_str());) don(50);
+      don(700);
+    } else if (ne == L"tamam") { // the main button, whatever it says
+      if (!ozPencere || !ozAna) return 8;
+      SendMessageW(ozPencere, WM_COMMAND, GetDlgCtrlID(ozAna), (LPARAM)ozAna);
+    } else if (ne == L"isimsayfa") isimSayfaYaz();
+    else if (ne == L"yarimbak" || ne == L"yarimsatir" || ne == L"yarimoku") { // the form for a name: what the button and the note say about the one that is typed (yarimbak), or chosen in the list (yarimsatir: number of the line), or stands there (yarimoku)
+      if (!ozPencere || ozRenk != 3) {
+        ozellikAc(3);
+        const DWORD bas = GetTickCount();
+        for (bool durur = false; !durur && GetTickCount() - bas < 15000;) { // the room is there and both lists have been read. 5 s at most when one cannot be
+          don(1000);
+          bool okundu;
+          {
+            std::lock_guard<std::mutex> kl(yarimKilit);
+            okundu = ayniKasa(yarimYer, simdikiKasa()) && !yarimGoster;
+          }
+          durur = odaHazir && odaYaziBitti && !odaOkuyor && (okundu || GetTickCount() - bas >= 5000);
+        }
+      }
+      if (!ozPencere || !ozAna) return 8;
+      if (ne == L"yarimbak") SetWindowTextW(ozAlan[0], v.c_str());
+      else if (ne == L"yarimsatir") {
+        const int no = _wtoi(v.c_str());
+        for (const OdaSatirYer& y : std::vector<OdaSatirYer>(odaSatirYeri))
+          if (y.i == no) {
+            SendMessageW(ozPencere, WM_LBUTTONDOWN, 0, MAKELPARAM(y.r.left + 20, y.r.top + 20));
+            break;
+          }
+      }
+      wchar_t dugme[100] = L"";
+      GetWindowTextW(ozAna, dugme, 100);
+      std::wstring l;
+      for (const OdaSatir& s : odaSatirlar) l += s.ad + L" (" + s.orta + L") ";
+      gunluk("takas-dene: yarim %s: [%s] [%s] [%s]", alanOku(ozAlan[0]).c_str(), dar(dugme).c_str(), dar(isimNotu()).c_str(), dar(l).c_str());
+    } else if (ne == L"yarimbas") { // and its button is pressed
+      SetWindowTextW(ozParola, denemeParola.c_str());
+      onayBu = {};
+      SendMessageW(ozPencere, WM_COMMAND, GetDlgCtrlID(ozAna), (LPARAM)ozAna);
+      gunluk("takas-dene: yarim soruldu %d, yeniden %d [%s]", !onayBu.beklenen.empty(), onayBu.yeniden, dar(onayBu.uyari).c_str());
+    } else if (ne == L"gonder" || ne == L"mesaj" || ne == L"posta") {
       static bool mesaj;
       static DWORD mesajBas;
-      mesaj = ne == L"mesaj";
-      ozellikAc(mesaj ? 1 : 0);
+      mesaj = ne != L"gonder"; // or a mail
+      ozellikAc(ne == L"posta" ? 2 : mesaj ? 1 : 0);
       don(1500);
       if (!ozPencere || !ozAna) return 8;
       SetWindowTextW(ozAlan[0], v.c_str());
       SetWindowTextW(ozAlan[1], L"1.5");
+      if (ozAlan[2]) SetWindowTextW(ozAlan[2], L"x");
       SetWindowTextW(ozParola, denemeParola.c_str());
       gonderKalan = i <= adimlar.size() ? adimlar.substr(i) : L"";
       const size_t sonra = gonderKalan.find(L";sonra;");
@@ -1661,7 +1746,7 @@ static int takasAdimlar(const std::wstring& adimlar) {
       doldur(p[2], L"1.5");
       while (adim != 4) don(100);
       don(4000);
-      gunluk("takas-dene: oda sonda: %s", dar(odaDurumYazi).c_str()); // the first question has returned by now
+      gunluk("takas-dene: oda sonda: %s", dar(odaAltYazi()).c_str()); // the first question has returned by now
     } else if (ne == L"program") denemeCuzdan = v;
     else if (ne == L"agsoruda") { // the folder of a network whose node does not run: a name is bought while the question about it stands there
       AgSecenek b{};
@@ -1733,7 +1818,9 @@ static int takasAdimlar(const std::wstring& adimlar) {
       if (const size_t r = v.find(L':'); p && r != std::wstring::npos) panelGoruntu(p, v.substr(r + 1));
       if (p && !IsWindowEnabled(GetDlgItem(p, no))) gunluk("takas-dene: kapan %d donuk", no);
       else if (p) tusaBas(GetDlgItem(p, no));
-    } else if (ne == L"ag") { // as if another network were chosen, or the node named another one
+    } else if (ne == L"kasayolu") denemeKasa = v; // as if the wallet of this network were another file, or there were none
+    else if (ne == L"yarimhaber") gunluk("takas-dene: yarim haberi %d", (int)haberDuruyor(HB_YARIM, 3));
+    else if (ne == L"ag") { // as if another network were chosen, or the node named another one
       std::lock_guard<std::mutex> kl(agKilit);
       agAgi = dar(v);
       agDenemeIsaret = false;
