@@ -5,10 +5,13 @@ picture_trials.py reads a message, opens a person, keeps a draft and sends one. 
 - "Reply" puts the keyboard into the text, and what is typed goes to that person;
 - the box for the account: a text that was begun with one account waits there and is not sent from another; the other account reads its own box, writes, and is a person of its own;
 - a message that cannot go out (the recipient has no mailbox; the node does not answer) says so, stays where it was written, and is sent once when it is sent again;
-- the room gone, no text of it is in the memory of the program or in a file beside the wallet, and nothing stands in the form of the next one;
+- the messages stay open without the password: a room that is entered again shows them, a new one comes by itself, and whoever reads an older part stays there and is told;
+- they end when their process ends, when the user leaves the computer, and with the picture: nothing that was read stands there any more, a text that was not sent does;
+- what was not sent goes with the room; closed with "Close now", no text is in the memory of the program or in a file beside the wallet, and nothing stands in the form of the next one;
 - mail: "Back to the list", "Reply" to whoever wrote, and the answer arrives.
 What it does not prove: a message whose signature does not hold, a text that is too long, more messages than are read at once (picture/self_test.h has these with made-up readings); messages that are
-older than a day.
+older than a day; that the messages end by themselves after 15 minutes without use and after an hour (it would take that long). That the user leaves the computer is only said to the program, as Windows
+says it: a locked computer has no mouse for the rest of the trial.
 Like picture_trials.py, whose hands and eyes it uses, it runs only on a computer that GitHub lends for one job. Exit code 0: all of it went well.
 """
 import json
@@ -20,8 +23,10 @@ import picture_trials as t  # it stops here on any other computer
 
 c, ACCOUNT, MANY = t.c, 211, 14  # jobs.h: O_HESAP
 KEYSTORE = t.home / 'cuzdanlar' / f'{t.NET}.json'
-SAYS = {'tr': {'oldest': 'En eskisi bu', 'waits': 'Göndermediğin bir yazı bekliyor: ana hesap.', 'no mailbox': 'Alıcının henüz posta kutusu yok.'},
-        'en': {'oldest': 'This is the oldest', 'waits': 'A text you have not sent waits: main account.', 'no mailbox': 'The recipient has no mailbox yet.'}}[t.language]
+SAYS = {'tr': {'oldest': 'En eskisi bu', 'waits': 'Göndermediğin bir yazı bekliyor: ana hesap.', 'below': 'Aşağıda yeni mesaj var',
+               'ended': 'Cüzdan programı beklenmedik biçimde kapandı.', 'left': 'Bilgisayardan ayrıldın.', 'no mailbox': 'Alıcının henüz posta kutusu yok.'},
+        'en': {'oldest': 'This is the oldest', 'waits': 'A text you have not sent waits: main account.', 'below': 'New message below',
+               'ended': 'The wallet program ended unexpectedly.', 'left': 'You left the computer.', 'no mailbox': 'The recipient has no mailbox yet.'}}[t.language]
 
 
 def field(o, n):
@@ -56,7 +61,7 @@ def account(p, o, n):
 
 
 def send(p, o):
-    t.fill(p, o, t.PASS, t.PASSWORD, 'password')
+    t.password(p, o)
     t.press(p, o, t.MAIN, 'send')
 
 
@@ -65,10 +70,21 @@ def times(node, sender, what):
     return command(sender, node, 'msg-read').count(what)
 
 
+def read(p, o):
+    """with the password, if it is asked for. After that the messages open behind the room, and its field goes: nothing is typed before"""
+    t.read_box(p, o)
+    t.stays_open(p, o)
+
+
+def closed(p, o):
+    t.step(p, 'the messages are closed: the password is asked for', lambda: t.user.IsWindowVisible(t.user.GetDlgItem(o, t.PASS)), 60)
+    t.step(p, 'and their process is gone', lambda: not t.room_processes(), 30)
+
+
 def opened(p):
     """the room, its box read"""
     o = t.room(p, 1)
-    t.read_box(p, o)
+    read(p, o)
     t.list_has_lines(p, o, 'something stands in the inbox')
     return o
 
@@ -102,7 +118,7 @@ def answered(p, node, mine, sender, who):
     t.from_outside(sender, node, mine, 'a question')
     o = opened(p)
     t.opened_talk(p, o, who, 'a question')
-    t.press(p, o, t.PASS, 'the field of the password')  # the keyboard is there now
+    t.press(p, o, ACCOUNT, 'the field of the account')  # the keyboard is there now
     reply(o)
     time.sleep(0.5)
     t.write('an answer')
@@ -126,7 +142,8 @@ def accounts(p, node, mine, sender, who):
     account(p, o, 1)
     t.step(p, 'with the other account the form is empty: the text is not sent from there', lambda: not field(o, 0) and not field(o, 1))
     stands(p, SAYS['waits'])
-    t.read_box(p, o)
+    closed(p, o)  # they were open for the first account
+    read(p, o)
     t.tab(p, o, 0, 'write')
     t.fill(p, o, t.FIELD, mine, 'recipient')
     t.fill(p, o, t.FIELD + 1, 'from the second', 'a text of the second account')
@@ -134,11 +151,12 @@ def accounts(p, node, mine, sender, who):
     t.step(p, 'the second account has written: its conversation is open, with an empty form', lambda: field(o, 0) == mine and not field(o, 1), 90)
     c.said('begun with the first' not in command(sender, node, 'msg-read'), 'what waits has not gone out')
     account(p, o, 0)
+    closed(p, o)
     t.step(p, 'with the first account again nothing of the second stands in the form', lambda: field(o, 0) in ('', who) and field(o, 1) in ('', 'begun with the first'))
     if not field(o, 0):
         t.line_of_the_list(o, 22)  # nothing is read of this account now: the only row is the one with the text that waits
     t.step(p, 'and the text of the first is where it was written', lambda: field(o, 0) == who and field(o, 1) == 'begun with the first')
-    t.read_box(p, o)
+    read(p, o)
     c.said(field(o, 0) == who and field(o, 1) == 'begun with the first', 'reading leaves it there', f'{field(o, 0)} {field(o, 1)}')
     t.back_to_list(p, o)
     t.opened_talk(p, o, second, 'from the second')
@@ -146,8 +164,8 @@ def accounts(p, node, mine, sender, who):
 
 
 def refused(p, node, mine, sender, nobody):
-    o = t.room(p, 1)
-    t.tab(p, o, 0, 'write')
+    o = opened(p)
+    t.own_form(p, o)
     t.fill(p, o, t.FIELD, nobody, 'recipient')
     t.fill(p, o, t.FIELD + 1, 'to nobody', 'text')
     send(p, o)
@@ -180,8 +198,7 @@ def without_an_answer(p, node, mine, sender, who):
         again = t.Node(node.folder, node.port)
         node.p, node.out = again.p, again.out
     c.said(times(node, sender, 'while it was away') == 0, 'nothing has gone out')
-    if t.text_of(t.user.GetDlgItem(o, t.PASS), 0xE, 0, None):
-        print('    the password still stands in its field', flush=True)
+    t.still_open(p, o, 'the node was away, and that is no reason to close them')
     send(p, o)
     t.step(p, 'sent again, it has gone', lambda: not field(o, 1), 90)
     c.said(times(node, sender, 'while it was away') == 1, 'and the other one has it once')
@@ -189,7 +206,7 @@ def without_an_answer(p, node, mine, sender, who):
 
 
 def nothing_stays(p, node, mine, sender, who):
-    """README.md: the texts are in the memory until the room is left. On the disk is only which envelopes were read"""
+    """README.md: the texts are in the memory until the messages are closed, also when the room is left. On the disk is only which envelopes were read"""
     came, sent, left = 'came in 7391 blue', 'went out 7392 green', 'was left 7393 violet'
     t.from_outside(sender, node, mine, came)
     o = opened(p)
@@ -203,8 +220,15 @@ def nothing_stays(p, node, mine, sender, who):
         return sorted({x for kind in (t.HEAP, t.VARIABLES) for _, b in t.memory(p, kind) for x in (came, sent, left) if x.encode('utf-16-le') in b or x.encode() in b})
     c.said(held() == sorted((came, sent, left)), 'as long as the room is open its texts are found in the memory: they can be found', f'{held()}')
     t.leave(p, o)
+    t.wait(lambda: held() == sorted((came, sent)), 20)
+    c.said((x := held()) == sorted((came, sent)), 'the room gone and the messages still open, the text that was not sent is gone, and only that', f'{x}')
+    o = t.room(p, 1)
+    t.list_has_lines(p, o, 'the messages stand there again')
+    t.line_of_the_list(o, -24, 580)  # "Close now"
+    closed(p, o)
     t.wait(lambda: not held(), 20)
-    c.said(not (x := held()), 'the room gone, none is there any more', f'{x}')
+    c.said(not (x := held()), 'closed, none is there any more, with the room still there', f'{x}')
+    t.leave(p, o)
     files = [f for d in (t.home, t.exe.parent, t.work / 'state') if d.exists() for f in d.rglob('*') if f.is_file() and f.name != 'jjnet.exe']
     c.said(not (x := [f.name for f in files if any(y.encode(k) in f.read_bytes() for y in (came, sent, left) for k in ('utf-8', 'utf-16-le'))]), f'and none in the {len(files)} files of the program', f'{x}')
     o = t.room(p, 1)
@@ -238,11 +262,49 @@ def mail(p, node, mine, sender, who):
     t.leave(p, o)
 
 
-# the room of messages that stays open for a while without the password (picture/session.h) gets its part here when a window opens it
+def without_the_password(p, node, mine, sender, who):
+    """picture/talk.h: what stays open, and how it ends"""
+    by_itself, further_down, draft = 'came by itself', 'came below', 'waits through every end'
+    t.leave(p, opened(p))
+    o = t.room(p, 1)
+    t.list_has_lines(p, o, 'entered again, the messages stand there, and nothing was pressed')
+    t.still_open(p, o, 'the room was left')
+    t.line_of_the_list(o, 22)
+    t.step(p, 'the conversation is open', lambda: field(o, 0) == who)
+    t.from_outside(sender, node, mine, by_itself)
+    t.step(p, 'a new message comes into the open conversation by itself', lambda: t.texts_of(p, o, 40)[-1:] == [by_itself], 90)
+    wheel(o, 5)
+    older = t.texts_of(p, o, 40)
+    c.said(older and by_itself not in older, 'an older part is read', f'{older}')
+    t.from_outside(sender, node, mine, further_down)
+    stands(p, SAYS['below'])
+    c.said((now := t.texts_of(p, o, 40)) == older, 'and it has stayed where it was', f'{now} {older}')
+    wheel(o, -20)
+    c.said((now := t.texts_of(p, o, 40))[-1:] == [further_down], 'the wheel leads to the new one', f'{now}')
+    t.fill(p, o, t.FIELD + 1, draft, 'a text that is not sent')
+
+    def nothing_but_the_draft():
+        c.said((field(o, 0), field(o, 1)) == (who, draft), 'the text that was not sent still stands there, with its person', f'{field(o, 0)} {field(o, 1)}')
+        c.said(not (x := t.texts_of(p, o, 40)), 'and nothing that was read', f'{x}')
+    for x in t.room_processes():
+        t.subprocess.run(['taskkill', '/f', '/pid', str(x)], capture_output=True, creationflags=t.NO_WINDOW)
+    closed(p, o)
+    stands(p, SAYS['ended'])
+    nothing_but_the_draft()
+    read(p, o)
+    c.said(t.texts_of(p, o, 40)[-1:] == [further_down], 'read again, the texts are there')
+    t.user.PostMessageW(c.windows(p.pid)[c.main], 0x2B1, 7, 0)  # WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK
+    closed(p, o)
+    stands(p, SAYS['left'])
+    nothing_but_the_draft()
+    read(p, o)
+    c.said(t.room_processes(), 'they are open once more')
+    p.stop()
+    c.said(t.wait(lambda: not t.room_processes(), 20), 'the picture is ended at once, and the process that held them open ends with it')
 
 
 def all_trials():
-    threading.Thread(target=t.watch, args=(15,), daemon=True).start()  # it takes 7 to 8, and its job has 20
+    threading.Thread(target=t.watch, args=(18,), daemon=True).start()  # its job has 23
     t.language_of_the_program()
     t.close_all()
 
@@ -262,7 +324,8 @@ def all_trials():
     node = t.Node(folder, port)
     t.setting('kapi', str(port))
     parts = [('a long conversation', long_one, sender, who), ('"Reply"', answered, sender, who), ('two accounts', accounts, sender, who), ('somebody without a mailbox', refused, sender, nobody),
-             ('the node does not answer', without_an_answer, sender, who), ('nothing stays', nothing_stays, sender, who), ('mail', mail, sender, who)]
+             ('the node does not answer', without_an_answer, sender, who), ('nothing stays', nothing_stays, sender, who), ('mail', mail, sender, who),
+             ('without the password', without_the_password, sender, who)]  # the last one: it ends the picture
     p = None
     for what, f, *more in parts:
         if not p or p.ended() is not None or t.ROOM in c.windows(p.pid):
@@ -271,7 +334,7 @@ def all_trials():
             t.step(p, 'it hears the network', lambda: t.NET in '\n'.join(t.menu_once(p)), 60)
             if what == parts[0][0]:
                 o = t.room(p, 1)
-                t.read_box(p, o)  # the network knows the mailbox from here on
+                read(p, o)  # the network knows the mailbox from here on
                 t.leave(p, o)
         t.clear_the_screen()  # a notice about a message can lie over what is to be clicked, and this trial is not about notices
         t.trial(what, f, p, node, mine, *more)
@@ -280,8 +343,10 @@ def all_trials():
 
 if __name__ == '__main__':
     begun = time.time()
-    print('This shows: the room of messages with a long conversation, "Reply", two accounts, messages that do not go out, and what is left when it is closed; and "Reply" in mail. It does not show: a\n'
-          'signature that does not hold, a text that is too long, more messages than are read at once, messages older than a day, or a room that stays open without the password.', flush=True)
+    print('This shows: the room of messages with a long conversation, "Reply", two accounts, messages that do not go out, messages that stay open without the password, and what is left when\n'
+          'they are closed; and "Reply" in mail. It does not show: a\n'
+          'signature that does not hold, a text that is too long, more messages than are read at once, messages older than a day, or the end after 15 minutes\n'
+          'without use and after an hour.', flush=True)
     try:
         t.trial('all', all_trials)
         t.trial('what was logged', t.nothing_swallowed)
