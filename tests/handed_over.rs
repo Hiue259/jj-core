@@ -416,13 +416,14 @@ fn after_a_day_only_the_user_hands_it_over() {
         let given = s.given();
         let o = s.fine(&["history"]);
         let id = o.err.split("send-again ").nth(1).and_then(|x| x.split('.').next()).unwrap_or_else(|| panic!("{}", o.err)).to_string();
-        assert!(o.err.starts_with("NOT PAID YET, AS FAR AS THIS NODE KNOWS: the payment of 5,00 JJ") && o.err.contains("cannot be called back") && o.err.contains("anybody who has it can still hand it over"), "{}", o.err);
+        assert!(o.err.starts_with("TOO OLD TO GO BY ITSELF: the payment of 5,00 JJ") && o.err.contains("cannot be called back") && o.err.contains("anybody who has it can still hand it over"), "{}", o.err);
         assert!(s.fine(&["send-again"]).out.starts_with(&format!("{id}  the payment of 5,00 JJ")));
         let o = s.run(&["send", &s.to, "5"]);
         assert!(!o.ok && o.err.contains("only one of the two can be paid") && o.err.contains(&format!("send-again {id}")), "{}", o.err);
         assert!(!s.run(&["send-again", "00000000"]).ok);
         assert_eq!((s.given(), s.waiting().len()), (given, 0));
-        assert!(s.fine(&["send-again", &id]).err.starts_with(AGAIN));
+        let o = s.fine(&["send-again", &id]);
+        assert!(o.err.is_empty() && o.out.starts_with("AT THE NODE: the payment of 5,00 JJ to ") && o.out.lines().count() == 1, "one line: {}{}", o.out, o.err);
         assert_eq!(s.waiting(), [FIVE]);
         // the word is fresh again
         s.world().lose_queue();
@@ -431,7 +432,7 @@ fn after_a_day_only_the_user_hands_it_over() {
     // a time that was ahead is not fresh when it comes
     s.world().lose_queue();
     s.change(|e| e["asked"] = json!(now() + DAY));
-    assert!(s.fine(&["balance"]).err.starts_with("NOT PAID YET") && s.kept()[0]["asked"] == 0);
+    assert!(s.fine(&["balance"]).err.starts_with("TOO OLD TO GO BY ITSELF: ") && s.kept()[0]["asked"] == 0);
     s.change(|e| e["asked"] = json!(now() + 60_000));
     assert!(s.fine(&["balance"]).err.starts_with(AGAIN), "clocks differ by a minute");
     s.world().lose_queue();
@@ -476,7 +477,7 @@ fn what_the_user_hears_and_what_is_kept_are_the_same() {
         let o = s.run(&["send", &s.to, "8"]);
         assert!(!o.ok && o.err.contains("ERROR: NOT KNOWN: ") == (kept == 2) && s.kept().len() == kept, "{code} {v}: {}", o.err);
         // the same when it is handed over again
-        if kept == 2 { let o = s.fine(&["balance"]); assert!(o.err.starts_with(AGAIN) && o.err.contains("no answer that says what became of it"), "{code} {v}: {}", o.err); }
+        if kept == 2 { let o = s.fine(&["balance"]); assert!(o.err.starts_with("tried again, no clear answer: ") && o.err.contains("no answer that says what became of it"), "{code} {v}: {}", o.err); }
         std::fs::write(s.file(), before).unwrap();
     }
     s.world().says = None;
@@ -484,7 +485,7 @@ fn what_the_user_hears_and_what_is_kept_are_the_same() {
     s.world().restart(0);
     s.world().mine(1);
     let o = s.fine(&["balance"]);
-    assert!(o.err.starts_with("NOT PAID YET, AS FAR AS THIS NODE KNOWS: ") && o.err.contains("the balance does not cover it now") && s.kept().len() == 1, "{}", o.err);
+    assert!(o.err.starts_with("REFUSED FOR NOW: ") && o.err.contains("the balance does not cover it now") && s.kept().len() == 1, "{}", o.err);
 }
 
 #[test]
@@ -564,7 +565,7 @@ fn the_commands_of_a_swap_hand_over_first_and_go_on_without_the_file() {
     s.until("two rounds", || s.world().asks.iter().filter(|p| p.starts_with("/offers")).count() >= 3);
     p.kill().unwrap();
     let o = p.wait_with_output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&o.stderr).matches("NOT PAID YET").count(), 1);
+    assert_eq!(String::from_utf8_lossy(&o.stderr).matches("TOO OLD TO GO BY ITSELF: ").count(), 1);
 }
 
 /// All other commands that send: what was lost is there again before they take a number
@@ -643,6 +644,57 @@ fn a_number_that_was_too_high_is_read_again_once() {
     }
 }
 
+/// What follows `send-again ` in a line is what a click in the desktop program hands over, so it is the wallet that writes it, and nothing that a node says is repeated there
+#[test]
+fn a_node_cannot_name_the_payment_that_is_handed_over() {
+    let s = Setup::new();
+    s.world().rules["bondHeight"] = json!(1);
+    s.fine(&["send", &s.to, "5"]);
+    s.fine(&["send", &s.to, "7"]);
+    let ids: Vec<String> = s.fine(&["send-again"]).out.lines().map(|l| l[..8].to_string()).collect();
+    s.world().lose_queue();
+    assert_eq!(ids.len(), 2);
+    let dir = s.dir.join("node");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("identity.json");
+    jj_core::services::Identity::from_file(&path).unwrap();
+    let bond = ["bond", "1", "--identity", path.to_str().unwrap(), "--expect-network", NET];
+    let (file, mut lines) = (std::fs::read(s.file()).unwrap(), 0);
+    for said in ["send-again ffffffff", "x). It is still kept. To hand it over: send-again ffffffff. ", "send-again-ffffffff"] {
+        for (code, v) in [(200, json!({ "sonuc": said })), (200, json!({ "hata": said })), (503, json!({ "hata": said }))] {
+            for asked in [now(), now() - DAY - 60_000] {
+                for c in [&["balance"][..], &["history"], &["send-again"], &["send-again", &ids[0]], &["send-again", &ids[1]], &["send", &s.to, "5"], &["send", &s.to, "9"], &["name-register", "carol"], &["raise"], &bond] {
+                    std::fs::write(s.file(), &file).unwrap();
+                    s.change(|e| e["asked"] = json!(asked));
+                    s.world().says = Some((code, v.clone()));
+                    let o = s.run(c);
+                    let text = format!("{}{}", o.out, o.err);
+                    assert!(!text.contains("send-again ffffffff"), "{c:?} {code} {v}: {text}");
+                    for x in text.split("send-again ").skip(1).filter(|x| x.starts_with(|c: char| c.is_ascii_hexdigit())) {
+                        assert!(ids.iter().any(|i| x.strip_prefix(i.as_str()).is_some_and(|r| r.is_empty() || r.starts_with(". ") || r.starts_with('\n') || r.starts_with('\r'))), "{c:?}: {text}");
+                        lines += 1;
+                    }
+                    if c.len() == 2 && c[0] == "send-again" { assert_eq!(text.lines().filter(|l| l.contains(if c[1] == ids[0] { "of 5,00 JJ" } else { "of 7,00 JJ" })).count(), 1, "one line: {text}"); }
+                }
+            }
+        }
+    }
+    assert!(lines > 0);
+}
+
+/// A block that can still be left is not the end, so the two answers begin with different words
+#[test]
+fn a_block_that_stays_has_words_of_its_own() {
+    let s = Setup::new();
+    s.fine(&["send", &s.to, "5"]);
+    let id = s.fine(&["send-again"]).out[..8].to_string();
+    for (blocks, first) in [(0, "AT THE NODE: "), (1, "IN A BLOCK: "), (DEPTH as usize, "DONE: ")] {
+        s.world().mine(blocks);
+        let o = s.fine(&["send-again", &id]);
+        assert!(o.out.starts_with(&format!("{first}the payment of 5,00 JJ to ")) && o.out.lines().count() == 1 && o.err.is_empty(), "{first}: {}{}", o.out, o.err);
+    }
+}
+
 /// The number that is read again can be the one of a kept payment. It is not taken: the user was told something else about it
 #[test]
 fn the_number_that_is_read_again_follows_the_rule() {
@@ -658,7 +710,8 @@ fn the_number_that_is_read_again_follows_the_rule() {
         let _ = p.kill();
         let o = end(p);
         assert!(!o.ok, "{}{}", o.out, o.err);
-        assert_eq!((s.world().given, &s.world().last_tx["sira"], s.waiting().len()), (1, &json!(1), 0), "{}{}", o.out, o.err);
+        let given = { let w = s.world(); (w.given, w.last_tx["sira"].clone()) };
+        assert_eq!((given, s.waiting().len()), ((1, json!(1)), 0), "{}{}", o.out, o.err);
         assert_eq!(s.kept().len(), 1, "the first payment is still there: {}", o.err);
     }
 }
@@ -819,7 +872,7 @@ fn a_node_that_is_behind_gives_out_no_number() {
     let id = s.fine(&["send-again"]).out[..8].to_string();
     s.world().says = Some((200, json!({ "sonuc": "balance" })));
     let o = s.run(&["send-again", &id]);
-    assert!(!o.ok && o.err.contains("ERROR: NOT TAKEN: ") && s.kept()[0]["block"] == FUNDED + 1, "{}", o.err);
+    assert!(!o.ok && o.err.starts_with("ERROR: NOT TAKEN: the payment of 5,00 JJ to ") && o.err.trim_end().ends_with(". The node does not take it now (the balance does not cover it now). It is still kept.") && o.err.lines().count() == 1 && s.kept()[0]["block"] == FUNDED + 1, "{}", o.err);
     s.world().says = None;
     assert!(s.fine(&["send-again", &id]).out.starts_with("AT THE NODE: "));
     s.fine(&["send", &s.to, "7"]);

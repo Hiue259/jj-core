@@ -10,7 +10,7 @@
 //! 4. An entry ends with a block that stays (`Chain::stays`). Either that block has the payment, or another transaction
 //!    of the account with its number. As long as the second one can still be left, the payment may go (`State::May`), and nobody is told to send it anew. What did not go is said by every command that
 //!    looks for a day, and the entry stays as closed for `SHOWN_CLOSED`, so that it does not hang on one line that somebody reads. A closed one is never handed over again.
-//! What is said on stderr begins with the same words each time, for a program that reads it: `handed over again:`, `NOT PAID YET`, `ANOTHER ONE WAITS IN PLACE OF:`, `MAY NOT GO:`, `DID NOT GO:`, `NOT KNOWN WHAT BECAME OF:` (PROTOCOL.md, "A payment that a node loses").
+//! What is said on stderr begins with the same words each time, and with other words for each meaning, for a program that reads it: `handed over again:`, `tried again, no clear answer:`, `REFUSED FOR NOW:`, `TOO OLD TO GO BY ITSELF:`, `ANOTHER ONE WAITS IN PLACE OF:`, `MAY NOT GO:`, `DID NOT GO:`, `NOT KNOWN WHAT BECAME OF:` (PROTOCOL.md, "A payment that a node loses").
 //! The file holds no key: signed payments, so whom this account paid, how much and when. A node is believed here as everywhere in the wallet: one that lies about
 //! a block and its depth can make an entry end too early. If it so brings the wallet to say that a payment did not go, and the user sends it anew, both can be paid (THREAT_MODEL.md).
 use super::{date_text, is_name, jj, names::array, now_, Outcome, NOT_KNOWN, REFUSALS};
@@ -166,7 +166,7 @@ fn word(r: Result<(u16, Value), Lost>) -> Word {
 
 /// `said`: a command that stays on (`swaps --watch 1`) looks again and again, and says what has not changed once. `top`: the tip up to which the noted blocks were looked for last.
 /// `most`: `MOST_BLOCKS`
-pub(super) struct Handed { path: PathBuf, said: RefCell<HashSet<String>>, top: RefCell<String>, most: i64, /** so long a command that sends waits for another run, which can wait a minute for its node */ patience: Duration, /** the trials put another one here */ put: Put }
+pub(super) struct Handed { path: PathBuf, said: RefCell<HashSet<String>>, top: RefCell<String>, /** why the node did not take the one that the user chose (`send-again <id>`); that command says it in its one line */ pub refused: RefCell<String>, most: i64, /** so long a command that sends waits for another run, which can wait a minute for its node */ patience: Duration, /** the trials put another one here */ put: Put }
 type Put = fn(&Path, &[u8]) -> std::io::Result<std::io::Result<()>>;
 /// The lock, and what the file held when it was taken
 struct Open<'a> { at: &'a Path, _lock: File, l: Vec<Entry>, put: Put }
@@ -174,7 +174,7 @@ impl Open<'_> {
     /// Nothing is written that cannot be read back
     fn write(&self) -> Outcome<()> {
         let bytes = json!({ "payments": self.l.iter().map(Entry::json).collect::<Vec<_>>() }).to_string();
-        if bytes.len() as u64 > MOST_BYTES || parse(bytes.as_bytes()).as_ref() != Some(&self.l) { return Err(format!("{} could not be read again if this were written; it stays as it is", self.at.display())); }
+        if bytes.len() as u64 > MOST_BYTES || parse(bytes.as_bytes()).as_ref() != Some(&self.l) { return Err(format!("NOT WRITTEN: {}. It could not be read again if this were written; it stays as it is", self.at.display())); }
         // the new version is in force although its place in the folder may not outlast a power cut: what is in it can go, so nobody hears that nothing was sent
         if let Err(e) = (self.put)(self.at, bytes.as_bytes()).map_err(|e| format!("cannot write {}: {}", self.at.display(), e))? { eprintln!("WARNING: {} was written, but it may be lost if the computer loses its power now: {}", self.at.display(), e); }
         Ok(())
@@ -182,7 +182,7 @@ impl Open<'_> {
 }
 impl Handed {
     /// `key`: the keystore, or a node's identity file
-    pub fn beside(key: &Path) -> Handed { Handed { path: key.parent().map(|p| p.join("handed-over.json")).unwrap_or_else(|| "handed-over.json".into()), said: Default::default(), top: Default::default(), most: MOST_BLOCKS, patience: Duration::from_secs(150), put: crate::chain_file::replace_private_in_force } }
+    pub fn beside(key: &Path) -> Handed { Handed { path: key.parent().map(|p| p.join("handed-over.json")).unwrap_or_else(|| "handed-over.json".into()), said: Default::default(), top: Default::default(), refused: Default::default(), most: MOST_BLOCKS, patience: Duration::from_secs(150), put: crate::chain_file::replace_private_in_force } }
     /// Says what stays as it is, once in a run
     pub fn once(&self, text: String) { if !self.said.borrow().contains(&text) { eprintln!("{text}"); self.said.borrow_mut().insert(text); } }
     fn load(&self) -> Outcome<Vec<Entry>> {
@@ -251,8 +251,8 @@ impl Handed {
                         let was = e.clone();
                         e.no_block();
                         if chosen { e.asked = now; }
-                        s = if chosen || e.by_itself(now) { self.hand(node_, &e, &mut next) } else {
-                            self.once(format!("NOT PAID YET, AS FAR AS THIS NODE KNOWS: {}. This node does not have it. It is more than a day old, so it is not handed over by itself any more. To hand it over: send-again {}. It cannot be called back: anybody who has it can still hand it over, until another transaction of this account has its number.", e.what(), e.id()));
+                        s = if chosen || e.by_itself(now) { self.hand(node_, &e, &mut next, chosen) } else {
+                            self.once(format!("TOO OLD TO GO BY ITSELF: {}. This node does not have it. It is more than a day old, so it is not handed over by itself any more. To hand it over: send-again {}. It cannot be called back: anybody who has it can still hand it over, until another transaction of this account has its number.", e.what(), e.id()));
                             State::Away
                         };
                         // nothing new is known of that block if the node did not take it
@@ -268,7 +268,8 @@ impl Handed {
             }
         }
         self.look(node_, rules, &mut out);
-        for Seen { e, s, .. } in &out {
+        // `send-again <id>` says itself what became of its payment, in one line
+        for Seen { e, s, .. } in out.iter().filter(|x| chosen != Some(x.e.id().as_str())) {
             let fresh = e.closed.map_or(true, |t| now - t < BY_ITSELF);
             match s {
                 State::May(h) => self.once(format!("MAY NOT GO: {}. Block {} has another transaction of this account with its number. That block can still be left; if it stays, this payment cannot go any more. Do not send it anew before that: both could be paid.", e.what(), h)),
@@ -385,20 +386,22 @@ fn behind(e: &Entry) -> String {
 fn pays(e: &Entry, from: &str, to: &str, amount: i64) -> bool { let t = e.tx(); t["tur"] == "para" && t["gon"] == from && t["al"] == to && full(t.get("miktar")) == Some(amount) }
 
 impl Handed {
-    /// Hands over the one with the highest fee that the node takes. `next`: the account's next number, which is another one after that
-    fn hand(&self, node_: &str, e: &Entry, next: &mut Option<i64>) -> State {
+    /// Hands over the one with the highest fee that the node takes. `next`: the account's next number, which is another one after that. `chosen`: the command says what came of it, so nothing is said here
+    fn hand(&self, node_: &str, e: &Entry, next: &mut Option<i64>, chosen: bool) -> State {
+        let say = |text: String| if !chosen { eprintln!("{text}"); };
         let mut reason = String::new();
         for t in e.txs.iter().rev() {
             match word(hand_over_within(&format!("{}/tx", node_), &json!({ "tx": t }), Duration::from_secs(20), 100_000)) {
-                Word::Taken => { eprintln!("handed over again: {}. The node did not have it. It is the same payment, not a new one.", e.what()); *next = Some(e.number() + 1); return State::Waits; }
+                Word::Taken => { say(format!("handed over again: {}. The node did not have it. It is the same payment, not a new one.", e.what())); *next = Some(e.number() + 1); return State::Waits; }
                 Word::Refused(r) => reason = r,
                 Word::NotSent => { *next = None; return State::Unknown; }
-                Word::NotKnown => { eprintln!("handed over again: {}. The node gave no answer that says what became of it. It is the same payment, not a new one.", e.what()); *next = None; return State::Unknown; }
+                Word::NotKnown => { say(format!("tried again, no clear answer: {}. The node gave no answer that says what became of it. It is the same payment, not a new one.", e.what())); *next = None; return State::Unknown; }
             }
         }
         // it can have entered the queue on another way since the number was asked for
         if reason == "seq" { *next = self.next(node_, e.from()); if next.map_or(true, |n| n > e.number()) { return State::Unknown; } }
-        self.once(format!("NOT PAID YET, AS FAR AS THIS NODE KNOWS: {}. The node does not have it and does not take it now ({}). It is kept and tried again. Once another transaction of this account has its number, it cannot go any more.", e.what(), why(&reason)));
+        if chosen { self.refused.replace(why(&reason)); return State::Away; }
+        self.once(format!("REFUSED FOR NOW: {}. The node does not have it and does not take it now ({}). It is kept and tried again. Once another transaction of this account has its number, it cannot go any more.", e.what(), why(&reason)));
         State::Away
     }
     /// Where the entries are whose number is used: in which block, or in the queue. A block counts more than the queue: a node of an earlier version keeps a payment in its queue after another

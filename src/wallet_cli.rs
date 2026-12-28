@@ -1040,8 +1040,9 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                 let what = e.what();
                 match s {
                     handed::State::Waits => println!("AT THE NODE: {}. It waits there for the next block.", what),
-                    handed::State::Block(_) | handed::State::Paid(_) => println!("IN A BLOCK: {}: {}.", what, state(s)),
-                    handed::State::Away => return Err(format!("NOT TAKEN: {}. The node does not have it and does not take it now. It is still kept.", what)),
+                    handed::State::Block(_) => println!("IN A BLOCK: {}: {}.", what, state(s)),
+                    handed::State::Paid(_) => println!("DONE: {}: {}.", what, state(s)),
+                    handed::State::Away => return Err(format!("NOT TAKEN: {}. The node does not take it now ({}). It is still kept.", what, handed.refused.borrow())),
                     handed::State::Unknown => return Err(format!("NO CLEAR ANSWER: {}. This node does not say what became of it. It is still kept, and can be paid only once.", what)),
                     handed::State::Rival => return Err(format!("ANOTHER ONE WAITS IN PLACE OF: {}: {}. Nothing was sent.", what, state(s))),
                     handed::State::May(_) => return Err(format!("MAY NOT GO: {}: {}. Nothing was sent.", what, state(s))),
