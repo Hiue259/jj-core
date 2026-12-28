@@ -112,7 +112,7 @@ struct PublicCounter { open_: u32, request: u32, window: std::time::Instant }
 fn public_counters() -> &'static Mutex<HashMap<std::net::IpAddr, PublicCounter>> { static S: std::sync::OnceLock<Mutex<HashMap<std::net::IpAddr, PublicCounter>>> = std::sync::OnceLock::new(); S.get_or_init(|| Mutex::new(HashMap::new())) }
 fn trusted_peers() -> &'static Mutex<Vec<String>> { static S: std::sync::OnceLock<Mutex<Vec<String>>> = std::sync::OnceLock::new(); S.get_or_init(|| Mutex::new(Vec::new())) }      // addresses given by the operator with --peers
 fn trusted(url: &str) -> bool { trusted_peers().lock().unwrap().iter().any(|e| url == e || url.strip_prefix(e.as_str()).map(|k| k.starts_with('/')).unwrap_or(false)) }
-fn private_address(ip: &std::net::IpAddr) -> bool {
+pub(crate) fn private_address(ip: &std::net::IpAddr) -> bool {
     match ip {
         std::net::IpAddr::V4(a) => { let o = a.octets(); a.is_loopback() || a.is_private() || a.is_link_local() || a.is_unspecified() || a.is_broadcast() || o[0] >= 224 || o[0] == 0 || (o[0] == 100 && (o[1] & 0xC0) == 64) }
         std::net::IpAddr::V6(a) => { let b = a.segments(); a.is_loopback() || a.is_unspecified() || (b[0] & 0xfe00) == 0xfc00 || (b[0] & 0xffc0) == 0xfe80 || (b[0] & 0xff00) == 0xff00 || (b[..5] == [0, 0, 0, 0, 0] && b[5] == 0xffff) }

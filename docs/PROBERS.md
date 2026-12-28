@@ -53,19 +53,30 @@ address their operator has told you, and compare the identity with what the oper
 
 - If the own node in use does not do `mesaj`, `site` or `isim` itself, whatever the reason, nobody is measured by that kind in the round: neither good nor failed.
 - An entry that gives no `/status`, or another identity, is compared by `/status` alone. The own node in use answered it, so the entry fails all kinds that are asked, also one that the own node does not do itself.
+  An own node that is not in use is measured like every other entry, by the same short question. That its whole `/status` is too long or too slow only means that it is not up to date.
+- A page is asked for in the round after the one in which the own node named it, and only if the own nodes name it still: a new page had a round's time to reach the others.
 - For `mail` the question is whether it reached the node. With two or more own nodes that are up to date, one of them at which it was not left has to have it. One own node alone can only show that it has it.
 - With no own node in use no failure is written, only what was good.
 
 **What counts as a failure:** that a node said no or something wrong, or that it said nothing in the time that a request has. What was cut, because it was longer than an answer may be, took longer, or had more open brackets or a longer number than an answer may have, is **not measured**.
 The same if the node says that its store of envelopes is `full`: others can have filled it. A kind that goes on being cut or `full` while the own node in use can be measured counts as failed; the log says when that begins and ends.
-What the prober itself could not do is not measured either: it had no place or no thread to look a name up, or no name of `--nodes` led anywhere in the round. If only one entry is given by a name, a name that is gone is therefore no failure: give at least two by name, or all by address.
+For `mail` the prober cannot see that a store is full, because it leaves the mail at its own node only: a node that has no room for the mail when it is passed on fails `mail`.
 
-A probe leaves an envelope at each entry, the nodes pass it on to each other, and each keeps it for a week. The probers of a network leave entries × probers × rounds of them: 672 rounds a week at 900 s, 2016 at 300 s. A node's store takes 200,000 envelopes of all senders together. A long list with a short interval fills a good part of it.
+**Entries that are given by a name.** What counts is what the system says about a name that leads nowhere:
+
+- *There is no such name* counts like an answer that is cut: not measured at first, and failed from the fourth round in a row on. That holds also for the only name of the list.
+- *Nobody answered the lookup* (the prober has no network, or the name server is silent) is not measured, however long it lasts.
+- **Linux tells the two apart. Windows and macOS do not**: they say the same in both cases. There a name that leads nowhere counts like the first case only in a round in which another entry by name, not one of the own nodes, led to a public
+  address: that shows that names can be looked up. Otherwise it is not measured. So on these systems a list with one single name never fails that entry when its name is gone. Give such an entry by its address.
+- No place or no thread in the prober to look a name up: not measured.
+
+A probe leaves an envelope at each entry, the nodes pass it on to each other, and each keeps it for a week. The probers of a network leave entries × probers × rounds of them: 672 rounds a week at 900 s, 2016 at 300 s. With three probers keep the list below about 30 entries at 300 s, and below
+90 at 900 s; with more probers accordingly shorter. Above that the stores of the nodes get full of probes, `mesaj` is not measured, and messages of others are refused too.
 
 - Of an answer only the fields that are needed are kept. It may have 1 MB, a file of a site 9 MB, `/probe-list` 3 MB, and `/status` of an own node, `/sites`, `/name-list` and the mail under a tag 32 MB and ten seconds.
 - The `/status` of an entry that is only measured is read up to its identity and no further.
 - Every request has its whole time, whatever the others took. The entries are asked beside each other, so many at once that a round takes no more than half the interval even if each of them takes all its time. More than
-  64 at once it never is: that is enough for about 190 entries at 300 s, since one entry can take 38 s and three after each other fit into half the interval. With more the log says that a round can take longer.
+  64 at once it never is: that is enough time for about 190 entries at 300 s (the stores of the nodes set a lower limit, see above), since one entry can take 38 s and three after each other fit into half the interval. With more the log says that a round can take longer.
   The stamps for what is left at the entries are made before anybody is asked, and their time comes off that half: about a tenth of a second of one processor for each entry.
   What the prober asks its own nodes before and after that (a page, a name, the mail once more, handing over the round) is not in this calculation. The interval begins when the round has ended.
 
@@ -95,12 +106,12 @@ What the log says:
 | Line | Meaning |
 |---|---|
 | `the rounds go to <node> now; <node>: <why>` | another own node is used from here on, or the same one again after a wait, and what is wrong with those before it (`it does not answer`; `its answer is cut (…)`; `it does not give the identity as which it is measured`; `its rules name another network than the one that this run is on`, which is that of the first own node that could be used; …). A node counts as up to date if it answers and its newest block is not older than 30 block times by its own clock |
-| `WARNING: no node of its own is up to date` | in each round until one is. The own nodes are syncing or not running, or the network stands still. The rounds wait; they have good results of `mesaj` only, and no failures |
+| `WARNING: no node of its own is up to date` | in each round until one is. The own nodes are syncing or not running, or the network stands still, or their `/status` is longer than 32 MB or takes more than ten seconds (it lists every balance). The rounds wait; they have good results of `mesaj` only, and no failures |
 | `WARNING: no node of --nodes gives a /status that can be used` | nothing was measured, and nothing is made up for later |
 | `WARNING: its own nodes do not name the same owner`, `… the same pages` | nothing of that kind is measured in this round. Now and then right after a change; look at the nodes if it stays |
 | `WARNING: none of its own nodes has the mail that was left there` | nobody is measured by `mail` in this round, but for entries that gave no `/status`. The own node was started anew, or does not keep mail |
 | `WARNING: of its own nodes only <node> has the mail, where it was left` | nobody fails `mail` in this round. The own nodes do not pass mail on to each other, or the other one has no room: look at both |
-| `WARNING: its own node <node>: it does not take …; it does not name …` | what the own node in use does not take or give in this round (the probe page, its pages, the probe mail, the names), each with the reason, and what is not asked for because of it. `full`: its store of mail has no room |
+| `WARNING: its own node <node>: it does not take …; it does not name …` | what the own node in use does not take or give in this round (its pages, the probe mail, the names, and in a line of its own the probe page or a page for the next round), each with the reason, and what is not asked for because of it. A page that is not named any more: it was replaced since the round before. `full`: its store of mail has no room |
 | `WARNING: <node> said a round ago that the next number in the chain is N, and <node> says M now` | one of the two is on another branch, or says something wrong |
 | `WARNING: the rules of <node> are others than those that are used` | an own node has another rules file: `proberRecordHeight` or `network` differs |
 | `WARNING: <node> says that block N takes records` (or `single results`)`, and its rules say something else` | it is not believed, and gets no rounds |
@@ -117,16 +128,16 @@ What the log says:
 | `WARNING: 100 rounds wait for the chain; the oldest is given up` | the network stands still, or the own node does not pass the records on |
 | `WARNING: <node> gives the identity …`, `… no identity (adres)` | all of it counts as failed for the identity that is kept, or it is not measured if it never gave one. If its operator made a new identity, see above |
 | `WARNING: cannot write <file>` | the state file, see above. The prober goes on and tries it again; after a restart it knows less |
-| `WARNING: no answer, and it is not known who they are: <node>, …`, `WARNING: no /status that can be used, and …` | in the first round and then every 20 rounds. These entries have not said who they are since the state file was made: the first ones say nothing, the others say something that is no `/status`. They get no results, not even failures. A score from before stands still, and with `proberRecordHeight` it goes after a week (see "Nodes that are no longer tested"). Look whether the address is right and a JJ node runs there |
+| `WARNING: no answer, and it is not known who they are: <node>, …`, `WARNING: no /status that can be used, and …`, `WARNING: a name that leads nowhere, and …` | in the first round and then every 20 rounds. These entries have not said who they are since the state file was made: the first ones say nothing, the others say something that is no `/status`. They get no results, not even failures. A score from before stands still, and with `proberRecordHeight` it goes after a week (see "Nodes that are no longer tested"). Look whether the address is right and a JJ node runs there |
 | `WARNING: its own node <node> does not do <kind> itself (<why>)` | nobody is measured by this kind in this round, see "The principle". If it stays, look at that node; for `mesaj` its store of envelopes can be full, and then it is probably the same at the others |
 | `WARNING: <kind> has not been measured for N rounds: scores of nodes that are up stand still` | from the 12th round in a row on, in each round until the kind is measured again. The other lines of the round say why |
 | `WARNING: nothing was measured in this round: nothing is written` | no record for this round. The other lines say why |
 | `WARNING: the prober itself could not look up the names of <node>, …` | the prober's computer had no place or no thread for it. Not measured in this round, and no word about these nodes |
-| `WARNING: no name of --nodes could be looked up in this round: <node>, …` | the computer has no name server that answers, or the names are gone. Not measured in this round |
+| `WARNING: the names of <node>, … led nowhere, and it is not known whether they are gone or cannot be looked up here` | not measured in this round, see "Entries that are given by a name". If it stays, look at the name server of this computer, then at the names |
 | `WARNING: the stamps cannot be made: this round is not made` | the program itself broke while it made them. Please report it |
 | `WARNING: the program itself broke while it asked <node>` | an error in the prober, not in the node. Please report it with the lines before it |
-| `not measured, because an answer was cut (…): <node> <kind>, …`, `not measured, because its store is full: …` | see "What counts as a failure". All kinds of an entry: already its `/status` |
-| `WARNING: <node> <kind> goes on being cut` (or `full`), `<node> <kind>: an answer that is cut or full counts as not measured again` | from the first line to the second one such an answer of this kind counts as failed |
+| `not measured, because an answer was cut (…): <node> <kind>, …`, `not measured, because its store is full: …`, `not measured, because its name leads nowhere: …` | see "What counts as a failure". All kinds of an entry: already its `/status` |
+| `WARNING: <node> <kind> goes on being cut` (or `full`, or `without a name that leads somewhere`), `<node> <kind>: an answer that is cut or full, or a name that is gone, counts as not measured again` | from the first line to the second one such an answer of this kind counts as failed |
 | `WARNING: N entries, and 64 are asked at once at most` | in the first round and then every 20 rounds, see above. A longer `--interval` or a shorter list |
 | `WARNING: none of its own nodes gives the file <hash>` | no `site` in this round. An own node names a page that it does not have, or its line is too slow for it (30 seconds) |
 | `WARNING: none of its own nodes has the mail any more` | an own node had it before the others were asked, and none has it after that. Nobody fails `mail` in this round |

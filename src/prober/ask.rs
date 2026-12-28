@@ -21,6 +21,25 @@ pub enum No {
     Cut,
     /// nobody was asked: the prober itself had no place or no thread to look the name up
     Here,
+    /// the system says for certain that there is no such name (`for_certain`)
+    NoName,
+    /// the name led nowhere, and whether there is one is not known: nobody answered in time, or the system does not tell the two apart
+    Unknown,
+}
+/// Does this system say whether there is no such name, or whether the lookup itself failed? Linux does: `getaddrinfo` gives EAI_NONAME or EAI_NODATA for an answer of the name
+/// server, and EAI_AGAIN if none came. Windows says "no such host" (11001) also when the computer has no network, and macOS does the same.
+pub const TELLS: bool = cfg!(target_os = "linux");
+/// Is this error the certain word that there is no such name, or no address at it?
+#[cfg(target_os = "linux")]
+fn for_certain(e: &std::io::Error) -> bool {
+    let said = e.to_string();
+    // the library gives the number of the error only as its text; -5 is EAI_NODATA
+    [libc::EAI_NONAME, -5].iter().any(|n| { let text = unsafe { std::ffi::CStr::from_ptr(libc::gai_strerror(*n)) }.to_string_lossy(); !text.is_empty() && said.ends_with(&*text) })
+}
+#[cfg(not(target_os = "linux"))]
+fn for_certain(_: &std::io::Error) -> bool { false }
+fn find(server: &str) -> Result<SocketAddr, No> {
+    match server.to_socket_addrs() { Ok(mut l) => l.next().ok_or(No::Unknown), Err(e) => Err(if for_certain(&e) { No::NoName } else { No::Unknown }) }
 }
 
 /// What is kept of an answer
@@ -165,16 +184,16 @@ pub static BREAKS: Mutex<Vec<(String, &'static str)>> = Mutex::new(Vec::new());
 /// The ends of a request: the answer has to begin within `first`, and be there within `all`, and has so many bytes at most
 #[derive(Clone, Copy)]
 pub struct Ends { pub first: Duration, pub all: Duration, pub most: usize }
-/// When the lookup of a name had its place, and where the name leads. None there: nowhere, or not within the time. None at all: no place or no thread was free, so nobody was asked
-type Looked = Option<(Instant, Option<SocketAddr>)>;
+/// When the lookup of a name had its place, and where the name leads, or why nowhere (`NoName`, `Unknown`). None: no place or no thread was free, so nobody was asked
+pub type Looked = Option<(Instant, Result<SocketAddr, No>)>;
 /// The requests of a round, also of several at once. A name is looked up once in it
-pub struct Asks { at: Mutex<HashMap<String, SocketAddr>>, /** the trials put another one here */ pub look: fn(&str, Duration) -> Looked }
-impl Default for Asks { fn default() -> Asks { Asks { at: Default::default(), look: look_up } } }
+pub struct Asks { at: Mutex<HashMap<String, SocketAddr>>, /** the trials put others here */ pub look: fn(&str, Duration) -> Looked, pub tells: bool }
+impl Default for Asks { fn default() -> Asks { Asks { at: Default::default(), look: look_up, tells: TELLS } } }
 /// Is this entry given by a name, and not by a number?
 pub fn by_name(url: &str) -> bool { url.strip_prefix("http://").is_some_and(|s| s.trim_end_matches('/').parse::<SocketAddr>().is_err()) }
 impl Asks {
-    /// Did the name of this entry lead somewhere in this round?
-    pub fn leads(&self, url: &str) -> bool { self.at.lock().unwrap().contains_key(url) }
+    /// Did the name of this entry lead to a public address in this round? One of this computer or of its own network can come from a file, without any name server
+    pub fn leads_out(&self, url: &str) -> bool { by_name(url) && self.at.lock().unwrap().get(url).is_some_and(|a| !crate::node::private_address(&a.ip())) }
     /// Where the names led in the round before is forgotten
     pub fn anew(&self) { self.at.lock().unwrap().clear(); }
     /// a GET, or a POST with a body; the answer's status and the JSON that follows go to `read`
@@ -188,7 +207,7 @@ impl Asks {
         let server = url.strip_prefix("http://").ok_or(No::Bad)?.trim_end_matches('/');
         let known = self.at.lock().unwrap().get(url).copied();
         // the time of the request begins when somebody looks the name up: that places are rare is no matter of this entry
-        let (begin, at) = match known { Some(a) => (Instant::now(), a), None => { let (begin, at) = (self.look)(server, ends.first).ok_or(No::Here)?; (begin, at.ok_or(No::Silent)?) } };
+        let (begin, at) = match known { Some(a) => (Instant::now(), a), None => { let (begin, at) = (self.look)(server, ends.first).ok_or(No::Here)?; (begin, at?) } };
         self.at.lock().unwrap().insert(url.into(), at);
         let time = ends.first.saturating_sub(begin.elapsed()).max(Duration::from_millis(1));
         let mut b = TcpStream::connect_timeout(&at, time).map_err(|_| No::Silent)?;
@@ -249,10 +268,10 @@ impl Drop for Look { fn drop(&mut self) { self.0.fetch_sub(1, Ordering::SeqCst);
 /// Where a name leads. The system asks for it as long as it likes, so somebody else waits for that. It waits for a place no longer than `time`, and has as long again once it has one
 fn look_up(server: &str, time: Duration) -> Looked {
     static UNDER_WAY: AtomicUsize = AtomicUsize::new(0);
-    if let Ok(a) = server.parse() { return Some((Instant::now(), Some(a))); }
-    look_up_by(&UNDER_WAY, server, time, |s| s.to_socket_addrs().ok().and_then(|mut l| l.next()), |work| std::thread::Builder::new().spawn(work).map(drop))
+    if let Ok(a) = server.parse() { return Some((Instant::now(), Ok(a))); }
+    look_up_by(&UNDER_WAY, server, time, find, |work| std::thread::Builder::new().spawn(work).map(drop))
 }
-fn look_up_by(under_way: &'static AtomicUsize, server: &str, time: Duration, find: impl FnOnce(&str) -> Option<SocketAddr> + Send + 'static, start: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>) -> Looked {
+fn look_up_by(under_way: &'static AtomicUsize, server: &str, time: Duration, find: impl FnOnce(&str) -> Result<SocketAddr, No> + Send + 'static, start: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>) -> Looked {
     let end = Instant::now() + time;
     while under_way.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < LOOKS).then_some(n + 1)).is_err() {
         if Instant::now() >= end { return None; }
@@ -262,7 +281,7 @@ fn look_up_by(under_way: &'static AtomicUsize, server: &str, time: Duration, fin
     let (say, hear) = std::sync::mpsc::channel();
     let server = server.to_string();
     start(Box::new(move || { let a = find(&server); drop(place); let _ = say.send(a); })).ok()?;
-    Some((begin, hear.recv_timeout(time).ok().flatten()))
+    Some((begin, hear.recv_timeout(time).unwrap_or(Err(No::Unknown))))
 }
 
 #[cfg(test)]
@@ -323,17 +342,17 @@ mod tests {
         static UNDER_WAY: AtomicUsize = AtomicUsize::new(0);
         static STARTED: AtomicUsize = AtomicUsize::new(0);
         static GO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        let hang = |_: &str| { STARTED.fetch_add(1, Ordering::SeqCst); while !GO.load(Ordering::SeqCst) { std::thread::sleep(Duration::from_millis(5)); } None };
+        let hang = |_: &str| { STARTED.fetch_add(1, Ordering::SeqCst); while !GO.load(Ordering::SeqCst) { std::thread::sleep(Duration::from_millis(5)); } Err(No::NoName) };
         let ms = Duration::from_millis;
-        for i in 0..LOOKS + 5 { assert_eq!(look_up_by(&UNDER_WAY, "x:1", ms(20), hang, thread).map(|x| x.1), if i < LOOKS { Some(None) } else { None }, "{i}"); }
+        for i in 0..LOOKS + 5 { assert_eq!(look_up_by(&UNDER_WAY, "x:1", ms(20), hang, thread).map(|x| x.1), if i < LOOKS { Some(Err(No::Unknown)) } else { None }, "{i}"); }
         assert_eq!(UNDER_WAY.load(Ordering::SeqCst), LOOKS);
         std::thread::scope(|s| {
             let begin = Instant::now();
-            let next = s.spawn(|| look_up_by(&UNDER_WAY, "x:1", Duration::from_secs(60), |_| "127.0.0.1:7".parse().ok(), thread));
+            let next = s.spawn(|| look_up_by(&UNDER_WAY, "x:1", Duration::from_secs(60), |_| Ok("127.0.0.1:7".parse().unwrap()), thread));
             std::thread::sleep(ms(100));
             GO.store(true, Ordering::SeqCst);
             let (at, to) = next.join().unwrap().expect("it gets the first place that is free");
-            assert!(to == "127.0.0.1:7".parse().ok() && at - begin >= ms(100), "{:?}", at - begin);
+            assert!(to == Ok("127.0.0.1:7".parse().unwrap()) && at - begin >= ms(100), "{:?}", at - begin);
         });
         let begin = Instant::now();
         while UNDER_WAY.load(Ordering::SeqCst) > 0 { assert!(begin.elapsed().as_secs() < 60, "the places are given back"); std::thread::sleep(ms(5)); }
@@ -369,14 +388,32 @@ mod tests {
         let first = |x: &'static str| Asks::default().first(&node(x, "", 0), "/x", ends(5, 5), "adres");
         assert_eq!([first("HTTP/1.1 200 OK\r\n\r\n{\"ad\":1}"), first("HTTP/1.1 200 OK\r\n\r\n{\"adres\":[1]}"), first("HTTP/1.1 200 OK\r\n\r\n[1]"), first("HTTP/1.1 503 x\r\n\r\n{\"adres\":1}")], [Ok(Value::Null), Ok(json!([])), Err(No::Bad), Err(No::Bad)]);
         // a name is looked up within the time too
-        assert_eq!(look_up("a-name.invalid:1", Duration::ZERO).and_then(|x| x.1), None);
-        assert!(look_up("localhost:1", s(30)).and_then(|x| x.1).is_some_and(|a| a.port() == 1));
+        assert_eq!(look_up("a-name.invalid:1", Duration::ZERO).map(|x| x.1), Some(Err(No::Unknown)));
+        assert!(look_up("localhost:1", s(30)).is_some_and(|x| x.1.is_ok_and(|a| a.port() == 1)));
         assert_eq!(["http://a.example:1", "http://a.example:1/", "http://127.0.0.1:1/", "http://[::1]:1", "a.example:1"].map(by_name), [true, true, false, false, false]);
         // nobody was asked, and it waited long for its place: the first says nothing about the node, and the second takes none of its time
         let url = node("HTTP/1.1 200 OK\r\n\r\n1", "", 0);
         let mut a = Asks { look: |_, _| None, ..Default::default() };
-        assert_eq!((a.get(&url, "/x", ends(5, 5), &Keep::One(9)), a.leads(&url)), (Err(No::Here), false));
-        a.look = |s, time| { std::thread::sleep(time * 2); Some((Instant::now(), s.parse().ok())) };
-        assert_eq!((a.get(&url, "/x", ends(1, 1), &Keep::One(9)), a.leads(&url)), (Ok(json!(1)), true));
+        assert_eq!(a.get(&url, "/x", ends(5, 5), &Keep::One(9)), Err(No::Here));
+        a.look = |s, time| { std::thread::sleep(time * 2); Some((Instant::now(), Ok(s.parse().unwrap()))) };
+        assert_eq!(a.get(&url, "/x", ends(1, 1), &Keep::One(9)), Ok(json!(1)));
+        // only a name that led to a public address shows that names can be looked up
+        for (url, at, out) in [("http://a.example:1", "93.184.216.34:1", true), ("http://b.example:1", "10.0.0.7:1", false), ("http://localhost:1", "127.0.0.1:1", false), ("http://93.184.216.34:1", "93.184.216.34:1", false)] {
+            a.at.lock().unwrap().insert(url.into(), at.parse().unwrap());
+            assert_eq!(a.leads_out(url), out, "{url}");
+        }
+        assert!(!a.leads_out("http://c.example:1"));
+    }
+    /// What the system says of a name that is none. The error of a lookup that got no answer is another one, where the system tells
+    #[test]
+    fn what_is_certain_about_a_name() {
+        #[cfg(target_os = "linux")]
+        for (n, sure) in [(libc::EAI_NONAME, true), (-5, true), (libc::EAI_AGAIN, false), (libc::EAI_FAIL, false), (libc::EAI_SYSTEM, false)] {
+            let text = unsafe { std::ffi::CStr::from_ptr(libc::gai_strerror(n)) }.to_string_lossy();
+            assert_eq!(for_certain(&std::io::Error::other(format!("failed to lookup address information: {text}"))), sure, "{n} {text}");
+        }
+        // a name server that answers says it for certain on Linux only; a computer without one gives no certain word anywhere
+        let said = find("a-name.invalid:1");
+        assert!(if TELLS { matches!(said, Err(No::NoName | No::Unknown)) } else { said == Err(No::Unknown) }, "{said:?}");
     }
 }

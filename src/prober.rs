@@ -119,18 +119,19 @@ const LOOK: f64 = 5.0;
 
 /// Why a node is not up to date
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Late { NoAnswer, NoUse, NoLook, Cut, NoBlock, NoTime, Untimed, Below, OtherIdentity, OtherNetwork, Old(i64) }
+enum Late { NoAnswer, NoUse, NoLook, NoName, NameUnknown, Broke, Cut, NoBlock, NoTime, Untimed, Below, OtherIdentity, OtherNetwork, Old(i64) }
 impl std::fmt::Display for Late {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Late::NoAnswer => write!(f, "it does not answer"), Late::NoUse => write!(f, "it gives no answer that can be used"), Late::NoLook => write!(f, "the prober itself could not look up its name"), Late::Cut => write!(f, "its answer is cut (too long, too slow, or too many open brackets or digits)"), Late::NoBlock => write!(f, "it has no block yet"), Late::NoTime => write!(f, "it does not say how old its newest block is"),
+            Late::NoAnswer => write!(f, "it does not answer"), Late::NoUse => write!(f, "it gives no answer that can be used"), Late::NoLook => write!(f, "the prober itself could not look up its name"), Late::NoName => write!(f, "there is no such name"), Late::NameUnknown => write!(f, "its name led nowhere"),
+            Late::Broke => write!(f, "the program itself broke while it asked it"), Late::Cut => write!(f, "its answer is cut (too long, too slow, or too many open brackets or digits)"), Late::NoBlock => write!(f, "it has no block yet"), Late::NoTime => write!(f, "it does not say how old its newest block is"),
             Late::Untimed => write!(f, "it is below the height from which blocks have a time"), Late::Below => write!(f, "its height or the next number at it is below what was seen before"),
             Late::OtherIdentity => write!(f, "it does not give the identity as which it is measured"), Late::OtherNetwork => write!(f, "its rules name another network than the one that this run is on"),
             Late::Old(m) => write!(f, "its newest block is {} minutes old", m),
         }
     }
 }
-impl From<No> for Late { fn from(e: No) -> Late { match e { No::Silent => Late::NoAnswer, No::Bad => Late::NoUse, No::Cut => Late::Cut, No::Here => Late::NoLook } } }
+impl From<No> for Late { fn from(e: No) -> Late { match e { No::Silent => Late::NoAnswer, No::Bad => Late::NoUse, No::Cut => Late::Cut, No::Here => Late::NoLook, No::NoName => Late::NoName, No::Unknown => Late::NameUnknown } } }
 /// Is a node up to date by its own word (`/status`)? Its newest block is not older than `OLD` block times by its own clock. No answer is no yes, and neither is one
 /// that leaves out the time of the block, on a network whose blocks carry one
 fn up_to_date(status: Option<&Value>) -> Result<(), Late> {
@@ -143,13 +144,19 @@ fn up_to_date(status: Option<&Value>) -> Result<(), Late> {
     let age = now.saturating_sub(tip);
     if age as f64 > OLD * d["kural"]["blockTime"].as_f64().filter(|x| *x > 0.0).unwrap_or(crate::chain::BLOCK_TIME) { Err(Late::Old(age / 60_000)) } else { Ok(()) }
 }
-/// What an entry did with one question. `Cut` and `Full` (its store has no room) say nothing for or against it, as long as they stay rare
+/// What an entry did with one question. `Cut`, `Full` (its store has no room) and `NoName` (its name is gone) say nothing for or against it, as long as they stay rare
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Did { Yes, No, Cut, Full }
-impl Did { fn of(yes: bool) -> Did { if yes { Did::Yes } else { Did::No } } }
-/// A failure is what a node said, or that it said nothing. `Here` comes for no question but the first one, about its identity: after that the address is known
-impl From<No> for Did { fn from(e: No) -> Did { if matches!(e, No::Cut | No::Here) { Did::Cut } else { Did::No } } }
-/// For each entry and kind there is a number: an answer that is cut or `full` adds `CUT`, a good one takes one off. One that would bring it above `CUTS` is a failure instead
+enum Did { Yes, No, Cut, Full, NoName }
+impl Did {
+    fn of(yes: bool) -> Did { if yes { Did::Yes } else { Did::No } }
+    /// the log's word for what goes on, and why something was not measured
+    fn words(self) -> (&'static str, &'static str) {
+        match self { Did::Full => ("full", "its store is full"), Did::NoName => ("without a name that leads somewhere", "its name leads nowhere"), _ => ("cut", "an answer was cut (too long, too slow, or too many open brackets or digits)") }
+    }
+}
+/// A failure is what a node said, or that it said nothing. What is about names comes for no question but the first one, about its identity: after that the address is known
+impl From<No> for Did { fn from(e: No) -> Did { match e { No::Bad | No::Silent => Did::No, No::Cut | No::Here => Did::Cut, No::NoName | No::Unknown => Did::NoName } } }
+/// For each entry and kind there is a number: an answer that is cut or `full`, or a name that is gone, adds `CUT`, a good one takes one off. One that would bring it above `CUTS` is a failure instead
 const CUT: u32 = 8;
 const CUTS: u32 = 24;
 /// from so many rounds in a row on in which a kind was not measured there is a louder line
@@ -205,6 +212,8 @@ struct Prober {
     unmeasured: [u32; 4],
     pages: HashMap<String, Vec<u8>>, page_order: VecDeque<String>,   // file hash -> content (verified), at most 12
     mail_secret: StaticSecret, mail_public: String, mail_queue: VecDeque<Pending>,
+    /// the page to ask for in the next round, from those that the own node in use named in this one: so it had a round's time to reach the others
+    drawn: Option<String>,
     seq: Option<i64>, kind: i64, last_page: i64,
     /// rounds on their way into the chain, the network's name, and whether the next block takes records (only with `proberRecordHeight`)
     outbox: Outbox, network: Option<String>,
@@ -232,7 +241,7 @@ struct Prober {
 impl Prober {
     fn new(k: Account, nodes: Vec<String>, own: usize, mail_wait: i64) -> Prober {
         let (mail_secret, mail_public) = derive_mailbox(&random32(), 0);            // new on every start, only for probe mails
-        Prober { k, nodes, mail_wait, asks: Asks::default(), workers: 1, interval: Duration::from_secs(300), said_long: -1_000_000_000, said_unknown: -1_000_000_000, said_unwritten: None, cuts: HashMap::new(), unmeasured: [0; 4], pages: HashMap::new(), page_order: VecDeque::new(), mail_secret, mail_public, mail_queue: VecDeque::new(), seq: None, kind: 0, last_page: -1_000_000_000, outbox: Outbox::default(), network: None, fixed: false,
+        Prober { k, nodes, mail_wait, asks: Asks::default(), workers: 1, interval: Duration::from_secs(300), said_long: -1_000_000_000, said_unknown: -1_000_000_000, said_unwritten: None, cuts: HashMap::new(), unmeasured: [0; 4], pages: HashMap::new(), page_order: VecDeque::new(), drawn: None, mail_secret, mail_public, mail_queue: VecDeque::new(), seq: None, kind: 0, last_page: -1_000_000_000, outbox: Outbox::default(), network: None, fixed: false,
             own: own.max(1), fit: HashSet::new(), uses: None, rules: None, rules_of: HashMap::new(), said_late: None, compared: None, numbers: Vec::new(), kept: BTreeMap::new(), file: None, written: String::new(), taken: None, lines: Vec::new(), #[cfg(test)] heard: Vec::new() }
     }
     /// Reads what an earlier run has left there, and keeps it there from now on. With a file that cannot be read nothing begins: what it knew would be lost without a word
@@ -358,26 +367,39 @@ impl Prober {
         let new_mail = to_leave.remove(0);
         let [about, there, back, proof, letter, owner] = ends_of();
         let (mut states, mut none): (HashMap<String, Value>, HashMap<String, No>) = Default::default();
-        // of one that is only measured the identity is needed and nothing else: it comes before the lists, so their length does not matter
-        let said = { let asks = &self.asks; side_by_side(nodes.len(), self.workers, |i| if i < own { asks.get(&nodes[i], "/status", about, &STATUS) } else { asks.first(&nodes[i], "/status", Ends { most: ABOUT, ..about }, "adres").map(|a| json!({ "adres": a })) }) };
+        // of one that is only measured the identity is needed and nothing else: it comes before the lists, so their length does not matter. An own node whose whole answer cannot be used
+        // is not up to date; as an entry it is measured by the same question as all others
+        let said = { let asks = &self.asks; side_by_side(nodes.len(), self.workers, |i| {
+            let whole = if i < own { asks.get(&nodes[i], "/status", about, &STATUS) } else { Err(No::Cut) };
+            let late = whole.as_ref().err().copied();
+            let is = match whole { Err(No::Cut | No::Bad) => asks.first(&nodes[i], "/status", Ends { most: ABOUT, ..about }, "adres").map(|a| json!({ "adres": a })), x => x };
+            (is, late)
+        }) };
         // where the program itself broke, nothing is known of the entry
         let mut broke: HashSet<String> = HashSet::new();
-        for (url, d) in nodes.iter().zip(said) { let Some(d) = d else { broke.insert(url.clone()); continue }; match d { Ok(d) => { states.insert(url.clone(), d); } Err(e) => { none.insert(url.clone(), e); } } }
+        // of the own nodes: why the whole answer is none
+        let mut no_whole: HashMap<String, Late> = HashMap::new();
+        for (url, d) in nodes.iter().zip(said) {
+            let Some((d, late)) = d else { broke.insert(url.clone()); no_whole.insert(url.clone(), Late::Broke); continue };
+            if let Some(e) = late { no_whole.insert(url.clone(), e.into()); }
+            match d { Ok(d) => { states.insert(url.clone(), d); } Err(e) => { none.insert(url.clone(), e); } }
+        }
         let list = |of: &dyn Fn(&String) -> bool| nodes.iter().filter(|u| of(u)).map(|u| u.as_str()).collect::<Vec<_>>().join(", ");
-        // what the prober itself could not do says nothing of an entry: no place or no thread to look its name up, or no name led anywhere, so it is not seen that one can
+        // what the prober itself could not do says nothing of an entry: no place or no thread to look its name up, or nobody answered the lookup. Where the system does not tell that from
+        // a name that is gone, another entry by name that is only measured has to have led to a public address: own nodes and names of the own network can be known without a name server
         let not_looked = list(&|u| none.get(u) == Some(&No::Here));
         if !not_looked.is_empty() { self.lines.push(format!("WARNING: the prober itself could not look up the names of {}: not measured in this round", not_looked)); }
-        let named = |u: &String| ask::by_name(u) && !broke.contains(u);
-        let no_names = nodes.iter().any(|u| named(u) && none.get(u) != Some(&No::Here)) && !nodes.iter().any(|u| ask::by_name(u) && self.asks.leads(u));
-        if no_names { self.lines.push(format!("WARNING: no name of --nodes could be looked up in this round: {} not measured", list(&|u| named(u) && none.get(u) != Some(&No::Here)))); }
-        let unseen: HashSet<String> = nodes.iter().filter(|u| none.get(*u) == Some(&No::Here) || no_names && named(u)).cloned().collect();
+        let gone_or_not = !self.asks.tells && nodes[own.min(nodes.len())..].iter().any(|u| self.asks.leads_out(u));
+        let not_known = list(&|u| none.get(u) == Some(&No::Unknown) && !gone_or_not);
+        if !not_known.is_empty() { self.lines.push(format!("WARNING: the names of {} led nowhere, and it is not known whether they are gone or cannot be looked up here: not measured in this round", not_known)); }
+        let unseen: HashSet<String> = nodes.iter().filter(|u| matches!(none.get(*u), Some(No::Here | No::Unknown)) && !(gone_or_not && none.get(*u) == Some(&No::Unknown))).cloned().collect();
         if states.is_empty() {
             if !broke.is_empty() { self.lines.push(format!("WARNING: the program itself broke while it asked {}: not measured in this round", list(&|u| broke.contains(u)))); }
             self.lines.push("WARNING: no node of --nodes gives a /status that can be used: this round is not made".into());
             return self.say();
         }
         // What the others are measured by (the pages, the owner of a name) comes from own nodes that are up to date, and from nobody else
-        let looks: Vec<(String, Result<(), Late>)> = self.own().to_vec().into_iter().map(|u| { let is = self.usable(&u, states.get(&u).ok_or(none.get(&u).map_or(Late::NoAnswer, |e| (*e).into()))); (u, is) }).collect();
+        let looks: Vec<(String, Result<(), Late>)> = self.own().to_vec().into_iter().map(|u| { let is = self.usable(&u, match no_whole.get(&u) { Some(l) => Err(*l), None => states.get(&u).ok_or(Late::NoAnswer) }); (u, is) }).collect();
         let ready: Vec<String> = looks.iter().filter(|x| x.1.is_ok()).map(|x| x.0.clone()).collect();
         let late: Vec<(String, Late)> = looks.iter().take_while(|x| x.1.is_err()).filter_map(|x| Some((x.0.clone(), x.1.err()?))).collect();
         self.fit = ready.iter().cloned().collect();
@@ -405,12 +427,12 @@ impl Prober {
             if let Some(a) = is { known.insert(url, a); }
         }
         let unknown = |e: No| list(&|u| !known.contains_key(u) && !unseen.contains(u) && none.get(u) == Some(&e));
-        let (silent, no_use) = (unknown(No::Silent), unknown(No::Bad));
-        if !(silent.is_empty() && no_use.is_empty()) && self.kind - self.said_unknown >= 20 {
+        let (silent, no_use, no_name) = (unknown(No::Silent), unknown(No::Bad), [unknown(No::NoName), unknown(No::Unknown)].into_iter().filter(|l| !l.is_empty()).collect::<Vec<_>>().join(", "));
+        if !(silent.is_empty() && no_use.is_empty() && no_name.is_empty()) && self.kind - self.said_unknown >= 20 {
             self.said_unknown = self.kind;
             // with records the scores of a node without results are deleted (docs/PROBERS.md, "Nodes that are no longer tested")
             let score = if record_height(&rules) != 0 { "is deleted after some time without results" } else { "stands still" };
-            for (what, l) in [("no answer", silent), ("no /status that can be used", no_use)] { if !l.is_empty() { self.lines.push(format!("WARNING: {}, and it is not known who they are: {}. They are not measured, and a score that they have {}", what, l, score)); } }
+            for (what, l) in [("no answer", silent), ("no /status that can be used", no_use), ("a name that leads nowhere", no_name)] { if !l.is_empty() { self.lines.push(format!("WARNING: {}, and it is not known who they are: {}. They are not measured, and a score that they have {}", what, l, score)); } }
         }
         self.keep_state();
         let mut result: Vec<Outcome> = Vec::new();
@@ -418,28 +440,14 @@ impl Prober {
         let mut misses: Vec<String> = Vec::new();
         let why = |e: No| Late::from(e).to_string();
         let taken = |r: Result<(u16, Value), No>| match r { Ok((_, v)) if v["tamam"] == true => None, Ok((_, v)) => Some(format!("it says no: {}", v["hata"].as_str().map_or("without a reason".into(), |w| w.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect::<String>()))), Err(e) => Some(why(e)) };
-        // ---- site: refresh the probe page now and then; pick a page from the network; ask every node for its salted hash
-        if self.kind - self.last_page >= 30 {
-            let inner = probe_page();
-            let manifest = site_manifest(&self.k, &[("index.html".to_string(), inner.clone())], now_());
-            if let Some(u) = ready.first() {
-                match taken(self.asks.post(u, "/site", &json!({ "beyan": manifest, "icerik": base64_encode(&inner) }), short(5000), &DONE)) {
-                    None => self.last_page = self.kind,
-                    Some(w) => misses.push(format!("it does not take the probe page ({}), so a page is asked for only if it names another one", w)),
-                }
-            }
-        }
+        // ---- site: the page that was drawn a round ago, if the own nodes still name it; every node is asked for its salted hash
         let mut page = None;
-        // a random file of a random site that the first own node names
-        let mut one = OneOf::new();
-        if let Some(u) = ready.first() {
-            let mut take = |s: Value| { if let Some(l) = s["ozetler"].as_array().filter(|l| !l.is_empty()) { one.comes(|| l[random_order(l.len())].as_str().unwrap_or("").to_string()); } false };
-            if let Err(e) = self.asks.each(u, "/sites", long(3000), &SITE, &mut take) { one.is = None; misses.push(format!("it does not name its pages (/sites: {}), so no page is asked for", why(e))); }
-            else if one.is.is_none() { misses.push("it has no page, so none is asked for".into()); }
-        }
-        if let Some(hash_) = one.is.filter(|o| !o.is_empty()) {
-            let has = |u: &String| self.asks.each(u, "/sites", long(3000), &SITE, |s| s["ozetler"].as_array().map_or(false, |o| o.iter().any(|x| *x == hash_.as_str()))) == Ok(true);
-            if !ready[1..].iter().all(has) {
+        if let (Some(u), Some(hash_)) = (ready.first(), self.drawn.take()) {
+            let names = |u: &String| self.asks.each(u, "/sites", long(3000), &SITE, |s| s["ozetler"].as_array().map_or(false, |o| o.iter().any(|x| *x == hash_.as_str())));
+            let first = names(u);
+            if let Err(e) = first { misses.push(format!("it does not name its pages (/sites: {}), so no page is asked for", why(e))); }
+            else if first == Ok(false) { misses.push("it does not name the page any more that was drawn a round ago, so none is asked for".into()); }
+            else if !ready[1..].iter().all(|u| names(u) == Ok(true)) {
                 self.lines.push("WARNING: its own nodes do not name the same pages: no page is asked for in this round".into());
             } else {
                 // the own nodes name the page, and they give it: no other one spends its time on that
@@ -506,7 +514,7 @@ impl Prober {
         let showed: Vec<Option<[Option<Did>; 4]>> = side_by_side(nodes.len(), self.workers, |i| {
             let url = nodes[i].as_str();
             if broke.contains(url) || unseen.contains(url) { return [None; 4]; }
-            if !states.contains_key(url) { return asked.map(|a| a.then_some(if none.get(url) == Some(&No::Cut) { Did::Cut } else { Did::No })); }
+            if !states.contains_key(url) { return asked.map(|a| a.then_some(none.get(url).map_or(Did::No, |e| (*e).into()))); }
             let of_page = |(inner, hash_): &(&Vec<u8>, String)| {
                 let salt = random_hex(16);
                 let expected = site_proof(inner, &salt);
@@ -534,7 +542,7 @@ impl Prober {
                 self.lines.push(if others.is_empty() { format!("WARNING: of its own nodes only {} has the mail, where it was left: nobody fails for it in this round", left_at.unwrap_or("")) } else { "WARNING: none of its own nodes has the mail any more that was left there: nobody fails for it in this round".into() });
             }
         }
-        let (mut cuts, mut full): (Vec<String>, Vec<String>) = Default::default();
+        let mut left_out: Vec<(Did, String)> = Vec::new();
         for (w, work) in ["mesaj", "site", "mail", "isim"].into_iter().enumerate() {
             let of_own = used.and_then(|u| nodes.iter().position(|x| x == u)).and_then(|i| showed[i][w]);
             // `passed`: a failure can be written, and the number of the cuts moves; `counts`: a good answer is written
@@ -551,30 +559,49 @@ impl Prober {
             for (url, did) in nodes.iter().zip(&showed).filter_map(|(u, s)| Some((u, s[w]?))) {
                 let by_status = !states.contains_key(url);
                 if !counts && !by_status { continue; }
-                let shown = if by_status { used.is_some() } else { passed };
+                // a debt is one of the kind, so it moves only when the own node passed the kind
+                let shown = if by_status && did == Did::No { used.is_some() } else { passed };
                 // it has not said yet who it is
-                let Some(address) = known.get(url) else { if none.get(url) == Some(&No::Cut) { cuts.push(format!("{} {}", url, work)); } continue };
+                let Some(address) = known.get(url) else { if did == Did::Cut { left_out.push((did, format!("{} {}", url, work))); } continue };
                 let (number, said) = self.cuts.entry((url.clone(), work)).or_default();
                 let success = match did {
                     Did::Yes => {
                         if shown { *number = number.saturating_sub(1); }
                         // the next cut would be none again
-                        if *said && *number + CUT <= CUTS { *said = false; self.lines.push(format!("{} {}: an answer that is cut or full counts as not measured again", url, work)); }
+                        if *said && *number + CUT <= CUTS { *said = false; self.lines.push(format!("{} {}: an answer that is cut or full, or a name that is gone, counts as not measured again", url, work)); }
                         Some(true)
                     }
                     Did::No => { if !shown { continue; } Some(false) }
-                    Did::Cut | Did::Full if !shown => None,
-                    Did::Cut | Did::Full if *number + CUT <= CUTS => { *number += CUT; None }
-                    Did::Cut | Did::Full => {
-                        if !std::mem::replace(said, true) { self.lines.push(format!("WARNING: {} {} goes on being {}: from now on that counts as failed", url, work, if did == Did::Full { "full" } else { "cut" })); }
+                    _ if !shown => None,
+                    _ if *number + CUT <= CUTS => { *number += CUT; None }
+                    _ => {
+                        if !std::mem::replace(said, true) { self.lines.push(format!("WARNING: {} {} goes on being {}: from now on that counts as failed", url, work, did.words().0)); }
                         Some(false)
                     }
                 };
-                match success { Some(success) => result.push(Outcome { url: url.clone(), address: address.clone(), work, success }), None => if did == Did::Full { &mut full } else { &mut cuts }.push(format!("{} {}", url, work)) }
+                match success { Some(success) => result.push(Outcome { url: url.clone(), address: address.clone(), work, success }), None => left_out.push((did, format!("{} {}", url, work))) }
             }
         }
-        if !cuts.is_empty() { self.lines.push(format!("not measured, because an answer was cut (too long, too slow, or too many open brackets or digits): {}", cuts.join(", "))); }
-        if !full.is_empty() { self.lines.push(format!("not measured, because its store is full: {}", full.join(", "))); }
+        for what in [Did::Cut, Did::Full, Did::NoName] {
+            let l: Vec<&str> = left_out.iter().filter(|x| x.0 == what).map(|x| x.1.as_str()).collect();
+            if !l.is_empty() { self.lines.push(format!("not measured, because {}: {}", what.words().1, l.join(", "))); }
+        }
+        // ---- now that everybody was asked: refresh the probe page now and then, and draw the page for the next round, a random file of a random site that the own node names
+        if let Some(u) = ready.first() {
+            if self.kind - self.last_page >= 30 {
+                let inner = probe_page();
+                let manifest = site_manifest(&self.k, &[("index.html".to_string(), inner.clone())], now_());
+                match taken(self.asks.post(u, "/site", &json!({ "beyan": manifest, "icerik": base64_encode(&inner) }), short(5000), &DONE)) {
+                    None => self.last_page = self.kind,
+                    Some(w) => self.lines.push(format!("WARNING: its own node {}: it does not take the probe page ({}), so in the next round a page is asked for only if it names another one", u, w)),
+                }
+            }
+            let mut one = OneOf::new();
+            let mut take = |s: Value| { if let Some(l) = s["ozetler"].as_array().filter(|l| !l.is_empty()) { one.comes(|| l[random_order(l.len())].as_str().unwrap_or("").to_string()); } false };
+            let read = self.asks.each(u, "/sites", long(3000), &SITE, &mut take);
+            self.drawn = one.is.filter(|o| read.is_ok() && !o.is_empty());
+            if self.drawn.is_none() { self.lines.push(format!("WARNING: its own node {}: {}, so in the next round no page is asked for", u, read.map_or_else(|e| format!("it does not name its pages (/sites: {})", why(e)), |_| "it has no page".into()))); }
+        }
         // ---- write the results to the chain
         self.report(&result);
         if result.is_empty() { self.lines.push("WARNING: nothing was measured in this round: nothing is written".into()); }
@@ -604,10 +631,10 @@ impl Prober {
         self.say();
     }
     /// the round in the prober's own log
-    fn report(&self, result: &[Outcome]) {
+    fn report(&mut self, result: &[Outcome]) {
         let remaining: Vec<String> = result.iter().filter(|s| !s.success).map(|s| format!("{} {}", s.url.trim_start_matches("http://"), s.work)).collect();
-        if !remaining.is_empty() { println!("{} prober FAILED: {}", clock(), remaining.join(", ")); }
-        else if self.kind % 20 == 0 && !result.is_empty() { println!("{} prober {} probes ok ({} nodes)", clock(), result.len(), self.nodes.len()); }
+        if !remaining.is_empty() { self.lines.push(format!("FAILED: {}", remaining.join(", "))); }
+        else if self.kind % 20 == 0 && !result.is_empty() { self.lines.push(format!("{} probes ok ({} nodes)", result.len(), self.nodes.len())); }
     }
     fn view(&self, u: &str) -> Result<View, No> { self.asks.get(u, &format!("/probe-list/{}", self.k.address), Ends { most: VIEW_MOST, ..short(3000) }, &VIEW).and_then(|v| View::from_json(&v).ok_or(No::Bad)) }
     /// The node that gets what waits, and what it says: the first own one that is up to date. One that is still syncing names old numbers, takes a record with one,
@@ -830,9 +857,14 @@ mod tests {
         /// the txs since the last time
         fn got(&self) -> Vec<Value> { std::mem::take(&mut self.said.lock().unwrap().txs) }
     }
-    fn prober(l: &[&Stub], own: usize) -> Prober { Prober::new(account_from_seed([1; 32]), l.iter().map(|s| s.url.clone()).collect(), own, 4) }
-    /// what it said, but for the lines about new entries
-    fn heard(d: &mut Prober) -> Vec<String> { std::mem::take(&mut d.heard).into_iter().filter(|l| !l.contains(" is measured as ")).collect() }
+    /// as if a round had gone before, in which the page of the first one was drawn
+    fn prober(l: &[&Stub], own: usize) -> Prober {
+        let mut d = Prober::new(account_from_seed([1; 32]), l.iter().map(|s| s.url.clone()).collect(), own, 4);
+        d.drawn = Some(file_hash(l[0].said.lock().unwrap().page.as_bytes()));
+        d
+    }
+    /// what it said, but for the lines about new entries and about the results
+    fn heard(d: &mut Prober) -> Vec<String> { std::mem::take(&mut d.heard).into_iter().filter(|l| !l.contains(" is measured as ") && !l.starts_with("FAILED: ") && !l.contains(" probes ok (")).collect() }
     /// What the program holds in memory, counted for each thread by itself: the small servers of the trials run in others
     struct Counting;
     thread_local! { static HELD: std::cell::Cell<(isize, isize)> = const { std::cell::Cell::new((0, 0)) }; }
@@ -1006,7 +1038,8 @@ mod tests {
         assert!(l.len() == 2 && l[1].contains("this round is not written") && a.got().is_empty() && b.got().is_empty(), "{l:?}");
         a.is(|s| s.age = Some(0));
         next_round(&mut d);
-        assert!(a.got().len() >= 6 && b.got().is_empty());
+        // `mesaj` and `isim` of both; no page was drawn in the round before
+        assert!(a.got().len() == 4 && b.got().is_empty());
         for x in [&a, &b] { x.is(|s| s.off = true); }
         let l = next_round(&mut d);
         assert!(l.len() == 1 && l[0].contains("no node of --nodes gives a /status that can be used"), "{l:?}");
@@ -1325,14 +1358,15 @@ mod tests {
         assert_eq!(round(&cut).0, [None; 3]);
         assert_eq!(round(&good).0, [None; 3], "what the own node in use does not do, nobody is measured by");
         own.is(|s| s.fails = false);
-        assert_eq!(round(&cut), ([no, yes, yes], vec![format!("WARNING: {} mesaj goes on being cut: from now on that counts as failed", odd.url)]));
+        // it named no page a round ago
+        assert_eq!(round(&cut), ([no, None, yes], vec![format!("WARNING: {} mesaj goes on being cut: from now on that counts as failed", odd.url)]));
         assert_eq!(round(&cut), ([no, yes, yes], vec![]), "said once");
         // a wrong answer is a failure and takes nothing away
         assert_eq!(round(&|s| s.bad = vec!["/envelope"]).0, [no, yes, yes]);
         // silence is a failure and takes nothing away
         assert_eq!(round(&|s| s.off = true), ([no; 3], vec![]));
         assert_eq!(round(&cut), ([no, yes, yes], vec![]));
-        for i in 1..=8 { assert_eq!(round(&good), ([yes; 3], if i < 8 { vec![] } else { vec![format!("{} mesaj: an answer that is cut or full counts as not measured again", odd.url)] })); }
+        for i in 1..=8 { assert_eq!(round(&good), ([yes; 3], if i < 8 { vec![] } else { vec![format!("{} mesaj: an answer that is cut or full, or a name that is gone, counts as not measured again", odd.url)] })); }
         assert_eq!(round(&cut), ([None, yes, yes], vec![]));
         assert_eq!(round(&cut).0, [no, yes, yes]);
         // its word about itself: all kinds
@@ -1541,39 +1575,121 @@ mod tests {
     /// What the prober itself could not do is no failure of anybody
     #[test]
     fn a_name_that_was_not_looked_up_says_nothing_of_the_entry() {
-        fn look(s: &str, _: Duration) -> Option<(Instant, Option<std::net::SocketAddr>)> {
-            let (name, port) = s.split_once(':').unwrap();
-            match name { "no-place" => None, "nowhere" => Some((Instant::now(), None)), _ => Some((Instant::now(), format!("127.0.0.1:{port}").parse().ok())) }
-        }
         let nodes = [0; 4].map(|_| Stub::new(100, 0));
-        // how the others are named in this round, what is written of them, and the one line
+        // how all are named in this round, the own node first; what is written of the others, and the one line
         for (names, want, line) in [
-            (["no-place", "right", "nowhere"], [None, Some(true), Some(false)], "WARNING: the prober itself could not look up the names of http://no-place:"),
-            (["nowhere", "nowhere", "127.0.0.1"], [None, None, Some(true)], "WARNING: no name of --nodes could be looked up in this round: http://nowhere:"),
-            (["no-place", "no-place", "127.0.0.1"], [None, None, Some(true)], "WARNING: the prober itself could not look up the names of http://no-place:"),
-            (["nowhere", "right", "127.0.0.1"], [Some(false), Some(true), Some(true)], ""),
+            (["127.0.0.1", "no-place", "right", "127.0.0.1"], [None, Some(true), Some(true)], "WARNING: the prober itself could not look up the names of http://no-place:"),
+            (["127.0.0.1", "unknown", "unknown", "127.0.0.1"], [None, None, Some(true)], "WARNING: the names of http://unknown:"),
+            // a name of the own network needs no name server, and shows nothing: neither the own node's nor another one's
+            (["right", "unknown", "unknown", "127.0.0.1"], [None, None, Some(true)], "WARNING: the names of http://unknown:"),
+            (["right", "unknown", "right", "127.0.0.1"], [None, Some(true), Some(true)], "WARNING: the names of http://unknown:"),
+            (["127.0.0.1", "gone", "right", "127.0.0.1"], [None, Some(true), Some(true)], "not measured, because its name leads nowhere: http://gone:"),
         ] {
             nodes[0].is(|s| s.mined = 0);
             let mut d = prober(&nodes.iter().collect::<Vec<_>>(), 1);
             (d.asks.look, d.kind, d.network) = (look, 1, Some("box".into()));
-            for (i, name) in names.iter().enumerate() { d.nodes[i + 1] = nodes[i + 1].url.replace("127.0.0.1", name); }
+            for (i, name) in names.iter().enumerate() { d.nodes[i] = nodes[i].url.replace("127.0.0.1", name); }
             for (n, u) in nodes.iter().zip(d.nodes.clone()) { d.identity(&u, Some(&n.address)); }
             let (r, l) = recorded(&mut d, &nodes[0], &[&nodes[1], &nodes[2], &nodes[3]]);
             let r = r.unwrap();
             assert_eq!(r.iter().map(|r| r[0]).collect::<Vec<_>>(), want, "{names:?}: {l:?}");
             assert!(r.iter().zip(want).all(|(r, w)| r[1] == w && r[3] == w), "{names:?}");
-            assert!(if line.is_empty() { l.is_empty() } else { l.len() == 1 && l[0].starts_with(line) }, "{names:?}: {l:?}");
+            assert!(l.len() == 1 && l[0].starts_with(line), "{names:?}: {l:?}");
         }
+    }
+    /// names for the trials: what the system says of them
+    fn look(s: &str, _: Duration) -> ask::Looked {
+        let (name, port) = s.split_once(':').unwrap();
+        let to = match name { "no-place" => return None, "gone" => Err(No::NoName), "unknown" => Err(No::Unknown), "outside" => "192.0.2.1:9".parse().map_err(|_| No::Bad), _ => format!("127.0.0.1:{port}").parse().map_err(|_| No::Bad) };
+        Some((Instant::now(), to))
+    }
+    /// A name that is gone counts like a cut: it fails from the fourth round on, also if it is the only one. A lookup without an answer is no debt, however often it comes; where the system
+    /// does not tell the two apart, it is one as soon as another entry shows that names can be looked up
+    #[test]
+    fn a_name_that_is_gone_fails_in_the_end() {
+        for (name, tells, other, fails) in [("gone", true, false, true), ("unknown", true, true, false), ("unknown", false, false, false), ("unknown", false, true, true)] {
+            let (own, odd, out) = (Stub::new(100, 0), Stub::new(100, 0), identity());
+            let mut d = prober(&[&own, &odd], 1);
+            (d.asks.look, d.asks.tells, d.network, d.mail_wait) = (look, tells, Some("box".into()), 1000);
+            d.nodes[1] = odd.url.replace("127.0.0.1", name);
+            // an address outside, where nobody answers: its name was found all the same
+            if other { d.nodes.push("http://outside:9".into()); }
+            for (u, a) in d.nodes.clone().iter().zip([&own.address, &odd.address, &out]) { d.identity(u, Some(a)); }
+            for i in 0..5 {
+                let (r, l) = recorded(&mut d, &own, &[&odd]);
+                let no = (fails && i > 2).then_some(false);
+                assert_eq!(r.unwrap()[0], [no, no, None, no], "{name} {tells} {other} {i}: {l:?}");
+                assert_eq!(l.iter().any(|l| l.contains("mesaj goes on being without a name")), fails && i == 3, "{l:?}");
+            }
+            if !fails { assert!(!d.cuts.iter().any(|(k, c)| k.0 == d.nodes[1] && c.0 > 0), "no debt"); }
+        }
+    }
+    /// An own node that is not in use is measured by the same question as all others. That its whole answer is cut, or that the program broke there, only means that it is not up to date
+    #[test]
+    fn an_own_node_is_measured_like_any_other() {
+        let own = Stub::new(100, 0);
+        let second = Stub::new(100, 0).friend(&own);
+        second.is(|s| s.long_tail = true);
+        let mut d = prober(&[&own, &second], 2);
+        let (r, l) = recorded(&mut d, &own, &[&second]);
+        assert_eq!(r.unwrap()[0], [Some(true), Some(true), None, Some(true)], "{l:?}");
+        assert!(d.cuts.values().all(|c| c.0 == 0) && !d.fit.contains(&second.url));
+        // the one that would be used
+        let (own, other) = (Stub::new(100, 0), Stub::new(100, 0));
+        for (what, says) in [("tail", "its answer is cut"), ("breaks", "the program itself broke while it asked it")] {
+            own.is(|s| s.long_tail = what == "tail");
+            if what == "breaks" { ask::BREAKS.lock().unwrap().push((own.url.clone(), "/status")); }
+            let l = next_round(&mut prober(&[&own, &other], 1));
+            ask::BREAKS.lock().unwrap().retain(|x| x.0 != own.url);
+            assert!(l.iter().any(|l| l.contains("no node of its own is up to date") && l.contains(says) && !l.contains("does not answer")), "{what}: {l:?}");
+        }
+    }
+    /// A cut at /status is a debt of a kind only in a round in which the own node passed that kind
+    #[test]
+    fn a_cut_status_is_a_debt_of_what_the_own_node_passed() {
+        let (own, odd) = (Stub::new(100, 0), Stub::new(100, 0));
+        let mut d = prober(&[&own, &odd], 1);
+        (d.network, d.mail_wait) = (Some("box".into()), 1000);
+        for n in [&own, &odd] { d.identity(&n.url, Some(&n.address)); }
+        own.is(|s| s.bad = vec!["/envelope"]);
+        odd.is(|s| s.floods = Some("/status"));
+        for i in 0..5 {
+            let (r, l) = recorded(&mut d, &own, &[&odd]);
+            let no = (i > 2).then_some(false);
+            assert_eq!(r.map_or([None; 4], |r| r[0]), [None, no, None, no], "{i}: {l:?}");
+        }
+        own.is(|s| s.bad = vec![]);
+        assert_eq!(recorded(&mut d, &own, &[&odd]).0.unwrap()[0], [None, Some(false), None, Some(false)], "the first cut of this kind");
+    }
+    /// A page is asked for only if the own node named it a round ago: a new one has had no time to reach the others
+    #[test]
+    fn a_new_page_has_a_round_to_arrive() {
+        let (own, late) = (Stub::new(100, 0), Stub::new(100, 0));
+        let mut d = Prober::new(account_from_seed([1; 32]), vec![own.url.clone(), late.url.clone()], 1, 1000);
+        let mut round = || { let (r, l) = recorded(&mut d, &own, &[&own, &late]); (r.unwrap().iter().map(|r| r[1]).collect::<Vec<_>>(), l) };
+        assert_eq!(round(), (vec![None, None], vec![]), "none has been drawn yet");
+        assert_eq!(round().0, [Some(true); 2]);
+        own.is(|s| s.page = "a new page");
+        let (r, l) = round();
+        assert!(r == [None, None] && l.len() == 1 && l[0].contains("does not name the page any more that was drawn a round ago"), "{r:?} {l:?}");
+        late.is(|s| s.page = "a new page");
+        assert_eq!(round(), (vec![Some(true); 2], vec![]));
+        // one that never gets it fails then
+        own.is(|s| s.page = "the third");
+        round();
+        assert_eq!(round().0, [Some(true), Some(false)]);
     }
     /// What the own node does not take or give is said, and rounds without a kind are counted
     #[test]
     fn what_is_not_asked_is_said() {
         let (own, odd) = (Stub::new(100, 0), Stub::new(100, 0));
+        // the lines before the others are asked, and those after it for the next round
         let own_line = |l: &[String]| l.iter().filter(|l| l.starts_with(&format!("WARNING: its own node {}: ", own.url))).cloned().collect::<Vec<_>>();
         own.is(|s| (s.full_mail, s.bad) = (true, vec!["/site", "/name-list"]));
         let l = own_line(&next_round(&mut prober(&[&own, &odd], 1)));
-        assert_eq!(l.len(), 1, "one line for all");
-        for x in ["it does not take the probe page (it says no: without a reason), so a page", "it does not name its pages (/sites: it gives no answer that can be used), so no page is asked for", "it does not take the probe mail (it says no: full), so 4 rounds from now", "it does not name the names (/name-list: it gives no answer"] { assert!(l[0].contains(x), "{x}: {l:?}"); }
+        assert_eq!(l.len(), 3, "one line for all, and two for the next round: {l:?}");
+        assert!(l[1].contains("it does not take the probe page (it says no: without a reason), so in the next round a page") && l[2].contains("it does not name its pages (/sites: it gives no answer that can be used), so in the next round no page"), "{l:?}");
+        for x in ["it does not name its pages (/sites: it gives no answer that can be used), so no page is asked for", "it does not take the probe mail (it says no: full), so 4 rounds from now", "it does not name the names (/name-list: it gives no answer"] { assert!(l[0].contains(x), "{x}: {l:?}"); }
         own.is(|s| s.bad = vec!["/envelope"]);
         let mut d = prober(&[&own, &odd], 1);
         let loud = |l: &[String]| l.iter().filter(|l| l.contains("has not been measured for")).cloned().collect::<Vec<_>>();
@@ -1588,20 +1704,24 @@ mod tests {
         assert_eq!(loud(&next_round(&mut d)), [line("mail", 14)]);
         assert_eq!(d.unmeasured, [0, 0, 14, 0]);
     }
+    /// the round's record, and every line of it
+    fn recorded_raw(d: &mut Prober, own: &Stub) -> (Option<Value>, Vec<String>) { d.kind += 1; d.one_kind(); (own.got().pop(), std::mem::take(&mut d.heard)) }
     /// A round without a single result writes no record, and does not say that all is well
     #[test]
     fn a_round_without_a_result_writes_nothing() {
         let (own, odd) = (Stub::new(100, 0), Stub::new(100, 0));
         own.is(|s| s.bad = vec!["/envelope", "/site", "/name-list"]);
         let mut d = prober(&[&own, &odd], 1);
+        d.mail_wait = 1000;
         for kind in [18, 19] {
             d.kind = kind;
-            let (r, l) = recorded(&mut d, &own, &[&odd]);
-            assert!(r.is_none() && l.contains(&"WARNING: nothing was measured in this round: nothing is written".to_string()), "{l:?}");
+            let (r, l) = recorded_raw(&mut d, &own);
+            assert!(r.is_none() && !l.iter().any(|l| l.contains("probes ok")) && l.contains(&"WARNING: nothing was measured in this round: nothing is written".to_string()), "{l:?}");
         }
         own.is(|s| s.bad = vec![]);
-        let (r, l) = recorded(&mut d, &own, &[&odd]);
-        assert!(r.is_some() && !l.iter().any(|l| l.contains("nothing was measured")), "{l:?}");
+        d.kind = 39;
+        let (r, l) = recorded_raw(&mut d, &own);
+        assert!(r.is_some() && !l.iter().any(|l| l.contains("nothing was measured")) && l.iter().any(|l| l.ends_with("probes ok (2 nodes)")), "{l:?}");
     }
     /// The number stands also when another own node takes over, and two entries with one identity have one each and one result together
     #[test]
