@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------- messages that stay open for a while: the password is given once, and a process of the wallet program goes on without it
 // The picture starts the opener, a short run of jjnet: it gets the password, makes a key that can sign messages only and hands it to a second process, which has no way to the account key.
-// From then on JSON line by line (PROTOCOL.md has a section about it from the pull request on that brings it into the wallet program): every line of ours has a number (nr), every answer says which one it is for (to); the program does one at a time.
+// From then on JSON line by line (PROTOCOL.md, "A session"): every line of ours has a number (nr), every answer says which one it is for (to); the program does one at a time.
 // Both processes belong to a job object of ours. It is closed together with the pipe, in one function (moKapat), and with the end of the picture: nothing stays that could still sign.
 // What is not known is said so: a message counts as not sent only when the program says so with a code that stands in the list of mesajGitmedi, or when it was never given to the program.
 enum MoNeden { MO_ISTEK = 1, MO_AYRILDI, MO_YER, MO_BOS, MO_SURE, MO_SAAT, MO_AG, MO_COKTU, MO_SUSTU, MO_ACILMADI }; // why a session ended
@@ -25,7 +25,7 @@ struct MoIs { // a line of ours that has no last answer yet
   MoHaber h;                       // a reading comes in several lines
   size_t gelen = 0;
 };
-static const ULONGLONG MO_ACILIS = 120000, MO_SUSKUN = 90000, MO_BURADA_ARA = 60000;
+static const ULONGLONG MO_ACILIS = 120000, MO_SUSKUN = 100000, MO_BURADA_ARA = 60000;
 static const size_t MO_SATIR = 1 << 20, MO_OKUMA = 16 << 20, MO_BORU = 256 << 10; // one line of the program, one whole reading, and what the pipe to it holds: we never wait for it
 static HANDLE moYaz = nullptr, moGrup = nullptr;
 static int moNesil = 0, moNo = 0;
@@ -35,7 +35,8 @@ static ULONGLONG moKullanim = 0;   // when we last said that the user is there
 static KasaYeri moYeri;            // the wallet that it was opened for
 static std::string moAdres, moKutu;
 static long long moBiter = 0, moBosluk = 0;
-static int moEnCok = 0;            // the longest text, in bytes; a guide, the program decides
+static int moEnCok = 0;            // the longest text, in bytes
+static bool moEskiAnahtar = false; // the mailbox had named an older key: what lies under it is in a reading with the password only, and every reading here says that there is more
 static std::deque<MoIs> moIsler;
 static std::deque<MoHaber> moHaberler; // what has happened and the room has not taken yet; it may ask for the next thing or open another session while it takes them
 static void moSoyle(MoHaber h) { moHaberler.push_back(std::move(h)); }
@@ -51,6 +52,7 @@ static bool moAcik(const KasaYeri& y) { return moHazir && moVar() && moYeri == y
 static std::mutex moPostaKilit;
 static std::map<LPARAM, std::string> moPostasi;
 static int moPostaNesil = 0;       // whose lines are still taken
+static HWND moPencere; // who takes the lines if there is no picture: a trial that opens only a room
 static void moPosta(int nesil, std::string& s, bool son) { // son: the pipe has ended
   static LPARAM no = 0;
   LPARAM bu;
@@ -60,7 +62,8 @@ static void moPosta(int nesil, std::string& s, bool son) { // son: the pipe has 
     bu = ++no;
     moPostasi[bu] = s;
   }
-  if (!ana || !PostMessageW(ana, WM_APP + 16, son ? -nesil : nesil, bu)) gunluk("oturum: satir verilemedi");
+  const HWND h = ana ? ana : moPencere;
+  if (!h || !PostMessageW(h, WM_APP + 16, son ? -nesil : nesil, bu)) gunluk("oturum: satir verilemedi");
 }
 // The one way to end a session, whatever the reason: at once, with every text that was kept for it
 static void moKapat(int neden, const std::string& kod = "", bool hicbiri = false) { // hicbiri: the program has said that what still waited did not go out
@@ -82,6 +85,7 @@ static void moKapat(int neden, const std::string& kod = "", bool hicbiri = false
   moKutu.clear();
   moBiter = moBosluk = 0;
   moEnCok = 0;
+  moEskiAnahtar = false;
   kayit("mesaj oturumu kapandi, neden %d %s", neden, mesajKelime(kod) ? kod.c_str() : "");
   for (MoHaber& h : moHaberler) // a reading that was not shown yet goes with the session
     if (h.olan == MO_OKUNDU) {
@@ -158,7 +162,7 @@ static int moOku(bool kullanici, ULONGLONG simdi) { // kullanici: the user has a
   return moIste(MO_OKU, "\"oku\"");
 }
 static int moGonder(const std::string& kime, const std::string& metin, ULONGLONG simdi) { // kime: the whole address, the one that was shown
-  if (!tamAdres(kime) || metin.empty()) return 0;
+  if (!tamAdres(kime) || metin.empty() || (moHazir && metin.size() > (size_t)moEnCok)) return 0;
   std::string m = jsonMetin(metin), g;
   Silen mSil(m), gSil(g);
   g.reserve(m.size() + 200);
@@ -190,6 +194,7 @@ static bool moSatir(const std::string& s, ULONGLONG simdi, long long saat) {
     moBiter = jsonTam(d["biter"]);
     moBosluk = jsonTam(d["bosluk"]);
     moEnCok = jsonAdet(d["enCok"]);
+    moEskiAnahtar = d["eskiAnahtar"] == "true";
     if (!tamam || !tamAdres(moAdres) || (moKutu != "yeni" && moKutu != "eski" && moKutu != "yok" && moKutu != "bilinmiyor") || moBiter <= saat || moBiter - saat > 3660000 || moBosluk <= 0 || moEnCok <= 0) return false;
     moHazir = true;
     moSon = moKullanim = simdi;
@@ -199,6 +204,8 @@ static bool moSatir(const std::string& s, ULONGLONG simdi, long long saat) {
     moSoyle(std::move(h));
     return !moVar() || moVer();
   }
+  if (d["to"] == "null" && (d["hata"] == "\"uzun\"" || d["hata"] == "\"kayit\"") && !moIsler.empty() && std::count_if(moIsler.begin(), moIsler.end(), [](const MoIs& i) { return i.verildi; }) == 1)
+    d["to"] = std::to_string(moIsler.front().no); // it could not read which line that was: it is this one if no other is on its way
   if (moIsler.empty() || !moIsler.front().verildi || !tamMi(d["to"]) || jsonTam(d["to"]) != moIsler.front().no) return false; // it does one at a time, in the order in which it was asked
   moSon = simdi;
   MoIs& i = moIsler.front();
@@ -224,6 +231,7 @@ static bool moSatir(const std::string& s, ULONGLONG simdi, long long saat) {
     i.h.gidenEksik |= d["gidenEksik"] == "true";
     i.h.dahaVar |= d["dahaVar"] == "true";
     if (const int n = jsonAdet(d["enCok"])) moEnCok = n;
+    moEskiAnahtar |= d["eskiAnahtar"] == "true";
     if (const std::string k = jsonCoz(d["kutu"]); k == "yeni" || k == "eski" || k == "yok" || k == "bilinmiyor") moKutu = k;
     son = d["son"] == "true"; // without it a program that was stopped half way would look like a short list
     if (son) {
@@ -267,7 +275,7 @@ static void moGeldi(int w, LPARAM no) { // WM_APP + 16
 }
 static void moSaat(ULONGLONG simdi) { // every two seconds
   if (!moVar()) return;
-  if (baskaYer(moYeri)) moKapat(MO_YER);
+  if (moYeri.hesap != hesapNo() || baskaYer(moYeri)) moKapat(MO_YER); // the account by itself: a silent node says nothing about it
   else if (!moHazir && simdi - moSon > MO_ACILIS) moKapat(MO_ACILMADI, "surec");
   else if (moHazir && !moIsler.empty() && simdi - moSon > MO_SUSKUN) moKapat(MO_SUSTU);
 }
@@ -289,7 +297,7 @@ static bool moAc(const std::string& parola, const KasaYeri& yer) { // false: the
     oldu = AssignProcessToJobObject(grup, pi.hProcess) && WriteFile(u[1], g.data(), (DWORD)g.size(), &n, nullptr) && n == g.size() && ResumeThread(pi.hThread) != (DWORD)-1;
     if (!oldu) TerminateProcess(pi.hProcess, 998);
     CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess); // it ends soon, and the second one goes on: the end is the end of the pipe
+    if (!oldu) CloseHandle(pi.hProcess);
   }
   if (bos != INVALID_HANDLE_VALUE) CloseHandle(bos);
   for (int i : {0, 3})
@@ -309,7 +317,7 @@ static bool moAc(const std::string& parola, const KasaYeri& yer) { // false: the
     std::lock_guard<std::mutex> k(moPostaKilit);
     moPostaNesil = nesil;
   }
-  isci("mesaj oturumu", [nesil, cikti = u[2]] {
+  isci("mesaj oturumu", [nesil, cikti = u[2], acan = pi.hProcess] { // acan ends soon, and the second one goes on: the end is the end of the pipe
     std::string bir;
     Silen birSil(bir);
     char t[8192];
@@ -325,6 +333,9 @@ static bool moAc(const std::string& parola, const KasaYeri& yer) { // false: the
       SecureZeroMemory(t, n);
     }
     CloseHandle(cikti);
+    DWORD kod = 0;
+    if (WaitForSingleObject(acan, 1000) == WAIT_OBJECT_0 && GetExitCodeProcess(acan, &kod)) cikisYaz("msg-room", kod);
+    CloseHandle(acan);
     std::string son;
     moPosta(nesil, son, true);
   });

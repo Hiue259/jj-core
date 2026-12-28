@@ -1478,6 +1478,7 @@ static int takasAdimlar(const std::wstring& adimlar) {
     if (ne == L"kapat") PostMessageW(ana, WM_APP + 11, 0, 0);
     else if (ne != L"oturum" && ne.rfind(L"oturum", 0) == 0) { // the messages that stay open: oturumac:<password>, oturumoku, oturumyaz:<text>, oturumbekle:<what is to happen>, oturumkilit (Windows is locked), oturumkapat
       static std::vector<int> olanlar;
+      denemeOturum = true;
       auto al = [] {
         for (MoHaber h; moAl(h);) {
           olanlar.push_back(h.olan);
@@ -1614,15 +1615,16 @@ static int takasAdimlar(const std::wstring& adimlar) {
       onayBu = {};
       SendMessageW(ozPencere, WM_COMMAND, GetDlgCtrlID(ozAna), (LPARAM)ozAna);
       gunluk("takas-dene: yarim soruldu %d, yeniden %d [%s]", !onayBu.beklenen.empty(), onayBu.yeniden, dar(onayBu.uyari).c_str());
-    } else if (ne == L"gonder" || ne == L"mesaj") {
+    } else if (ne == L"gonder" || ne == L"mesaj" || ne == L"posta") {
       static bool mesaj;
       static DWORD mesajBas;
-      mesaj = ne == L"mesaj";
-      ozellikAc(mesaj ? 1 : 0);
+      mesaj = ne != L"gonder"; // or a mail
+      ozellikAc(ne == L"posta" ? 2 : mesaj ? 1 : 0);
       don(1500);
       if (!ozPencere || !ozAna) return 8;
       SetWindowTextW(ozAlan[0], v.c_str());
       SetWindowTextW(ozAlan[1], L"1.5");
+      if (ozAlan[2]) SetWindowTextW(ozAlan[2], L"x");
       SetWindowTextW(ozParola, denemeParola.c_str());
       gonderKalan = i <= adimlar.size() ? adimlar.substr(i) : L"";
       const size_t sonra = gonderKalan.find(L";sonra;");
