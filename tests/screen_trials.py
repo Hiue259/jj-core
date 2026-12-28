@@ -379,6 +379,15 @@ def without_a_wallet(node, keystore, aside):
         keystore.write_bytes(aside.read_bytes())
 
 
+def network(p):
+    """the window of the network, opened by a click on the picture. It has the keyboard then: else Esc goes to somebody else, and it looks as if the window did not close"""
+    with t.Keyboard() as k:
+        h = t.clicked(p, lambda: c.click(t.body(p), False, True), c.NETWORK)
+        has = c.until(p, lambda: user.GetForegroundWindow() == h, 5)
+    c.said(bool(has), '  and it has the keyboard', f'the program is {p.pid}; the keyboard at each change: {k.seen}')
+    return h
+
+
 def everything(node, other, percent):
     p = opens(node)
     try:
@@ -391,10 +400,14 @@ def everything(node, other, percent):
         c.said(len(lines) > 3 and not out, 'each line of the menu is on the screen', f'{len(lines)} lines; {out}')
         t.key(0x1B)
         t.gone(p, c.MENU)
-        s = t.clicked(p, lambda: c.click(t.body(p), False, True), c.NETWORK)
-        fits(p, s, 'the window of the network', OF_THE_NETWORK)
+        fits(p, network(p), 'the window of the network', OF_THE_NETWORK)
         t.key(0x1B)
         t.gone(p, c.NETWORK)
+        for _ in range(5 if percent == 100 else 0):  # a click between the pixels of the picture gives the keyboard to the desktop, and the next one opens the window: here on purpose
+            t.press_at(size()[0] - 40, 40)
+            network(p)
+            t.key(0x1B)
+            t.gone(p, c.NETWORK)
         the_icon(p, percent)
         t.key(0x1B)
         t.gone(p, 'JJTepsi')
