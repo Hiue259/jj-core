@@ -944,6 +944,29 @@ gets 400 `{ "hata": "address" }`. The answer is below 400 bytes whatever the num
 of both on the public port.** Programs that read the balance of known addresses should use `/balance/<address>` now; older nodes answer 404
 (403 on their public port).
 
+## Reads of names, sites, mailboxes and mail
+
+Network: the HTTP API.
+
+All of these are answered on the main and the public port. `<address>` is the 88-digit hex form. Where the table says 404, the answer is `{ "hata": "none" }`. A name, address, hash or tag that does not have the right form gets the same answer.
+
+| Request | Answer |
+|---|---|
+| `GET /name/<name>` | For a taken name: `isim` (name), `sahip` (owner), `adres` (the `jj1...` form of the owner's address), `bitis` (expiry), and `ekSureSonu` (last height of the grace period) for a name in grace. For a free name: `isim`, `bos` (free) true and `fiyat` (price). |
+| `GET /names/<address>` | Array of the taken names that this address owns. |
+| `GET /name-list` | Array of taken names, at most 500. |
+| `GET /bind/<name>` | A name of another network: `isim` (name), `zaman` (time), `sahip` (owner), `durum` (state: `dogrulandi` verified, `dogrulanamiyor` re-check failing but still resolved, `askida` suspended, `denetlenmedi` unchecked), `dogrulama` (time of the last successful verification in ms, null if not verified since the node started), `basarisiz` (failures). If usable, also `adres` (address) and `jj` (the `jj1...` form). Otherwise, 503 with `hata` (`suspended` or `unchecked`) and no address. 404 if the node does not have the name. |
+| `GET /binds` | Array of signed records of bound names, at most 1000, including those that cannot be used now. With `?full=1`, each entry is an object with `bag` (record) and `sahip` (owner). |
+| `GET /binds-by-address/<address>` | Array of the usable bound names that lead to this address. |
+| `GET /site/<address>` | `beyan` (the signed manifest of the site); 404 if there is none. |
+| `GET /sites` | Array, one entry for each site: `askida` (suspended), `sahip` (owner), `adres` (the `jj1...` form of the owner's address), `surum` (version), `boy` (size of all files together), `dosya` (number of files), `ozetler` (hashes of at most 40 files). |
+| `GET /site-proof/<hash>?salt=<hex>` | `kanit` (the SHA-256 of the salt's bytes followed by the file). The salt has 16 to 64 lower-case hex digits, an even number. 404 if the node does not have the file or the salt does not fit. |
+| `GET /file/<hash>` | The bytes of the file, not JSON; the hash has 64 hex digits. 404 if the node does not have the file. |
+| `GET /mailbox-of/<address>` | The signed mailbox manifest itself, without an object around it; 404 if there is none. |
+| `GET /mailboxes` | Array of all mailbox manifests. |
+| `GET /mail/<tag>` | Array of the mails under this tag, each with `zarf` (envelope) and `zaman` (time); empty if there are none. The tag has 24 hex digits. |
+| `GET /envelope/<tag>` | Array of the message envelopes under this tag; empty if there are none. The tag has 24 hex digits. |
+
 ## Locks of swaps
 
 Network: the HTTP API, on the main and the public port. Everything in the answers is in the blocks already.
