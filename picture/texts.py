@@ -33,7 +33,7 @@ for (wide, tr), en in entries.items():
     if TURKISH.search(en):
         bad.append(f'Turkish letter in the English: {en}')
 
-TABLES = ('OZELLIK_TR[4]', 'RET_KODU[]', 'HATA_CUMLE[]', 'SONUC_CUMLE[]', 'TAKAS_DURUM[]')
+TABLES = ('OZELLIK_TR[4]', 'RET_KODU[]', 'HATA_CUMLE[]', 'ELDE_CUMLE[]', 'SONUC_CUMLE[]', 'TAKAS_DURUM[]')
 found, used = set(), set()
 files = re.findall(r'#include "(\w+\.h)"', (here / 'jj.cpp').read_text(encoding='utf-8')) + ['jj.cpp']
 TOKEN = re.compile(r'''//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|(?<!\d)'(?:[^'\\\n]|\\.)+'|#include[^\n]*''', re.S)
