@@ -242,7 +242,7 @@ def mail(p, node, mine, sender, who):
 
 
 def all_trials():
-    threading.Thread(target=t.watch, daemon=True).start()
+    threading.Thread(target=t.watch, args=(15,), daemon=True).start()  # it takes 7 to 8, and its job has 20
     t.language_of_the_program()
     t.close_all()
 
