@@ -314,7 +314,7 @@ def without_the_password(p, node, mine, sender, who):
 
 
 def all_trials():
-    threading.Thread(target=t.watch, args=(18,), daemon=True).start()  # its job has 23
+    threading.Thread(target=t.watch, args=(15,), daemon=True).start()  # it takes 8, and its job has 20
     t.language_of_the_program()
     t.close_all()
 
