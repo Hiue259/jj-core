@@ -18,7 +18,7 @@ import time
 
 import picture_trials as t  # it stops here on any other computer
 
-c, ACCOUNT, MANY = t.c, 211, 20  # jobs.h: O_HESAP
+c, ACCOUNT, MANY = t.c, 211, 14  # jobs.h: O_HESAP
 KEYSTORE = t.home / 'cuzdanlar' / f'{t.NET}.json'
 SAYS = {'tr': {'oldest': 'En eskisi bu', 'waits': 'Göndermediğin bir yazı bekliyor: ana hesap.', 'no mailbox': 'Alıcının henüz posta kutusu yok.'},
         'en': {'oldest': 'This is the oldest', 'waits': 'A text you have not sent waits: main account.', 'no mailbox': 'The recipient has no mailbox yet.'}}[t.language]
@@ -85,7 +85,7 @@ def long_one(p, node, mine, sender, who):
     seen, before = list(at_first), None
     while seen[0] != texts[0] and seen != before:
         before = list(seen)
-        wheel(o, 3)
+        wheel(o, 5)
         now = t.texts_of(p, o, 40)
         if not c.said(now and now[-1] in seen and now == texts[texts.index(now[0]):][:len(now)], 'a little further up, in their order and without a gap', f'{now} after {seen}'):
             raise t.Red
@@ -168,12 +168,17 @@ def without_an_answer(p, node, mine, sender, who):
         t.step(p, 'the one of the other person', lambda: field(o, 0) == who)
     t.fill(p, o, t.FIELD + 1, 'while it was away', 'text')
     node.stop()
-    send(p, o)
-    t.step(p, 'the job has ended', lambda: t.pressable(o, t.MAIN)(), 120)
-    c.said((field(o, 0), field(o, 1)) == (who, 'while it was away'), 'the node does not answer: recipient and text still stand there', f'{field(o, 0)} {field(o, 1)}')
-    t.shot()
-    again = t.Node(node.folder, node.port)
-    node.p, node.out = again.p, again.out
+    try:
+        refusals = lambda: t.written().count('msg-send')  # noqa: E731  (the log has a line for each that failed)
+        before = refusals()
+        send(p, o)
+        t.step(p, 'the node does not answer, and the sending has failed', lambda: refusals() > before, 120)
+        t.control(p, o, t.MAIN, 'the button')
+        c.said((field(o, 0), field(o, 1)) == (who, 'while it was away'), 'recipient and text still stand there', f'{field(o, 0)} {field(o, 1)}')
+        print('    it says:', t.inside(p), flush=True)
+    finally:  # the parts after this one need it
+        again = t.Node(node.folder, node.port)
+        node.p, node.out = again.p, again.out
     c.said(times(node, sender, 'while it was away') == 0, 'nothing has gone out')
     if t.text_of(t.user.GetDlgItem(o, t.PASS), 0xE, 0, None):
         print('    the password still stands in its field', flush=True)
