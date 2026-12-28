@@ -13,7 +13,8 @@ picture_trials.py reads a message, opens a person, keeps a draft and sends one. 
 - what was not sent goes with the room; closed with "Close now", no text is in the memory of the program or in a file beside the wallet, and nothing stands in the form of the next one;
 - mail: "Back to the list", "Reply" to whoever wrote, and the answer arrives.
 What it does not prove: a message whose signature does not hold, a text that is too long, more messages than are read at once (picture/self_test.h has these with made-up readings); messages that are
-older than a day; that a text which was sent is wiped from the memory (KNOWN, see wiped()); that the messages end by themselves after 15 minutes without use and after an hour (it would take that long). That the user leaves the computer is only said to the program, as Windows
+older than a day; that a text which was sent is wiped from the memory (KNOWN, see wiped());
+that the messages end by themselves after 15 minutes without use and after an hour (it would take that long). That the user leaves the computer is only said to the program, as Windows
 says it: a locked computer has no mouse for the rest of the trial.
 Like picture_trials.py, whose hands and eyes it uses, it runs only on a computer that GitHub lends for one job. Exit code 0: all of it went well.
 """
@@ -70,7 +71,7 @@ def held(p, texts):
 
 
 def wiped(p, read_, sent, what):
-    """the messages are closed: what was read is nowhere in the memory. KNOWN fault of the program, seen on 28.12.2026 in one of six runs: a text that the user has sent can still be there. ozCalistir
+    """the messages are closed: what was read is nowhere in the memory. KNOWN fault of the program, seen once on 28.12.2026, in the first four jobs that looked after these two endings: a text that the user has sent can still be there. ozCalistir
     (picture/jobs.h) holds it in `kalan`, `v` and `verilen`, and the memory of these is given back without being wiped; whether something else has overwritten it by then is chance. With the mend this
     is to ask for both"""
     texts = [*read_, sent]
