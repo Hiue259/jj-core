@@ -300,7 +300,7 @@ jobs:
   update:
     needs: file
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 75 # the build of the older file, the update, which stops itself after 33, and the 25 of the step after it
     env:
       # the first version on main whose window a user could work with; there is no published release to take. It is built here in every run, out of the history, from a commit
       # named by its full hash, and is not kept: so there is no older file to trust
@@ -347,6 +347,15 @@ jobs:
         env:
           PYTHONUTF8: "1"
         run: python tests/update_trials.py "$(ls dist/jjnet-*.exe)" "$(ls older/jjnet-*.exe)" --mouse --language tr
+
+      # on a computer of its own it would wait for one; what it needs is here. Also when the update was red: the two have nothing to do with each other
+      - name: The picture and its node are ended at once
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25 # the trial stops itself after 20
+        shell: bash
+        env:
+          PYTHONUTF8: "1"
+        run: python tests/hard_end_trials.py "$(ls dist/jjnet-*.exe)" --mouse --language tr
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure() || cancelled()
