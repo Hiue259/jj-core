@@ -230,7 +230,7 @@ jobs:
   messages:
     needs: file
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 23 # the trial stops itself after 18
+    timeout-minutes: 23 # the trial takes 10 minutes, and stops itself after 18
     strategy:
       fail-fast: false
       matrix:
