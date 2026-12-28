@@ -126,8 +126,8 @@ class HardEnd:
         f = self.node.folder / 'dugum.txt'
         return f.read_text(encoding='utf-8', errors='replace') if f.exists() else ''
 
-    def opens(self, height=1):
-        """a double-click. Its node starts with it, and nothing is asked: (the picture, the first answer of the node). height: what it had told of before"""
+    def opens(self, height):
+        """a double-click. Its node starts with it, and nothing is asked: (the picture, the first answer of the node). height: what it had told of before, 0 at the very first start"""
         before = len(self.said())
         p = double_click()
         first = t.step(p, 'its own node runs', self.node.status, 90)
@@ -159,7 +159,7 @@ class HardEnd:
 
     # ---- the parts
     def while_mining(self):
-        p, _ = self.opens()
+        p, _ = self.opens(0)
         self.node.mines(True, self.mine)
         for n in range(1, 5):
             self.node.more(3)
@@ -181,8 +181,9 @@ class HardEnd:
         p, had = self.p, (self.money(self.mine), self.money(self.other))
         amount = self.sends(p, 1)
         t.step(p, 'the other node has the payment', lambda: len(self.waits(self.peer)) == 1, 60)
+        height = self.node.height()
         self.ends(p)
-        p, _ = self.opens()
+        p, _ = self.opens(height)
         t.step(p, 'the payment has come back from the other node', lambda: len(self.waits()) == 1, 90)
         c.said((self.money(self.mine), self.money(self.other)) == had and self.history() == ['waiting'], 'it is not paid yet, and the wallet says that it waits', f'{self.history()}')
         self.node.mines(True, self.miner)
