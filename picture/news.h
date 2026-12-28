@@ -49,8 +49,15 @@ static void haberIleri() { // the next one, if none is on the screen
     haberSira.erase(haberSira.begin());
     kutuKart(ne);
   }
+  // of a purchase that was cut off: not on the way into the room that lists it, which takes it back once it stands there. And one that waited or was taken back does not come up over a window of this
+  // program: a menu takes it back, and what was chosen in the menu can be that window. It has time until the window is closed
+  const bool yolda = ozPencere && ozRenk == 3 && !odaSonuyor && (!odaHazir || odaOnde()), acik = pencereAcik();
+  auto durur = [&](const Haber& h) { return (h.kutu & HB_YARIM) && (yolda || (h.bekledi && acik)); };
+  std::stable_partition(haberSira.begin(), haberSira.end(), [&](const Haber& h) { return !durur(h); }); // it holds up no other one
+  if (!haberSira.empty() && durur(haberSira[0])) return;
   if (haberSira.empty() || !haberGonder(haberSira[0].ust, haberSira[0].yazi)) return; // not taken (the taskbar is gone): it waits for haberBak or tepsiKoy
   haberBu = haberSira[0];
+  if (haberBu.kutu & HB_YARIM) haberBu.bekledi = true; // if it is ever given again
   haberSira.erase(haberSira.begin());
   haberAn = GetTickCount64();
   haberGoruldu = false;
@@ -58,8 +65,9 @@ static void haberIleri() { // the next one, if none is on the screen
   haberVar = haberVerildi = true;
 }
 static bool takasMi(const Haber& h) { return h.kutu & (HB_SORU | HB_TAKAS); }
-static void haberYeniden() { // the icon was put there again: what stood on the screen is gone with the old one, and what Windows still held back too. One that nobody has seen is given again; of the others only one of the swap desk, for the desk says it only once
-  if (haberVar && (!haberGoruldu || (haberVerildi && takasMi(haberBu)))) {
+static bool birKezMi(const Haber& h) { return takasMi(h) || (h.kutu & HB_YARIM); } // said only once, and money waits for its user: a deposit is locked in a purchase that was cut off too
+static void haberYeniden() { // the icon was put there again: what stood on the screen is gone with the old one, and what Windows still held back too. One that nobody has seen is given again; of the others only one that is said only once
+  if (haberVar && (!haberGoruldu || (haberVerildi && birKezMi(haberBu)))) {
     haberSira.insert(haberSira.begin(), haberBu);
     haberVar = false;
   }
@@ -105,8 +113,8 @@ static void haberCek(bool resimde) { // resimde: the menu on the picture. Whoeve
   if (!resimde) haberSira.erase(std::remove_if(haberSira.begin(), haberSira.end(), ilk), haberSira.end());
   if (!haberVar) return;
   const Haber h = haberBu;
-  if (takasMi(h) && haberBitmis()) return; // it stays in the list of Windows, where a click still leads to the desk
-  if (takasMi(h) || (resimde && haberVerildi && ilk(h))) haberSira.insert(haberSira.begin(), h); // said only once: given again after that, if it still holds (haberGeri)
+  if (birKezMi(h) && haberBitmis()) return; // it stays in the list of Windows, where a click still leads to what it is about
+  if (birKezMi(h) || (resimde && haberVerildi && ilk(h))) haberSira.insert(haberSira.begin(), h); // said only once: given again after that, if it still holds (haberGeri)
   if (h.kutu & HB_SONUC) haberCekilen |= 1 << h.oda;
   const bool bitmis = haberBitmis();
   haberVar = haberVerildi = false;
