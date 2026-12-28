@@ -674,7 +674,16 @@ struct Onay {
   std::string komut, beklenen, kural;
   KasaYeri yer; // the confirmed work is done there and nowhere else
   long long birim = 0, ucretBirim = 0;
+  bool kilit = false;   // a new deposit can be locked: the wallet program is told how much, the same that is shown
+  std::wstring ozel;    // a warning of this one work, beside the one about a high fee too
+  bool yeniden = false; // an earlier deposit for this name may be burned, and the question says so: only then may a new one be locked
 };
+static long long isimBedeli(size_t harf);
+static int yarimHal(const std::string& ad, const KasaYeri& yer, bool* geri = nullptr);
+static void yarimUnut(const std::string& ad, const KasaYeri& yer);
+static void yarimSonuc(const std::string& c, DWORD kod, const std::string& ad, const KasaYeri& yer);
+static void isimYolBasla(bool uzar);
+static bool yarimSurer(const std::string& ad, const KasaYeri& yer);
 static long long miktarOku(const std::string& y);
 static std::string miktarYaz(long long b, char ayrac);
 static bool onayHazirla(std::vector<std::string>& kalan, Onay& o, std::wstring& hata);
@@ -704,7 +713,7 @@ static bool onayAl(std::vector<std::string>& kalan, std::string& ek, std::wstrin
   }
   if (o.ucretBirim > 1000000) // above 0.01 JJ, ten times the usual one: said on its own, in place of the general warning
     o.uyari = D(L"DİKKAT: ağ ücreti alışılandan çok yüksek. Olağan ücret 0,001 JJ; düğüm ") + genis(miktarYaz(o.ucretBirim, ondalik())) +
-              D(L" JJ istiyor. Bu ücret de geri gelmez.");
+              D(L" JJ istiyor. Bu ücret de geri gelmez.") + (o.ozel.empty() ? L"" : L" " + o.ozel);
   if (!site.empty()) {
     o.baslik = D(L"Bir siteye ödüyorsun");
     o.uyari = (o.ucretBirim > 1000000 ? o.uyari + L" " : L"") + D(L"Bu ödemeyi ") + site + D(L" sitesi istiyor. Gönderilen JJ geri alınamaz; miktara ve adrese iyi bak.");
@@ -728,6 +737,11 @@ static bool onayAl(std::vector<std::string>& kalan, std::string& ek, std::wstrin
     return false;
   }
   ek = ",\"fee-exact\":\"" + miktarYaz(o.ucretBirim, '.') + "\"";
+  if (o.kilit) ek += ",\"deposit\":\"" + miktarYaz(o.birim, '.') + "\"";
+  if (o.yeniden) { // for this one run
+    ek += ",\"new-deposit\":true";
+    yarimUnut(o.beklenen, yer);
+  }
   return true;
 }
 // ---- mining tab: switches the mining of the node on this computer on and off (POST /mine of the node). Starting takes two steps: first what will happen is said, then a clear yes.
@@ -978,6 +992,8 @@ static std::wstring baskaKazan();
 // Whose name it is, the node says. So a message or mail to a name goes in two steps: the full address is shown and the password asked for only then; what goes out goes to the address shown.
 // true: kime is that address (or was one from the start). Counts as long as the sentence stands on the screen, for this name and this place
 static std::wstring yerKoy(std::wstring s, const std::wstring& v);
+static std::wstring yerKoy(const std::wstring& s, const std::wstring& v, const std::wstring& v2);
+static void isimAlVe(const std::string& girdi, const std::string& ad, const KasaYeri& yer, const OdaYine& biten);
 static bool aliciBul(const std::string& kime, const KasaYeri& yer, std::string& adres, std::string& neden);
 struct KimeBag {
   std::string yazilan, adres;
@@ -1179,7 +1195,21 @@ static std::optional<OdaIs> isBirak(int renk, const std::string& komut) { // the
   return y;
 }
 static void isGeriKoy(int renk, const std::optional<OdaIs>& eski, int no); // edges.h
+// What the violet room shows in place of the form, from the moment the wallet program has the purchase. Only the thread of the windows touches it. The sentence about the end is the one that
+// every way of hearing of it uses (isimSonucAl); the page only keeps it until the user has pressed "Tamam", also when the room is left or another network is chosen
+struct IsimSayfa {
+  int hal = 0; // 1: it goes on · 2: it has ended
+  std::string ad;
+  std::wstring yer, soz; // the network and the account it is for
+  bool alindi = false;
+};
+static IsimSayfa isimSayfa;
+static bool isimSekmesi(int renk, int sekme) {
+  const char* k = OZELLIK[renk].komut[sekme];
+  return k && !strcmp(k, "name-register");
+}
 static std::wstring isSozu(int renk, int sekme) { // what became of the text that stands in this tab
+  if (isimSayfa.hal == 2 && isimSekmesi(renk, sekme)) return isimSayfa.soz;
   for (const OdaIs& s : odaIsler[renk])
     if (s.sekme == sekme && s.form == isForm(renk) && !s.soz.empty()) return s.soz;
   return L"";
@@ -1349,7 +1379,14 @@ static void ozCalistir(int i) {
     odaBitti(no, komut, c, 1, yer);
     if (no == odaNo) odaIsSozuAlta(i);
   };
-  if (paraIsi(komut.c_str())) {
+  if (komut == "name-register" && yarimSurer(kalan[1], yer)) { // goes on with what was paid for before: --finish locks no deposit and pays no fee, so there is nothing to agree to
+    SetWindowTextW(ozParola, L"");
+    kalan[1] = isimSade(kalan[1]);
+    ek = ",\"finish\":true";
+    onaySira++; // a question that is refused before, and heard of later, says nothing about this one
+    if (!zincirAyni(yer)) return olmadi(ZINCIR_BASKA());
+    if (no != odaNo) return olmadi(D("HATA: Odadan çıktın. Hiçbir şey gönderilmedi.\r\n"));
+  } else if (paraIsi(komut.c_str())) {
     SetWindowTextW(ozParola, L"");
     std::wstring hata;
     const std::wstring okunuyor = D(L"Şartlar düğümden okunuyor…");
@@ -1383,27 +1420,17 @@ static void ozCalistir(int i) {
       std::lock_guard<std::mutex> kl(isimKilit);
       isimAdi = kalan[1];
     }
+    isimYolBasla(!isimSatiri(odaIsimListe, isimSade(kalan[1])).empty());
     yolda.reset(); // isimSuruyor says it from here on
     isVer(renk, "name-register", i, verilen);
-    if (no == odaNo) odaDurum(isimSurerYazi());
     const auto g = std::make_shared<std::string>(cuzdanGirdi(kalan, parola, ek, yer)); // one copy, whoever holds the work
     if (no == odaNo) SetWindowTextW(ozParola, L"");
     const std::string ad = isimSade(kalan[1]);
-    isci("isim", [g, biten = OdaYine{ad, isimSatiri(odaIsimListe, ad), false, 6}] /* the first time at once, then with five blocks */ {
+    isimSayfa = {1, ad, agYazi(yer), L""};
+    if (no == odaNo && ozPencere) PostMessageW(ozPencere, WM_APP + 20, 0, 0); // isimSayfaAc
+    isci("isim", [g, yer, ad, biten = OdaYine{ad, isimSatiri(odaIsimListe, ad), false, 6}] /* the first time at once, then with five blocks */ {
       Silen gSil(*g);
-      struct Bit {
-        ~Bit() { isimSuruyor = false; }
-      } bit;
-      DWORD k;
-      std::string ham = cuzdanUcretli(*g, k, 0, [](const std::wstring&) { return false; }), c = turkceCikti("name-register", ham, k);
-      {
-        std::lock_guard<std::mutex> kl(isimKilit);
-        isimSonuc = c.empty() ? "\n" : c; // it has ended, with a sentence that this program does not know (odaSozu)
-        isimKod = k;
-        isimBiten = biten;
-      }
-      kayit("isim alma bitti, kod %lu", k);
-      if (ana) PostMessageW(ana, WM_APP + 13, 0, 0); // whichever room is open by now, or none (isimBitti)
+      isimAlVe(*g, ad, yer, biten);
     });
     return;
   }
