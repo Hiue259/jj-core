@@ -1180,7 +1180,8 @@ static int kendiniDene(const std::wstring& yol) {
       haberSira.clear();
       haberBorc.clear();
       haberVar = haberVerildi = haberListede = false;
-      haberYerler = 0;
+      haberSessiz = false;
+      for (int& n : haberYerSay) n = 0;
       haberBakis = 0;
       kutuDendi[0] = kutuDendi[1] = 0;
       kutuBorc = 0;
@@ -1569,9 +1570,9 @@ static int kendiniDene(const std::wstring& yol) {
     haberBak(haberAn + 301000);
     bak("the others wait five minutes for that", dur300 && haberBu.kutu == HB_MAIL);
     temiz();
-    haberVer(-1, L"question", L"x", HB_SORU);
-    haberVer(-1, L"desk", L"x", HB_TAKAS);
     takasSoru.assign(1, TakasSart{});
+    takasHaber("soru", L"x", HB_SORU, takasSoruNo(takasSoru[0]));
+    haberVer(-1, L"desk", L"x", HB_TAKAS);
     const bool hazir0 = takasHazir;
     takasHazir = true; // a desk that has long been unlocked
     takasGeldi("{\"type\":\"state\",\"questions\":[],\"swaps\":[],\"ended\":[],\"offers\":[]}");
@@ -1642,8 +1643,20 @@ static int kendiniDene(const std::wstring& yol) {
         kaybol();
         const bool iki67 = borcta() && haberBorc[0].neler.size() == 2;
         hal(soru("s7"));
-        const bool oteki7 = kac() == 1 && haberVar && haberBorc.empty() && haberBu.neler == std::vector<std::string>{"s7 lock-jj"};
-        bak("two ask with one lost notice, and one is answered: it is said for the other", iki67 && oteki7);
+        const bool kalir7 = borcta() && haberBorc[0].neler == std::vector<std::string>{"s7 lock-jj"} && haberBorc[0].deneme == 1;
+        haberBak(GetTickCount64() + 31000);
+        bak("two ask with one lost notice, and one is answered: it is owed for the other, with its own times", iki67 && kalir7 && kac() == 1 && haberVar && haberBu.neler.size() == 1);
+        hal("");
+        temiz();
+        hal(soru("sa") + "," + soru("sb"));
+        kaybol();
+        TakasSart b;
+        b.adim = "lock-jj", b.takas = "sb";
+        haberSoruGoruldu(takasSoruNo(b));
+        const bool yalniz = borcta() && haberBorc[0].neler == std::vector<std::string>{"sa lock-jj"};
+        hal(soru("sb"));
+        haberBak(GetTickCount64() + 31000);
+        bak("one was seen elsewhere, and then the other is answered: nothing is said of the one that was seen", yalniz && kac() == 0 && !haberVar && haberBorc.empty());
         hal("");
         temiz();
         hal(soru("s8") + "," + soru("s9"));
@@ -1751,6 +1764,7 @@ static int kendiniDene(const std::wstring& yol) {
       kaybol();
       haberBak(GetTickCount64() + 86400000);
       const bool birKez = borcta();
+      if (birKez) haberBorc[0].geriAn -= 61000; // more than a minute later
       const bool girdi = gir(0);
       kapa();
       don(2000, [] { return haberVar; });
@@ -1800,11 +1814,21 @@ static int kendiniDene(const std::wstring& yol) {
       odaHazir = true;
       const HWND sahne0 = sahne;
       sahne = baska;
-      const int perdeli = tutar(baska, biz, 5), arkada = tutar(baska, biz + 1, 5), mesgul = tutar(baska, biz + 1, 2);
+      const int perdeli = tutar(baska, biz, 5), arkada = tutar(baska, biz + 1, 5), mesgul = tutar(baska, biz + 1, 2), kilitli = tutar(baska, biz + 1, 1);
       sahne = nullptr;
       const int perdesiz = tutar(baska, biz, 5);
       sahne = sahne0;
       bak("the curtain counts only while it is there, and what Windows says counts beside it", perdeli == TUT_PERDE && !arkada && mesgul == TUT_WINDOWS && !perdesiz);
+      bak("a locked computer is a reason of its own", kilitli == TUT_YOK);
+      sahne = baska;
+      SetWindowPos(baska, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+      const bool ustunde = tutar(baska, biz + 1, 5) == TUT_PERDE;
+      sahne = nullptr;
+      const bool perdesizUst = !tutar(baska, biz + 1, 5);
+      sahne = baska;
+      SetWindowPos(baska, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+      bak("a window of another program that stays above all others does not free the screen from the curtain, one that does not stay there does", ustunde && perdesizUst && !tutar(baska, biz + 1, 5));
+      sahne = sahne0;
       odaHazir = hazirDi;
       // the program of the taskbar: what it puts in front for a moment is no other program, a folder is
       WNDCLASSW kl{};
@@ -1820,20 +1844,23 @@ static int kendiniDene(const std::wstring& yol) {
         MONITORINFO mi{sizeof mi};
         GetMonitorInfoW(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), &mi);
         const RECT& e = mi.rcMonitor;
+        bool tutarAyni = true;
         auto doldurur = [&](DWORD bicim, int eksik, DWORD kim) {
           const HWND h = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"STATIC", L"", bicim, e.left, e.top, e.right - e.left, e.bottom - e.top - eksik, nullptr, nullptr, nullptr, nullptr);
           SetLayeredWindowAttributes(h, 0, 0, LWA_ALPHA);
           ShowWindow(h, SW_SHOWNOACTIVATE);
           SetWindowPos(h, nullptr, e.left, e.top, e.right - e.left, e.bottom - e.top - eksik, SWP_NOZORDER | SWP_NOACTIVATE);
           const bool evet = onDoldurur(h, kim);
+          tutarAyni &= tutar(h, kim, 5) == (evet ? TUT_ON : 0);
           DestroyWindow(h);
           return evet;
         };
         bak("a window of another program that covers its monitor: a film. Not one with a title bar or a frame, nor a smaller one, nor one of this program",
             doldurur(WS_POPUP, 0, biz + 1) && !doldurur(WS_POPUP | WS_CAPTION, 0, biz + 1) && !doldurur(WS_POPUP | WS_THICKFRAME, 0, biz + 1) && !doldurur(WS_POPUP, 1, biz + 1) && !doldurur(WS_POPUP, 0, biz) && !onDoldurur(nullptr, biz));
+        bak("such a window holds a notice back", tutarAyni && !sahne);
       }
       if (baska) DestroyWindow(baska);
-      bak("what Windows says of notices: a film, a game, a presentation and a locked screen hold them back, and nothing else", durumDolu(1) && durumDolu(2) && durumDolu(3) && durumDolu(4) && !durumDolu(5) && !durumDolu(6) && !durumDolu(7) && !durumDolu(0));
+      bak("what Windows says of notices: a film, a game and a presentation hold them back, and nothing else but a locked screen, which is asked for by itself", !durumDolu(1) && durumDolu(2) && durumDolu(3) && durumDolu(4) && !durumDolu(5) && !durumDolu(6) && !durumDolu(7) && !durumDolu(0));
       // when is one unseen
       bak("unseen: never on the screen and over within half a second, or over within two seconds while the screen is taken", haberGorulmedi(false, 499, false) && !haberGorulmedi(false, 500, false) && !haberGorulmedi(true, 63, false) && !haberGorulmedi(true, 344, false) && haberGorulmedi(true, 1999, true) && !haberGorulmedi(true, 2000, true) && haberGorulmedi(false, 63, true));
       temiz();
@@ -1882,7 +1909,7 @@ static int kendiniDene(const std::wstring& yol) {
       denemeTut = 0;
       bak("it had just come when the curtain of a room came over it: it is owed", borcta());
       // no wait is without end
-      for (const int neden : {TUT_WINDOWS, TUT_ON, TUT_PERDE}) {
+      for (const int neden : {TUT_WINDOWS, TUT_ON, TUT_PERDE, TUT_YOK}) {
         temiz();
         denemeTut = neden;
         haberVer(-1, L"question", L"x", HB_SORU);
@@ -1893,8 +1920,8 @@ static int kendiniDene(const std::wstring& yol) {
         beri(590000);
         const bool once6 = !haberVar && haberSira.size() == 1;
         beri(600000);
-        if (neden == TUT_PERDE) {
-          bak("only the curtain of a room holds it back for as long as it is there", once6 && !haberVar && haberSira.size() == 1);
+        if (neden & TUT_KESIN) {
+          bak(neden == TUT_PERDE ? "the curtain of a room holds it back for as long as it is there" : "a locked computer holds it back for as long as it is locked", once6 && !haberVar && haberSira.size() == 1);
           continue;
         }
         const bool verildi6 = verildi(HB_SORU);
@@ -1913,12 +1940,17 @@ static int kendiniDene(const std::wstring& yol) {
       haberVer(-1, L"question", L"x", HB_SORU);
       kaybol();
       const ULONGLONG saat7 = haberBorc.empty() ? 0 : haberBorc[0].sonra;
+      bool dakika = true;
       for (int n = 0; n < 3; n++) {
         haberCek(true);
         haberSal();
         haberBak(GetTickCount64());
         kaybol();
+        haberDondu(); // at once again
+        dakika &= borcta();
+        if (dakika) haberBorc[0].geriAn -= 61000;
       }
+      bak("the user is back again within a minute: it is not tried for that a second time", dakika);
       bak("tried three times because the user was back: the tries by the clock are left", borcta() && haberBorc[0].deneme == 1 && haberBorc[0].kez == 4 && saat7 && haberBorc[0].sonra == saat7);
       // the list of Windows
       temiz();
@@ -2014,6 +2046,207 @@ static int kendiniDene(const std::wstring& yol) {
       bak("a cut-off purchase had to wait: it is given once another program is in front, though a room is open behind it, and so after a menu", girdi12 && durur12 && geldi12 && verildi(HB_YARIM));
       denemeArkada = arkada0;
       kapa();
+      // a notice that was given after ten minutes, and how it ends
+      auto zorla = [&] {
+        temiz();
+        denemeTut = TUT_ON;
+        haberVer(-1, L"question", L"x", HB_SORU);
+        if (!haberSira.empty()) haberSira[0].tutAn = GetTickCount64() - 600000;
+        haberIleri();
+        return verildi(HB_SORU) && haberBu.zorla;
+      };
+      const bool zor1 = zorla();
+      kapandi(1000);
+      bak("given although a film goes on, and closed by the user: it is over", zor1 && !haberVerildi && haberBorc.empty() && haberSira.empty());
+      auto uzerine = [&](int tut) { // it stands there, and that comes over it
+        const bool v = zorla();
+        ileti(WM_APP + 7, 0, NIN_BALLOONSHOW);
+        denemeVar = true;
+        don(300, [] { return haberEkranda; });
+        denemeVar = false;
+        denemeTut = tut;
+        denemeAdim = 800;
+        ileti(WM_APP + 7, 0, NIN_BALLOONTIMEOUT);
+        denemeAdim = adim0;
+        return v && borcta();
+      };
+      const bool perde1 = uzerine(TUT_ON | TUT_PERDE), kilit1 = uzerine(TUT_YOK);
+      denemeTut = 0;
+      bak("such a one, and the curtain of our own room or the lock comes over it: it is owed", perde1 && kilit1);
+      // each has its own ten minutes
+      temiz();
+      denemeTut = TUT_ON;
+      haberVer(3, L"JJ", L"result", HB_SONUC);
+      if (!haberSira.empty()) haberSira[0].tutAn = GetTickCount64() - 600000;
+      uyar(L"until 17:40");
+      const bool kendi = haberVar && haberBu.kutu == HB_SONUC && haberSira.size() == 1 && haberSira[0].kutu == HB_UYARI && haberSira[0].tutAn;
+      temiz();
+      uyar(L"until 17:40");
+      const ULONGLONG eskiAn = GetTickCount64() - 590000;
+      if (!haberSira.empty()) haberSira[0].tutAn = eskiAn;
+      uyar(L"until 17:50");
+      const bool devral = haberSira.size() == 1 && haberSira[0].yazi == L"until 17:50" && haberSira[0].tutAn == eskiAn;
+      temiz();
+      haberVer(-1, L"question", L"x", HB_SORU);
+      haberVer(3, L"JJ", L"result", HB_SONUC);
+      for (Haber& s : haberSira) s.tutAn = eskiAn;
+      denemeTut = 0;
+      haberIleri();
+      const bool bosta = haberVar && haberBu.kutu == HB_SORU && haberSira.size() == 1 && !haberSira[0].tutAn;
+      bak("each waits ten minutes of its own: a warning that is put before it takes nothing from it, a newer warning goes on with those of the older one, and a free screen ends them for all", kendi && devral && bosta);
+      // nobody was there
+      temiz();
+      haberVer(-1, L"question", L"x", HB_SORU);
+      kaybol();
+      bool donus = true;
+      for (const WPARAM ne : {WTS_SESSION_LOCK, WTS_SESSION_UNLOCK, WTS_CONSOLE_CONNECT, WTS_REMOTE_CONNECT}) {
+        if (!haberBorc.empty()) haberBorc[0].geriAn = 0;
+        ileti(WM_WTSSESSION_CHANGE, ne, 0);
+        don(1000, [] { return haberVar; });
+        donus &= ne == WTS_SESSION_LOCK ? borcta() : verildi(HB_SORU);
+        if (haberVar) kaybol();
+      }
+      bak("the computer is unlocked or connected to again: the user is back, and what is owed is given", donus);
+      // Windows never says that it shows it
+      temiz();
+      haberVer(-1, L"question", L"x", HB_SORU);
+      haberBak(haberAn + 19000);
+      const bool bekler13 = verildi(HB_SORU);
+      haberBak(haberAn + 21000);
+      const bool borc13 = borcta();
+      haberVer(3, L"JJ", L"result", HB_SONUC);
+      const bool baska13 = haberVar && haberBu.kutu == HB_SONUC && haberBorc.size() == 1;
+      kapandi(3000);
+      haberBak(GetTickCount64() + 31000);
+      bak("Windows never says that it shows it: it is owed, also when another one comes", bekler13 && borc13 && baska13 && verildi(HB_SORU));
+      temiz();
+      haberVer(-1, L"question", L"x", HB_SORU);
+      haberBak(haberAn + 21000);
+      wcscpy_s(haberSon.szInfo, L"-");
+      ileti(WM_APP + 7, 0, NIN_BALLOONSHOW);
+      const bool gec13 = verildi(HB_SORU) && !haberBu.kez && haberSon.szInfo == std::wstring(L"-");
+      kapandi(3000);
+      bak("and says it later: it stands there as if nothing had been", gec13 && !haberVerildi && haberBorc.empty());
+      temiz();
+      haberVer(-1, L"question", L"x", HB_SORU);
+      haberBak(haberAn + 21000);
+      haberGeri(HB_SORU);
+      wcscpy_s(haberSon.szInfo, L"-");
+      ileti(WM_APP + 7, 0, NIN_BALLOONSHOW);
+      bak("it was answered by then: it is taken back as it comes up", !haberVar && !*haberSon.szInfo);
+      // the places in the list of Windows
+      temiz();
+      haberVer(3, L"JJ", L"result", HB_SONUC);
+      kaybol();
+      const bool biri14 = haberYerler() == 1 << 4;
+      haberGeri(HB_SONUC, 3);
+      const bool alindi14 = !haberYerler();
+      haberVer(-1, L"JJ", L"question", HB_SORU);
+      kapandi(3000);
+      tikla();
+      bak("one was read, and taken out of the list of Windows: it counts no more, and a click on the other opens its place", biri14 && alindi14 && takasPencere && !tepsiPencere);
+      if (takasPencere) DestroyWindow(takasPencere);
+      takasKapat();
+      kapa();
+      temiz();
+      haberVer(3, L"JJ", L"result", HB_SONUC);
+      kaybol();
+      tikla();
+      const bool tiklandi14 = ozPencere && !haberYerler();
+      kapa();
+      temiz();
+      haberVer(3, L"JJ", L"result", HB_SONUC);
+      kapandi(3000);
+      haberVer(2, L"JJ", L"mail", HB_MAIL);
+      kapandi(3000);
+      const bool duran14 = haberYerler() == 1 << 4;
+      tikla();
+      bak("one was clicked there: it counts no more. One that was only followed by another does", tiklandi14 && duran14 && tepsiPencere && !ozPencere);
+      kapa();
+      // the warning, as the desk gives it
+      {
+        const long long simdi = _time64(nullptr) * 1000, saat = 3600000LL;
+        TakasAcik a, b;
+        a.id = "a", b.id = "b", a.kayip = b.kayip = true, a.donus = simdi + 9 * saat, b.donus = simdi - 1;
+        std::map<std::string, TakasDendi> dendi, dendi2;
+        temiz();
+        takasUyarVer({a}, simdi, 1000, dendi, L"one");
+        const bool ilk15 = verildi(HB_UYARI) && haberBu.son == a.donus && haberBu.yazi == takasAcikHaberi(a, simdi) && haberBu.onem == 1;
+        takasUyarVer({a, b}, simdi, 2000, dendi, L"one");
+        const bool ikinci15 = haberSira.size() == 1 && haberSira[0].yazi == takasHemen() && !haberSira[0].son && haberSira[0].onem == 3;
+        bak("the desk's own warning: its kind, its hour, and the sentence of the more urgent swap", ilk15 && ikinci15);
+        // said for b long ago, and now a is the reason
+        dendi.clear();
+        temiz();
+        takasUyarVer({b}, simdi, 1000, dendi, L"one");
+        temiz();
+        takasUyarVer({a, b}, simdi, 1000 + 29 * 60000, dendi, L"one");
+        const bool soyledi = haberVar && haberBu.yazi == takasHemen();
+        temiz();
+        takasUyarVer({a, b}, simdi, 1000 + 31 * 60000, dendi, L"one");
+        const bool sustu15 = !haberVar;
+        takasUyarVer({a, b}, simdi, 1000 + 60 * 60000, dendi, L"one");
+        bak("the more urgent one was said because of another: its half hour begins anew", soyledi && sustu15 && haberVar);
+        // nothing is at stake any more
+        bool hepsi15 = true;
+        for (const int nerede : {0, 1, 2}) { // it stands there, waits, is owed
+          dendi.clear();
+          temiz();
+          denemeTut = nerede == 1 ? TUT_ON : 0;
+          takasUyarVer({b}, simdi, 1000, dendi, L"one");
+          if (nerede == 2) kaybol();
+          const bool once15 = haberDuruyor(HB_UYARI, -1);
+          takasUyarVer({}, simdi, 2000, dendi2, L"two");
+          const bool baskasi15 = haberDuruyor(HB_UYARI, -1);
+          takasUyarVer({}, simdi, 2000, dendi, L"one");
+          hepsi15 &= once15 && baskasi15 && !haberDuruyor(HB_UYARI, -1);
+        }
+        bak("no swap of that wallet is at stake any more: its warning goes, wherever it is. Not when another wallet has none", hepsi15);
+        // two wallets
+        TakasAcik c = a;
+        c.id = "c", c.kayip = false; // it only does not go on
+        dendi.clear(), dendi2.clear();
+        temiz();
+        denemeTut = TUT_ON;
+        takasUyarVer({b}, simdi, 1000, dendi, L"one");
+        takasUyarVer({c}, simdi, 1000, dendi2, L"two");
+        const bool bekleyen = haberSira.size() == 1 && haberSira[0].masa == L"one";
+        denemeTut = 0;
+        temiz();
+        dendi.clear(), dendi2.clear();
+        takasUyarVer({b}, simdi, 1000, dendi, L"one");
+        kaybol();
+        takasUyarVer({a}, simdi, 1000, dendi2, L"two");
+        const bool borclu15 = borcta() && haberBorc[0].masa == L"one";
+        temiz();
+        dendi.clear(), dendi2.clear();
+        denemeTut = TUT_ON;
+        takasUyarVer({a}, simdi, 1000, dendi, L"one");
+        takasUyarVer({b}, simdi, 1000, dendi2, L"two");
+        const bool gecer15 = haberSira.size() == 1 && haberSira[0].masa == L"two";
+        denemeTut = 0;
+        bak("a warning of another wallet takes the place of one that waits or is owed only if no less is at stake", bekleyen && borclu15 && gecer15);
+        // the desk is unlocked, or its window opens
+        bool acilir = true;
+        for (const bool pencere : {false, true})
+          for (const int nerede : {0, 1, 2}) {
+            takasKapat();
+            takasHazir = false;
+            dendi.clear();
+            temiz();
+            denemeTut = nerede == 1 ? TUT_ON : 0;
+            takasUyarVer({b}, simdi, 1000, dendi, L"one");
+            if (nerede == 2) kaybol();
+            const bool once15 = haberDuruyor(HB_UYARI, -1);
+            if (pencere) takasAc();
+            else takasGeldi("{\"type\":\"state\",\"questions\":[],\"swaps\":[],\"ended\":[],\"offers\":[]}");
+            acilir &= once15 && !haberDuruyor(HB_UYARI, -1);
+            denemeTut = 0;
+            if (takasPencere) DestroyWindow(takasPencere);
+          }
+        bak("the desk is unlocked or its window opens: its warning goes, wherever it is", acilir);
+        takasKapat();
+      }
       // Windows answers within the call
       temiz();
       haberVer(-1, L"question", L"x", HB_SORU);
@@ -2411,9 +2644,9 @@ static int kendiniDene(const std::wstring& yol) {
       temiz();
       haberVer(-1, L"question", L"x", HB_SORU);
       haberBak(haberAn + 21000); // a program fills the screen: Windows never shows it
-      const bool gorulmedi = haberVar && !haberVerildi;
+      const bool gorulmedi = !haberVar && !haberVerildi && haberBorc.size() == 1;
       ac();
-      const bool durur = !haberVar && haberSira.size() == 1;
+      const bool durur = !haberVar && haberBorc.size() == 1;
       kapat_();
       haberBak(GetTickCount64());
       bak("a question that was never shown is given again too", gorulmedi && durur && haberVar && haberVerildi && haberBu.kutu == HB_SORU);
@@ -2684,7 +2917,7 @@ static int kendiniDene(const std::wstring& yol) {
         temiz();
         haberVer(2, L"x", L"next");
         haberBak(haberAn + 20000);
-        const bool bekler = haberVar && !haberVerildi;
+        const bool bekler = !haberVar && !haberVerildi && haberBorc.size() == 1;
         wcscpy_s(haberSon.szInfo, L"-");
         tepsiKoy(); // the taskbar is there anew
         const bool yineVer = haberVerildi && haberSon.szInfo == std::wstring(L"next");

@@ -5,13 +5,18 @@ struct Haber {
   int oda = -1;  // the room that a click opens; -1: the window of the icon
   int kutu = 0;  // what it is about: HB_MESAJ, HB_MAIL, HB_SONUC, HB_SORU, HB_TAKAS, HB_YARIM, HB_UYARI; 0: it is not taken back
   std::wstring ust, yazi;
+  int kopya = 0;       // so many of its earlier tries can stand in the list of Windows: each is taken out before the next, but on Server 2022 that failed in 2 of 7 rounds
   int kez = 0, deneme = 0; // so often Windows has ended it before anybody saw it · of these tries, those that the clock made
   ULONGLONG sonra = 0;  // such a one is owed: it is given again from then on. 0: only when the user is back at this program
   bool bekledi = false; // it could not be given at once: before it is given, it is looked where it belongs now
   bool menude = false;  // it waited behind a menu, or was taken back for one
   ULONGLONG tutAn = 0;  // since when it is held back for what Windows says or for a window that covers its monitor (ekranDolu)
   bool zorla = false, geri = false; // it is tried because that has lasted long enough · because the user is back
+  ULONGLONG geriAn = 0; // when it was last tried because the user is back
+  bool sessiz = false;  // Windows never said that it shows it (haberSessiz)
   long long son = 0;    // a warning: the hour that it says. Once that has passed another sentence is given
+  int onem = 0;         // a warning: how urgent (takasOnem)
+  std::wstring masa;    // a warning: the wallet whose swaps it is about
   std::vector<std::string> neler; // the questions it stands for (haberSoruGoruldu)
 };
 static std::vector<Haber> haberSira; // these wait
@@ -36,6 +41,8 @@ static void haberDoldur(NOTIFYICONDATAW& t, const std::wstring& ust, const std::
 }
 static bool haberListede = false; // one that nobody saw can still stand in the list of Windows: this one
 static Haber haberSonKayip;
+static bool haberSessiz = false; // the last one was never said to be shown, and is owed for that: it can still come up
+static int haberYerSay[6] = {};  // so many notices for each place (haberYer) can stand in the list of Windows besides the one that was given last
 static bool haberGonder(const std::wstring& ust, const std::wstring& y) {
   haberDoldur(haberSon, ust, y);
   if (!tepsiVar) return false; // haberBak puts it there
@@ -100,14 +107,15 @@ static int windowsDurum() {
   QUERY_USER_NOTIFICATION_STATE d{};
   return SUCCEEDED(SHQueryUserNotificationState(&d)) ? (int)d : 0;
 }
-// The curtain of a room lies over the whole screen. Windows ends every notice then, unless a window of another program is in front; the taskbar and the desktop are none (Server 2022 and 2025). While the room comes and goes it is in front, whatever Windows says
+// The curtain of a room lies over the whole screen. Windows ends every notice then, unless a window of another program is in front; the taskbar and the desktop are none (Server 2022 and 2025), and one that stays above all others (a pinned video) changes nothing: the room is still the full screen for Windows. Not measured: such a window that covers the whole curtain. While the room comes and goes it is in front, whatever Windows says
 static bool perdeOrter(HWND on, DWORD biz) {
   DWORD kim = 0;
-  return !odaHazir || kabukMu(on, kabukSurec()) || !GetWindowThreadProcessId(on, &kim) || kim == biz;
+  return !odaHazir || kabukMu(on, kabukSurec()) || !GetWindowThreadProcessId(on, &kim) || kim == biz || (GetWindowLongPtrW(on, GWL_EXSTYLE) & WS_EX_TOPMOST);
 }
-static bool durumDolu(int d) { return d == QUNS_NOT_PRESENT || d == QUNS_BUSY || d == QUNS_RUNNING_D3D_FULL_SCREEN || d == QUNS_PRESENTATION_MODE; } // not for "do not disturb": that can last for days, and Windows says nothing of it here
-enum { TUT_PERDE = 1, TUT_WINDOWS = 2, TUT_ON = 4 }; // why Windows would show no notice now: the curtain of a room · it says so itself · a window covers its monitor
-static int tutar(HWND on, DWORD biz, int durum) { return (sahne && perdeOrter(on, biz) ? TUT_PERDE : 0) | (durumDolu(durum) ? TUT_WINDOWS : 0) | (onDoldurur(on, biz) ? TUT_ON : 0); }
+static bool durumDolu(int d) { return d == QUNS_BUSY || d == QUNS_RUNNING_D3D_FULL_SCREEN || d == QUNS_PRESENTATION_MODE; } // not for "do not disturb": that can last for days, and Windows says nothing of it here
+enum { TUT_PERDE = 1, TUT_WINDOWS = 2, TUT_ON = 4, TUT_YOK = 8 }; // why Windows would show no notice now, or nobody would see it: the curtain of a room · it says so itself · a window covers its monitor · nobody is there: locked, a screen saver, another user
+static const int TUT_KESIN = TUT_PERDE | TUT_YOK; // these are no guess: a notice given then is lost
+static int tutar(HWND on, DWORD biz, int durum) { return (sahne && perdeOrter(on, biz) ? TUT_PERDE : 0) | (durum == QUNS_NOT_PRESENT ? TUT_YOK : durumDolu(durum) ? TUT_WINDOWS : 0) | (onDoldurur(on, biz) ? TUT_ON : 0); }
 static int ekranTut() {
 #ifdef JJ_DENETIM
   if (denemeKay) return denemeTut;
@@ -115,20 +123,24 @@ static int ekranTut() {
   return tutar(GetForegroundWindow(), GetCurrentProcessId(), windowsDurum());
 }
 static const ULONGLONG HABER_TUT = 600000; // what Windows says and a window that covers its monitor hold a notice back for so long at most: it can be another monitor, and it can last all day
-static bool ekranDolu(ULONGLONG simdi) { // Windows would show no notice now: it ends one after some tens of milliseconds, and says all the same that it was shown. So the first of them waits, and is asked again soon
+static bool ekranDolu(ULONGLONG simdi, size_t kac) { // Windows would show no notice now: it ends one after some tens of milliseconds, and says all the same that it was shown. So they wait, and it is asked again soon. kac: so many of them could be given
   static int dendi = 0;
   const int tut = ekranTut();
-  if (tut && tut != dendi) kayit("bildirim bekliyor: oda %d, Windows %d, tam ekran %d", !!(tut & TUT_PERDE), !!(tut & TUT_WINDOWS), !!(tut & TUT_ON));
+  if (tut && tut != dendi) kayit("bildirim bekliyor: oda %d, Windows %d, tam ekran %d", !!(tut & TUT_PERDE), !!(tut & (TUT_WINDOWS | TUT_YOK)), !!(tut & TUT_ON));
   dendi = tut;
   if (!tut) {
-    haberSira[0].zorla = false;
-    haberSira[0].tutAn = 0;
+    for (Haber& h : haberSira) h.zorla = false, h.tutAn = 0;
     return false;
   }
-  if (!(tut & TUT_PERDE)) { // under the curtain every one was lost: that is no guess, and it goes when another program is in front
+  if (!(tut & TUT_KESIN)) { // under the curtain every one was lost, and it goes when another program is in front; and whoever has locked the computer comes back
     for (Haber& h : haberSira)
       if (!h.tutAn) h.tutAn = simdi;
-    if (simdi - haberSira[0].tutAn >= HABER_TUT) return !(haberSira[0].zorla = true); // once all the same: whether it was seen is known then
+    for (size_t n = 0; n < kac; n++)
+      if (simdi - haberSira[n].tutAn >= HABER_TUT) { // each has its own time: this one now, though another is before it. Once all the same: whether it was seen is known then
+        std::rotate(haberSira.begin(), haberSira.begin() + n, haberSira.begin() + n + 1);
+        haberSira[0].zorla = true;
+        return false;
+      }
   }
   haberSor();
   return true;
@@ -137,33 +149,60 @@ static bool takasMi(const Haber& h) { return h.kutu & (HB_SORU | HB_TAKAS | HB_U
 static void haberSirala(const Haber& h) { // money that waits for its user comes before a message of a stranger, and money that can be lost before everything
   haberSira.insert(h.kutu & HB_UYARI ? haberSira.begin() : takasMi(h) ? std::find_if_not(haberSira.begin(), haberSira.end(), takasMi) : haberSira.end(), h);
 }
+static const ULONGLONG HABER_GERI = 60000; // one is tried only so often because the user is back: with "do not disturb" on every click would lose it once more
 static void haberBorcBak(ULONGLONG simdi, bool dondu = false) {
   for (size_t n = 0; n < haberBorc.size();) {
-    if (!dondu && (!haberBorc[n].sonra || simdi < haberBorc[n].sonra)) n++;
+    const Haber& o = haberBorc[n];
+    if (dondu ? o.geriAn && simdi - o.geriAn < HABER_GERI : !o.sonra || simdi < o.sonra) n++;
     else {
-      Haber h = haberBorc[n];
+      Haber h = o;
       haberBorc.erase(haberBorc.begin() + n);
       h.bekledi = true;
       h.geri = dondu;
+      if (dondu) h.geriAn = simdi;
       haberSirala(h);
     }
   }
 }
-static void haberDondu() { haberBorcBak(0, true); } // the user is back at this program: what is owed is given again. Not at once, for what was just opened can take it back (haberBak)
-static int haberYerler = 0; // the places that notices in the list of Windows can lead to besides the last one: a bit for each
-static int haberYer(const Haber& h) { return h.oda >= 0 ? 2 << h.oda : takasMi(h) ? 32 : 1; }
-static bool haberEskidi(const Haber& h) { // there is a newer warning: what the older one says is not so any more
-  return h.kutu & HB_UYARI && std::any_of(haberSira.begin(), haberSira.end(), [](const Haber& s) { return s.kutu & HB_UYARI; });
+static void haberDondu() { haberBorcBak(GetTickCount64(), true); } // the user is back at this program: what is owed is given again. Not at once, for what was just opened can take it back (haberBak)
+static int haberYer(const Haber& h) { return h.oda >= 0 ? 1 + h.oda : takasMi(h) ? 5 : 0; } // where a click leads: the window of the icon, a room, the desk
+static void haberYerDus(const Haber& h) { // it was clicked, answered or read: it counts no more
+  int& n = haberYerSay[haberYer(h)];
+  n = std::max(0, n - h.kopya);
+}
+static int haberYerler() { // a bit for each place to which one in the list of Windows can lead, besides the last one
+  int l = 0;
+  for (int n = 0; n < 6; n++) l |= haberYerSay[n] ? 1 << n : 0;
+  return l;
+}
+static int uyariOnem(const Haber& h) { return h.son && _time64(nullptr) * 1000 >= h.son ? 3 : h.onem; }
+static bool uyariGecer(const Haber& yeni, const Haber& eski) { // the newer warning takes the place of the older: it is about the same wallet, or about another one where no less is at stake
+  if (yeni.masa == eski.masa) return true;
+  const int y = uyariOnem(yeni), e = uyariOnem(eski);
+  return y != e ? y > e : !eski.son || y == 3 || yeni.son <= eski.son;
+}
+static bool haberEskidi(const Haber& h) { // a newer warning waits that takes its place. If not, this one takes the place of those
+  if (!(h.kutu & HB_UYARI)) return false;
+  auto uyari = [](const Haber& s) { return s.kutu & HB_UYARI; };
+  if (std::any_of(haberSira.begin(), haberSira.end(), [&](const Haber& s) { return uyari(s) && uyariGecer(s, h); })) return true;
+  haberSira.erase(std::remove_if(haberSira.begin(), haberSira.end(), uyari), haberSira.end());
+  return false;
 }
 static bool haberGorulmedi(bool ekranda, DWORD ms, bool dolu) { // it was on the screen · so long after Windows had shown it it was over · the screen is taken now. The X of a notice says the same as this, but only after it was on the screen, and on a screen that is free
   return (!ekranda && ms < 500) || (dolu && ms < 2000);
 }
-static void haberBorclu() { // Windows has ended it and nobody saw it. Server 2022 keeps it in its list until it is given again, Server 2025 does not
+static void haberBorclu(bool sessiz = false) { // Windows has ended it and nobody saw it; sessiz: or never said that it shows it. Server 2022 keeps it in its list until it is given again, Server 2025 does not
   Haber h = haberBu;
   haberVar = haberVerildi = false;
-  haberListede = true;
+  haberListede = !sessiz; // one that can still come up is not taken back before that: it would stay for good on Windows 10 (haberGec)
   haberSonKayip = h;
-  haberYerler |= haberYer(h);
+  haberYerSay[haberYer(h)]++;
+  h.kopya++;
+  haberSessiz = sessiz;
+  for (Haber& s : haberBorc) s.sessiz = false;
+  for (Haber& s : haberSira) s.sessiz = false;
+  h.sessiz = sessiz;
+  if (sessiz) kayit("bildirim: Windows gosterdigini soylemedi, beklenmiyor");
   const ULONGLONG simdi = GetTickCount64();
   h.kez++;
   if (h.zorla) h.sonra = simdi + haberAra[0]; // the screen was taken: the tries by the clock are for later
@@ -177,6 +216,20 @@ static void haberBorclu() { // Windows has ended it and nobody saw it. Server 20
   if (h.sonra) kayit("bildirim gorulmeden bitti: %d. kez, %d sn sonra yeniden", h.kez, h.sonra > simdi ? (int)((h.sonra - simdi) / 1000) : 0);
   else kayit("bildirim gorulmeden bitti: %d. kez, kullanici donunce yeniden", h.kez);
   haberSor(); // not at once: Windows says it twice
+}
+static bool haberSessizAl(Haber& h) { // the one that Windows has never said to be shown, if it is still owed and none was given since
+  if (!std::exchange(haberSessiz, false) || haberVar) return false;
+  for (std::vector<Haber>* l : {&haberSira, &haberBorc})
+    if (const auto s = std::find_if(l->begin(), l->end(), [](const Haber& o) { return o.sessiz; }); s != l->end()) {
+      h = *s;
+      l->erase(s);
+      h.sessiz = false; // that try is not over
+      h.kez--;
+      h.kopya--;
+      if (haberYerSay[haberYer(h)]) haberYerSay[haberYer(h)]--;
+      return true;
+    }
+  return false;
 }
 static bool bildirimVar();
 static DWORD mesajAn() { // when Windows said what is being handled now: this thread can have been busy since
@@ -221,13 +274,13 @@ static void haberIleri() { // the next one, if none is on the screen
   // of this program: what was chosen in the menu can be that window. It has time until the window is closed or another program is in front
   const bool yolda = ozPencere && ozRenk == 3 && !odaSonuyor && (!odaHazir || odaOnde()), acik = pencereAcik() && bizOnde();
   auto durur = [&](const Haber& h) { return (h.kutu & HB_YARIM) && (yolda || (h.menude && acik)); };
-  std::stable_partition(haberSira.begin(), haberSira.end(), [&](const Haber& h) { return !durur(h); }); // it holds up no other one
-  if (!haberSira.empty() && durur(haberSira[0])) return;
-  if (haberSira.empty() || ekranDolu(GetTickCount64())) return;
+  const size_t kac = std::stable_partition(haberSira.begin(), haberSira.end(), [&](const Haber& h) { return !durur(h); }) - haberSira.begin(); // it holds up no other one
+  if (!kac || ekranDolu(GetTickCount64(), kac)) return;
   Haber h = haberSira[0];
   if (h.son && _time64(nullptr) * 1000 >= h.son) { // the hour has passed while it waited
     h.yazi = takasHemen();
     h.son = 0;
+    h.onem = 3;
   }
   haberBaskasi = bildirimVar();
   // It counts as given before Windows is asked: should Windows answer within the call, the same one is not given twice
@@ -244,7 +297,8 @@ static void haberIleri() { // the next one, if none is on the screen
     haberAn = an;
     return;
   }
-  if (vardi) haberYerler |= haberYer(once);
+  if (vardi) haberYerSay[haberYer(once)]++;
+  haberSessiz = false;
   haberBu.menude = true; // if it is ever given again
   // haberBakis stays: accepted is not shown, and until then the one before it can be what stands there (haberTiklandi, haberKaldir). Which of two Windows shows it does not say: the next to come is taken for this one
 }
@@ -255,9 +309,11 @@ static void haberYeniden() { // the icon was put there again: what stood on the 
     haberVar = false;
   }
   haberVerildi = false;
+  if (Haber h; haberSessizAl(h)) haberSira.insert(haberSira.begin(), h);
   haberIleri();
 }
 static void haberBak(ULONGLONG simdi) { // Windows does not always say that a notice is over, and in its quiet time it does not show one: that must not hold up the others
+  if (haberVerildi && haberVar && !haberGoruldu && simdi - haberAn >= 20000) haberBorclu(true);
   if (haberVerildi && simdi - haberAn >= (!haberGoruldu ? 20000u : !haberSira.empty() && takasMi(haberSira[0]) ? 30000u : 300000u)) haberVerildi = false;
   int ne = 0;
   for (int n = 0; n < 2; n++)
@@ -295,7 +351,10 @@ static void haberCek(bool resimde) { // resimde: the menu on the picture. Whoeve
   haberDurur++;
   auto ilk = [](const Haber& h) { return !h.kutu && h.oda < 0; };
   if (!resimde)
-    for (std::vector<Haber>* l : {&haberSira, &haberBorc}) l->erase(std::remove_if(l->begin(), l->end(), ilk), l->end());
+    for (std::vector<Haber>* l : {&haberSira, &haberBorc}) l->erase(std::remove_if(l->begin(), l->end(), [&](const Haber& h) {
+        if (ilk(h)) haberYerDus(h);
+        return ilk(h);
+      }), l->end());
   if (!resimde && haberListede && ilk(haberSonKayip)) haberGonder(L"", L"");
   if (!haberVar) return;
   const Haber h = haberBu;
@@ -343,7 +402,7 @@ static void haberGider() {
     Sleep(10);
   };
   if (!tepsiVar) return;
-  if (haberVar || haberGec || haberBakis) {
+  if (haberVar || haberGec || haberBakis || haberSessiz) {
     if (GetTickCount64() - haberAn < 1000 || bildirimVar()) pencereOrt(true); // it is waited for, and they would take no click meanwhile
     bool dedi = haberGoruldu;
     auto ekranda = [&] {
@@ -362,22 +421,46 @@ static void haberGider() {
   tepsiGonder(NIM_DELETE, &tepsi);
   tepsiVar = false;
 }
+static void haberAyikla(const std::function<bool(Haber&)>& bitti) { // bitti: this one goes, wherever it is
+  auto gider = [&](Haber& h) {
+    const Haber once = h;
+    if (!bitti(h)) return false;
+    haberYerDus(once);
+    return true;
+  };
+  for (std::vector<Haber>* l : {&haberSira, &haberBorc}) l->erase(std::remove_if(l->begin(), l->end(), gider), l->end());
+  if (haberListede && bitti(haberSonKayip) && !haberVar) haberGonder(L"", L""); // out of the list of Windows
+  if (haberVar && gider(haberBu)) {
+    const bool bitmis = haberBitmis();
+    haberVar = haberVerildi = false;
+    if (bitmis) haberGonder(L"", L""); // out of the list of Windows, and nothing to look for
+    else haberBosalt();
+  }
+}
 static void haberKoy(Haber h) {
   auto ayni = [&](const Haber& o) { return o.kutu == h.kutu && o.oda == h.oda && o.ust == h.ust && o.yazi == h.yazi; };
   auto ekle = [](Haber& nereye, const Haber& o) {
     for (const std::string& n : o.neler)
       if (std::find(nereye.neler.begin(), nereye.neler.end(), n) == nereye.neler.end()) nereye.neler.push_back(n);
   };
-  if (h.kutu & HB_UYARI) // of the warnings only the newest is true: the hour in an older one can have passed
+  if (h.kutu & HB_UYARI && h.yazi.empty()) { // no new one: no more than this is at stake in that wallet now, and what says more goes
+    haberAyikla([&](Haber& o) { return o.kutu & HB_UYARI && o.masa == h.masa && uyariOnem(o) > h.onem; });
+    return haberIleri();
+  }
+  if (h.kutu & HB_UYARI) { // only one of the warnings waits: of one wallet the newest, for the hour in an older one can have passed; of two the more urgent
+    for (const std::vector<Haber>* l : {&haberSira, &haberBorc})
+      if (std::any_of(l->begin(), l->end(), [&](const Haber& o) { return o.kutu & HB_UYARI && !uyariGecer(h, o); })) return;
     for (std::vector<Haber>* l : {&haberSira, &haberBorc})
       for (size_t n = 0; n < l->size();) {
         const Haber& o = (*l)[n];
         if (!(o.kutu & HB_UYARI)) n++;
         else {
+          h.kopya += o.kopya;
           if (o.tutAn && (!h.tutAn || o.tutAn < h.tutAn)) h.tutAn = o.tutAn; // held back since then
           l->erase(l->begin() + n);
         }
       }
+  }
   if (takasMi(h)) { // two swaps ask: one sentence, not the same one twice in a row
     Haber* o = haberVerildi && haberVar && ayni(haberBu) ? &haberBu : nullptr;
     if (const auto s = std::find_if(haberSira.begin(), haberSira.end(), ayni); !o && s != haberSira.end()) o = &*s;
@@ -388,6 +471,7 @@ static void haberKoy(Haber h) {
     if (!ayni(o) && !(o.kutu & h.kutu & 3)) n++;
     else {
       ekle(h, o);
+      h.kopya += o.kopya;
       if ((o.kutu | h.kutu) & 3 && o.kutu != h.kutu) { // a message and a mail, and one of them again
         h.kutu |= o.kutu;
         h.oda = h.kutu & 1 ? 1 : 2;
@@ -450,17 +534,6 @@ static bool soruOnde(HWND h) { // the window that has the keys keeps them when a
   return h == takasPencere || soruMu(h);
 }
 static bool takasVar();
-static void haberAyikla(const std::function<bool(Haber&)>& bitti) { // bitti: this one goes, wherever it is
-  haberSira.erase(std::remove_if(haberSira.begin(), haberSira.end(), bitti), haberSira.end());
-  haberBorc.erase(std::remove_if(haberBorc.begin(), haberBorc.end(), bitti), haberBorc.end());
-  if (haberListede && bitti(haberSonKayip) && !haberVar) haberGonder(L"", L""); // out of the list of Windows
-  if (haberVar && bitti(haberBu)) {
-    const bool bitmis = haberBitmis();
-    haberVar = haberVerildi = false;
-    if (bitmis) haberGonder(L"", L""); // out of the list of Windows, and nothing to look for
-    else haberBosalt();
-  }
-}
 // One question of the swap desk was seen, and not by its notice: that one says it no more. One that stands for another question too stays. no: takasSoruNo
 static bool haberSoruGoruldu(const std::string& no) {
   bool vardi = false;
@@ -629,12 +702,18 @@ static bool haberTiklandi(UINT ne) { // true: a room or the swap desk was opened
   if (ne == NIN_BALLOONSHOW) {
     haberGoruldu = true;
     haberDediAn = mesajAn();
+    if (haberDurur) haberSessiz = false; // not over a menu: it is taken back below, and stays owed
+    else if (Haber gec; haberSessizAl(gec)) { // it comes up only now
+      haberBu = gec;
+      haberVar = haberVerildi = true;
+    }
     if (haberVar) haberGozle();
     if (!haberVar) haberBosalt(); // it comes up only now, however long ago it was taken back. The empty one is not said to be shown, so this does not go in a circle
     else haberBakis = 0;          // what stands there from now on is this one
   }
   if ((ne == NIN_BALLOONTIMEOUT || ne == NIN_BALLOONHIDE) && haberGoruldu) { // one that was not shown yet is not over: this is said about the one before it
-    if (haberVar && haberVerildi && haberGorulmedi(haberEkranda, mesajAn() - haberDediAn, !haberBu.zorla && ekranTut())) {
+    const int tut = ekranTut();
+    if (haberVar && haberVerildi && haberGorulmedi(haberEkranda, mesajAn() - haberDediAn, (haberBu.zorla ? tut & TUT_KESIN : tut) != 0)) { // zorla: given although a window covered its monitor, which says nothing any more
       haberBorclu();
       return false;
     }
@@ -645,12 +724,16 @@ static bool haberTiklandi(UINT ne) { // true: a room or the swap desk was opened
   const Sayan secim(secimSuruyor);
   Haber h = haberVar ? haberBu : Haber{};
   if (!haberVerildi) { // in the list of Windows, which does not say which one: it is known only if all that can stand there lead to the same place
-    const int yer = haberYerler | (haberVar ? haberYer(haberBu) : 0);
-    auto kayip = [&](const Haber& s) { return s.kez && haberYer(s) == yer; };
+    const int yer = haberYerler() | (haberVar ? 1 << haberYer(haberBu) : 0);
+    auto kayip = [&](const Haber& s) { return s.kez && 1 << haberYer(s) == yer; };
+    if (!haberVar && !(yer & (yer - 1)) && std::none_of(haberSira.begin(), haberSira.end(), kayip) && std::none_of(haberBorc.begin(), haberBorc.end(), kayip))
+      for (int& n : haberYerSay) n = std::max(0, n - 1); // one that was only followed by another: that place alone has any
     if (yer & (yer - 1)) h = Haber{}; // the window of the icon, and nothing is over
     else
       for (std::vector<Haber>* l : {&haberSira, &haberBorc}) {
         if (const auto s = std::find_if(l->begin(), l->end(), kayip); s != l->end()) h = *s;
+        for (const Haber& s : *l)
+          if (kayip(s)) haberYerDus(s);
         l->erase(std::remove_if(l->begin(), l->end(), kayip), l->end());
       }
     if (yer & (yer - 1)) {
@@ -659,6 +742,7 @@ static bool haberTiklandi(UINT ne) { // true: a room or the swap desk was opened
     }
     haberListede = false; // Windows takes it away itself
   }
+  if (haberVar) haberYerDus(haberBu);
   haberVar = haberVerildi = false; // one that was clicked is not looked for: Windows takes it away itself
   if (h.oda >= 0 || takasMi(h)) haberAc(h);
   haberIleri();

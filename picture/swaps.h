@@ -503,19 +503,18 @@ static void takasYenile() {
   takasOkut();
 }
 // notice from the icon next to the clock: when a decision is awaited or a swap has ended while the window is hidden
-static void takasHaber(const char* ne, const std::wstring& y, int kutu = HB_TAKAS, const std::string& soru = "", long long son = 0) { // taken back when the desk is opened (takasAc). soru: takasSoruNo · son: the hour that it says
+static void takasHaber(const char* ne, const std::wstring& y, int kutu = HB_TAKAS, const std::string& soru = "") { // taken back when the desk is opened (takasAc). soru: takasSoruNo
   kayit("takas haberi: %s", ne); // no amounts in the log
   Haber h;
   h.kutu = kutu;
   h.ust = L"JJ";
   h.yazi = y;
-  h.son = son;
   if (!soru.empty()) h.neler.push_back(soru);
   haberYolla(h);
 }
-static std::string takasSoruNo(const TakasSart& q) { return q.takas + " " + q.adim; } // one question, by which its notice knows it
+static std::string takasSoruNo(const TakasSart& q) { return q.takas + " " + q.adim; } // one question, by which its notice knows it. New terms for the same step are the same question: it is not said again
 static bool takasVar() { return takasPencere && IsWindowVisible(takasPencere); } // the desk is open, wherever its window stands
-static bool takasOnde() { return takasVar(); } // the user sees what the desk shows, so no notice is needed
+static bool takasOnde() { return takasVar(); } // no notice is needed, for the desk shows it. Today that means only that its window is open: minimised, behind another program or under a room counts too, and nothing is said then
 
 // ---- drawing
 static std::wstring takasAnlat(const TakasAcik& t) {
@@ -595,6 +594,24 @@ static int takasUyar(const std::vector<TakasAcik>& l, long long simdi, unsigned 
       if (o == 3 && !d.ilk) d.ilk = an + 1; // 0: not yet
     }
   return en;
+}
+static void takasUyarVer(const std::vector<TakasAcik>& l, long long simdi, unsigned long long an, std::map<std::string, TakasDendi>& dendi, const std::wstring& masa) { // l: the open swaps of this wallet, just read
+  Haber h;
+  h.kutu = HB_UYARI;
+  h.masa = masa;
+  h.onem = l.empty() ? -1 : takasOnem(takasEnAcil(l, simdi), simdi);
+  haberYolla(h); // without a text: a warning that says more than that goes
+  if (takasUyar(l, simdi, an, dendi) < 0) return;
+  const TakasAcik& t = takasEnAcil(l, simdi);
+  TakasDendi& d = dendi[t.id]; // said now, though another one can be the reason
+  d.onem = h.onem;
+  d.an = an;
+  if (h.onem == 3 && !d.ilk) d.ilk = an + 1;
+  h.ust = L"JJ";
+  h.yazi = takasAcikHaberi(t, simdi);
+  h.son = h.onem % 3 ? t.donus : 0;
+  kayit("takas haberi: %s", "acik takas");
+  haberYolla(h);
 }
 static void takasCizim(Panel& P, Gdiplus::Graphics& g) {
   Gdiplus::FontFamily aile(L"Segoe UI"), hafif(L"Segoe UI Light"), sabitYazi(L"Consolas");
@@ -950,12 +967,12 @@ static void takasGeldi(const std::string& s) {
     takasSorun = harfRakam(s, "trouble");
     takasSayi = takasSuren();
     auto var = [](const std::vector<TakasSart>& l, const TakasSart& q) { return std::any_of(l.begin(), l.end(), [&](const TakasSart& e) { return e.takas == q.takas && e.adim == q.adim; }); };
-    bool yine = false;
-    if (!std::all_of(eskiSoru.begin(), eskiSoru.end(), [&](const TakasSart& e) { return var(takasSoru, e); })) yine = haberGeri(HB_SORU); // answered, or no longer asked. A notice does not know its question: all go, and those of the others are given again
+    for (const TakasSart& e : eskiSoru)
+      if (!var(takasSoru, e)) haberSoruGoruldu(takasSoruNo(e)); // answered, or no longer asked. The others stay as they are
     for (const TakasSart& q : takasSoru) {
       const bool yeni = !var(eskiSoru, q);
       if (yeni) kayit("takas: karar bekliyor (%s)", q.adim.c_str());
-      if ((yeni || yine) && !takasOnde()) takasHaber("soru", takasSoruHaberi(), HB_SORU, takasSoruNo(q));
+      if (yeni && !takasOnde()) takasHaber("soru", takasSoruHaberi(), HB_SORU, takasSoruNo(q));
     }
     if (takasG == TG_ONAY && takasSart.adim != "take-offer" && !takasBekler) { // are the terms on the screen still the same
       const TakasSart* yeni = nullptr;
@@ -1440,9 +1457,7 @@ static void takasDongu() {
     }
     const long long simdi = _time64(nullptr) * 1000;
     if (takasAcikMasa) continue; // opened while the swaps were read
-    if (takasUyar(l, simdi, GetTickCount64(), dendi) < 0) continue;
-    const TakasAcik& t = takasEnAcil(l, simdi);
-    takasHaber("acik takas", takasAcikHaberi(t, simdi), HB_UYARI, "", takasOnem(t, simdi) % 3 ? t.donus : 0);
+    takasUyarVer(l, simdi, GetTickCount64(), dendi, k);
   }
 }
 #ifdef JJ_DENETIM
