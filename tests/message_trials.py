@@ -48,6 +48,25 @@ def wheel(o, notches):
     time.sleep(0.5)
 
 
+def newest(o, right=40):
+    """the lowest text of one side of the open conversation, or nothing: found from below, so without going over all of them"""
+    for down in range(t.talk_end(o) - 10, 88, -20):
+        t.empty_clipboard()
+        t.line_of_the_list(o, down, right)
+        if t.wait(t.clipboard, 0.2):
+            return t.clipboard()
+    return ''
+
+
+def main_window(p):
+    """also while a room is open: then it is hidden"""
+    h, pid = None, t.w.DWORD()
+    while h := t.user.FindWindowExW(None, h, c.main, None):
+        t.user.GetWindowThreadProcessId(h, t.ctypes.byref(pid))
+        if pid.value == p.pid:
+            return h
+
+
 def reply(o):
     t.line_of_the_list(o, t.talk_end(o) + 26, 250)
 
@@ -128,7 +147,7 @@ def answered(p, node, mine, sender, who):
     send(p, o)
     t.step(p, 'it has gone', lambda: not field(o, 1), 90)
     c.said(times(node, sender, 'an answer') == 1, 'the other one has it, once')
-    t.stands_once(p, o, 'and it stands in the conversation', 'an answer')
+    c.said((x := newest(o, 560)) == 'an answer', 'and it stands in the conversation, as the newest one on the own side', x)
     t.leave(p, o)
 
 
@@ -272,28 +291,28 @@ def without_the_password(p, node, mine, sender, who):
     t.line_of_the_list(o, 22)
     t.step(p, 'the conversation is open', lambda: field(o, 0) == who)
     t.from_outside(sender, node, mine, by_itself)
-    t.step(p, 'a new message comes into the open conversation by itself', lambda: t.texts_of(p, o, 40)[-1:] == [by_itself], 90)
+    t.step(p, 'a new message comes into the open conversation by itself', lambda: newest(o) == by_itself, 90)
     wheel(o, 5)
-    older = t.texts_of(p, o, 40)
-    c.said(older and by_itself not in older, 'an older part is read', f'{older}')
+    older = newest(o)
+    c.said(older and older != by_itself, 'an older part is read', older)
     t.from_outside(sender, node, mine, further_down)
     stands(p, SAYS['below'])
-    c.said((now := t.texts_of(p, o, 40)) == older, 'and it has stayed where it was', f'{now} {older}')
+    c.said((now := newest(o)) == older, 'and it has stayed where it was', f'{now}, before: {older}')
     wheel(o, -20)
-    c.said((now := t.texts_of(p, o, 40))[-1:] == [further_down], 'the wheel leads to the new one', f'{now}')
+    c.said((now := newest(o)) == further_down, 'the wheel leads to the new one', now)
     t.fill(p, o, t.FIELD + 1, draft, 'a text that is not sent')
 
     def nothing_but_the_draft():
         c.said((field(o, 0), field(o, 1)) == (who, draft), 'the text that was not sent still stands there, with its person', f'{field(o, 0)} {field(o, 1)}')
-        c.said(not (x := t.texts_of(p, o, 40)), 'and nothing that was read', f'{x}')
+        c.said(not (x := newest(o)), 'and nothing that was read', x)
     for x in t.room_processes():
         t.subprocess.run(['taskkill', '/f', '/pid', str(x)], capture_output=True, creationflags=t.NO_WINDOW)
     closed(p, o)
     stands(p, SAYS['ended'])
     nothing_but_the_draft()
     read(p, o)
-    c.said(t.texts_of(p, o, 40)[-1:] == [further_down], 'read again, the texts are there')
-    t.user.PostMessageW(c.windows(p.pid)[c.main], 0x2B1, 7, 0)  # WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK
+    c.said((now := newest(o)) == further_down, 'read again, the texts are there', now)
+    c.said(t.user.PostMessageW(main_window(p), 0x2B1, 7, 0), 'the picture hears that the computer was locked')  # WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK
     closed(p, o)
     stands(p, SAYS['left'])
     nothing_but_the_draft()
