@@ -1237,15 +1237,21 @@ static Gdiplus::RectF odaParolaAlti() { // the line below the password: at least
 }
 // The rows of a list. The letters do not get smaller with the screen, so a line is at least as high as they are and what stands below it moves down
 struct SatirOlcu {
+  int bas = 0, basB = 0; // the first line of a person or a mail: the name, and the time beside it
   int konu = 0, konuB = 0, metin = 0, metinB = 0, boy = 0; // from the top of the row: the subject (of a transaction the amount) · the last line
 };
 static int satirBoyu(float harf, float yer) { return std::max(ow(yer), (int)ceilf(oyazi(harf) * 1.4f)); }
 static SatirOlcu odaSatirOlcu(int tur) {
   SatirOlcu o;
   o.boy = ow(tur == 0 ? 62.f : tur == 3 ? 82.f : tur == 1 ? 104.f : 118.f);
-  if (tur == 1) o.metin = ow(44), o.metinB = ow(52);
+  o.bas = ow(8), o.basB = satirBoyu(13, 34);
+  const int ikinci = std::max(ow(44), o.bas + o.basB);
+  if (tur == 1) {
+    o.metin = ikinci, o.metinB = ow(52);
+    o.boy += ikinci - ow(44);
+  }
   if (tur == 2) {
-    o.konu = ow(44), o.konuB = satirBoyu(17, 24);
+    o.konu = ikinci, o.konuB = satirBoyu(17, 24);
     o.metin = o.konu + std::max(ow(26), o.konuB + ow(2)), o.metinB = satirBoyu(15, 27);
     o.boy = std::max(o.boy, o.metin + o.metinB + ow(20));
   }
@@ -1543,9 +1549,9 @@ static void odaStatikCiz() {
           g.DrawString(r.orta.c_str(), -1, &fKucuk, Gdiplus::RectF((float)sol, fy + so.metin, gen - od.Width - ow(16), (float)so.metinB), &ust, &soluk);
           g.DrawString(r.konu.c_str(), -1, &fKucuk, Gdiplus::RectF(sol + gen * 0.3f, fy + so.metin, gen * 0.7f, (float)so.metinB), &sagUst, &soluk);
         } else { // a person or a mail: name and time on top, for mail the subject, below it the start of the (last) text
-          g.DrawString(r.ad.c_str(), -1, &fKim, Gdiplus::RectF((float)(sol - ow(4)), fy + ow(8), gen * 0.58f, (float)ow(34)), &ust, &beyaz);
+          g.DrawString(r.ad.c_str(), -1, &fKim, Gdiplus::RectF((float)(sol - ow(4)), fy + so.bas, gen * 0.58f, (float)so.basB), &ust, &beyaz);
           std::wstring zs = r.uyari && r.tur == 2 ? D(L"İMZA TUTMUYOR   \u00B7   ") + r.sag : r.sag;
-          g.DrawString(zs.c_str(), -1, &fKucuk, Gdiplus::RectF(sol + gen * 0.40f, fy + ow(8), gen * 0.60f, (float)ow(34)), &saga,
+          g.DrawString(zs.c_str(), -1, &fKucuk, Gdiplus::RectF(sol + gen * 0.40f, fy + so.bas, gen * 0.60f, (float)so.basB), &saga,
                        r.yeni ? &vurgu : r.uyari ? &beyaz : &soluk);
           const float yy = fy + so.metin;
           if (r.tur == 2)
@@ -1901,6 +1907,21 @@ static void odaUcBak(int mx, int my) { // when the mouse comes near the tip of a
   odaIpucuY = (int)ey;
   odaYenile();
 }
+static LRESULT odaOkunan = -1, odaOkunanUst = -1; // of an open mail that was laid out anew: the letter that stood at the top when the user last moved it, and the one with which the top line began after that
+static void odaAcikYerles() { // the place of the open text, and whether it is longer than that. The text is not touched, and with it what is marked in it
+  const RECT& c = odaCiktiYeri;
+  odaAcikTasiyor = false;
+  odaStatikCiz();
+  const int y = odaAcikMetinUst, yuk = std::max(ow(40), (int)c.bottom - ow(44) - y); // the place of the text is computed while drawing (from the number of lines the subject took)
+  MoveWindow(ozCikti, c.left, y, c.right - c.left, yuk, FALSE);
+  HDC dc = GetDC(ozCikti);
+  HGDIOBJ e = SelectObject(dc, odaCiktiYazi);
+  TEXTMETRICW tm{};
+  GetTextMetricsW(dc, &tm);
+  SelectObject(dc, e);
+  ReleaseDC(ozCikti, dc);
+  odaAcikTasiyor = (int)SendMessageW(ozCikti, EM_GETLINECOUNT, 0, 0) * tm.tmHeight > yuk;
+}
 // opens a conversation or a mail in the list (i) or goes back to the list (-1). The whole text is in ozCikti and scrolls with the wheel.
 static void odaSatirAc(int i) {
   if (i >= 0 && i < (int)odaSatirlar.size() && odaSatirlar[i].tur == 1) return konusmaAc(i);
@@ -1911,27 +1932,15 @@ static void odaSatirAc(int i) {
     return;
   }
   const RECT& c = odaCiktiYeri;
+  odaOkunan = odaOkunanUst = -1;
   if (odaAcikSatir < 0) {
     SetWindowTextW(ozCikti, L"");
     MoveWindow(ozCikti, c.left, c.top, c.right - c.left, c.bottom - c.top, FALSE);
     ShowWindow(ozCikti, SW_HIDE);
   } else {
-    const OdaSatir& r = odaSatirlar[odaAcikSatir];
-    odaAcikTasiyor = false;
-    odaStatikCiz();
-    int y = odaAcikMetinUst,
-        yuk = std::max(ow(40),
-                       (int)c.bottom - ow(44) - y); // the place of the text is computed while drawing (from the number of lines the subject took)
-    SetWindowTextW(ozCikti, r.metin.c_str());
-    MoveWindow(ozCikti, c.left, y, c.right - c.left, yuk, FALSE);
+    SetWindowTextW(ozCikti, odaSatirlar[odaAcikSatir].metin.c_str());
+    odaAcikYerles();
     ShowWindow(ozCikti, SW_SHOWNA);
-    HDC dc = GetDC(ozCikti);
-    HGDIOBJ e = SelectObject(dc, odaCiktiYazi);
-    TEXTMETRICW tm{};
-    GetTextMetricsW(dc, &tm);
-    SelectObject(dc, e);
-    ReleaseDC(ozCikti, dc);
-    odaAcikTasiyor = (int)SendMessageW(ozCikti, EM_GETLINECOUNT, 0, 0) * tm.tmHeight > yuk;
   }
   odaYenile();
 }
@@ -3588,21 +3597,30 @@ static void odaHedefKur(int renk) { // where the view stands inside this colour
   oFy = (oJ1y - oJ0y * K) / (1 - K);
 }
 static RECT denemeEkran{0, 0, 0, 0}, denemeEkran2{0, 0, 0, 0}; // check build: this is the screen, and a second one beside it; the real one is never changed
-static bool ekranBilgi(POINT p, MONITORINFO& mi) { // the screen at this place
+static RECT denemeCalisma{0, 0, 0, 0}; // check build: what the taskbar leaves of it
+static bool denemeEkranYok = false;    // check build: Windows can name no screen
+static bool ekranBilgi(POINT p, MONITORINFO& mi) { // the screen at this place. false: Windows cannot name it, or names one with no place on it: it was pulled out at this moment
   mi = MONITORINFO{};
   mi.cbSize = sizeof mi;
+  if (denemeEkranYok) return false;
   if (denemeEkran.right) {
     mi.rcMonitor = mi.rcWork = PtInRect(&denemeEkran2, p) ? denemeEkran2 : denemeEkran;
-    return true;
-  }
-  return GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &mi) != 0;
+    if (denemeCalisma.right) mi.rcWork = denemeCalisma;
+  } else if (!GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &mi)) return false;
+  return !IsRectEmpty(&mi.rcMonitor) && !IsRectEmpty(&mi.rcWork);
 }
-static void odaEkranBul(POINT p) { // the screen that the room covers: the one at this place
+static void ekranSec(POINT p, MONITORINFO& mi) { // the same for what is just being opened: it needs one in any case
+  if (!ekranBilgi(p, mi)) mi.rcMonitor = mi.rcWork = RECT{0, 0, std::max(GetSystemMetrics(SM_CXSCREEN), 640), std::max(GetSystemMetrics(SM_CYSCREEN), 480)};
+}
+static bool odaEkrani(MONITORINFO& mi) { // the one on which the open room stands. Asked by its window: when another screen becomes the main one all get new places, and Windows takes the window along
+  RECT r;
+  if (ozPencere && GetWindowRect(ozPencere, &r) && !IsRectEmpty(&r) && ekranBilgi(POINT{(r.left + r.right) / 2 - denemeKay, (r.top + r.bottom) / 2}, mi)) return true;
+  return ekranBilgi(POINT{penX + penW / 2, penY + penH / 2}, mi);
+}
+static void odaEkranBul(bool acik) { // the screen that the room covers: that of an open one, or for a new one that of the picture
   MONITORINFO mi;
-  if (!ekranBilgi(p, mi) || IsRectEmpty(&mi.rcMonitor)) { // it was pulled out at this moment
-    if (penW > 0 && penH > 0) return; // the room keeps the one it has, and asks again with its next frame
-    mi.rcMonitor = RECT{0, 0, std::max(GetSystemMetrics(SM_CXSCREEN), 640), std::max(GetSystemMetrics(SM_CYSCREEN), 480)};
-  }
+  if (!acik) ekranSec(POINT{merkezX, merkezY}, mi);
+  else if (!odaEkrani(mi)) return; // it keeps the one it has, and asks again with its next frame
   penX = mi.rcMonitor.left;
   penY = mi.rcMonitor.top;
   penW = mi.rcMonitor.right - penX;
@@ -3680,7 +3698,7 @@ static void ozellikAc(int renk) {
   odaRH = PH;
   oRx = ox;
   oRy = oy;
-  odaEkranBul(POINT{merkezX, merkezY});
+  odaEkranBul(false);
   odaYeniSon = odaYeniAra = 0;
   odaEkranAl(); // the desktop is captured before our windows are visible
   odaSahneOlc();

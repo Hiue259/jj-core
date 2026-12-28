@@ -14,6 +14,7 @@ struct Panel {
   std::vector<float> bulanik; // the screen below it, small and blurred
   float gen = 0, yuk = 0;     // its size in units
   bool kosede = false;        // it stands at a place of its own and not in the middle
+  float (*olc)(const MONITORINFO& mi) = nullptr; // another screen, before the window is laid out for it: measures the texts whose places are given in units with the letters of that screen. Gives the height of the window
   void (*yerlesti)() = nullptr; // laid out for another screen: what the window has measured in pixels is measured again
   std::map<HWND, std::array<float, 4>> yer; // the places of its parts, in units
   HBRUSH desen = nullptr, kutuDesen = nullptr; // the ground of the window, and the same inside the box of a field
@@ -417,6 +418,7 @@ static void panelYeniEkran(Panel& P) {
   MONITORINFO mi;
   if (P.kosede || !P.p || !GetWindowRect(P.p, &r) || !ekranBilgi(POINT{(r.left + r.right) / 2 - denemeKay, (r.top + r.bottom) / 2}, mi)) return;
   const RECT& ca = mi.rcWork;
+  if (P.olc) P.yuk = P.olc(mi);
   const float s = panelOlcek(mi, P.gen, P.yuk);
   const int g = (int)lroundf(P.gen * s), y = std::min((int)lroundf(P.yuk * s), (int)(ca.bottom - ca.top) - 16);
   if (g == P.g && y == P.y) { // only its place can be wrong: a hidden window is not always moved by Windows
@@ -424,6 +426,7 @@ static void panelYeniEkran(Panel& P) {
     if (sol != r.left - denemeKay || ust != r.top) SetWindowPos(P.p, nullptr, sol + denemeKay, ust, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     return;
   }
+  std::vector<float> bulanik = bulanikUydur(P.bulanik, bulanikEn(P.g), bulanikEn(P.y), bulanikEn(g), bulanikEn(y)); // before anything is let go
   const HFONT y0 = P.yazi, m0 = P.metin;
   GdiFlush();
   SecureZeroMemory(P.px, (size_t)P.g * P.y * 4); // as in panelKapat
@@ -431,7 +434,7 @@ static void panelYeniEkran(Panel& P) {
   DeleteObject(P.kutuDesen);
   DeleteDC(P.dc);
   DeleteObject(P.bmp);
-  P.bulanik = bulanikUydur(P.bulanik, bulanikEn(P.g), bulanikEn(P.y), bulanikEn(g), bulanikEn(y));
+  P.bulanik.swap(bulanik);
   P.s = s;
   P.g = g;
   P.y = y;
@@ -465,7 +468,7 @@ static bool panelAc(Panel& P, const wchar_t* sinif, WNDPROC islem, const wchar_t
   GetCursorPos(&f);
   if (kose) f = *kose;
   MONITORINFO mi;
-  ekranBilgi(f, mi);
+  ekranSec(f, mi);
   RECT ca = mi.rcWork;
   P = Panel{};
   P.s = panelOlcek(mi, gen, yuk);

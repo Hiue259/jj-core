@@ -401,9 +401,9 @@ static bool gecOlur(bool onde) { // onde: only if the room itself has the keys, 
 }
 static bool baskaEkran() { // the room was made for a screen that is not there any more, or has another size by now
   MONITORINFO mi;
-  if (!ekranBilgi(POINT{penX + penW / 2, penY + penH / 2}, mi)) return false; // of the room, not of the picture: that one can be put on another screen meanwhile
+  if (!odaEkrani(mi)) return false; // of the room, not of the picture: that one can be put on another screen meanwhile
   const RECT &r = mi.rcMonitor, o{penX, penY, penX + penW, penY + penH};
-  return r.right > r.left && r.bottom > r.top && !EqualRect(&r, &o);
+  return !EqualRect(&r, &o);
 }
 static bool odaGec(int renk, bool anaHesap = false) { // anaHesap: to the boxes of the first account; the text that waits keeps its own
   if (renk < 0 || renk > 3 || renk == ozRenk || !gecOlur(false)) return false;
@@ -477,8 +477,10 @@ static void odaYeniEkran() { // the screen has another size: the open room is la
   const int kw = bulanikEn(penW), kh = bulanikEn(penH);
   const KonusmaYeri okunan = konusmaYeriAl();
   const bool acik = odaAcikSatir >= 0 && !konusmaAcik();
-  const LRESULT harf = acik ? SendMessageW(ozCikti, EM_LINEINDEX, SendMessageW(ozCikti, EM_GETFIRSTVISIBLELINE, 0, 0), 0) : 0;
-  odaEkranBul(POINT{penX + penW / 2, penY + penH / 2});
+  auto ustHarf = [] { return SendMessageW(ozCikti, EM_LINEINDEX, SendMessageW(ozCikti, EM_GETFIRSTVISIBLELINE, 0, 0), 0); };
+  if (acik)
+    if (const LRESULT u = ustHarf(); odaOkunan < 0 || u != odaOkunanUst) odaOkunan = u; // else nobody has moved it since the last time: taken from the line again and again it would creep upwards
+  odaEkranBul(true);
   odaSahneOlc(false);
   odaBulanik = std::make_shared<const std::vector<float>>(bulanikUydur(*odaBulanik, kw, kh, bulanikEn(penW), bulanikEn(penH)));
   odaEkran = odaBoya(ozRenk, *odaBulanik, penW, penH);
@@ -509,8 +511,9 @@ static void odaYeniEkran() { // the screen has another size: the open room is la
   odaZeminKur();
   if (konusmaAcik()) konusmaYerles(okunan);
   if (acik) {
-    odaSatirAc(odaAcikSatir);
-    SendMessageW(ozCikti, EM_LINESCROLL, 0, SendMessageW(ozCikti, EM_LINEFROMCHAR, harf, 0) - SendMessageW(ozCikti, EM_GETFIRSTVISIBLELINE, 0, 0));
+    odaAcikYerles();
+    SendMessageW(ozCikti, EM_LINESCROLL, 0, SendMessageW(ozCikti, EM_LINEFROMCHAR, odaOkunan, 0) - SendMessageW(ozCikti, EM_GETFIRSTVISIBLELINE, 0, 0));
+    odaOkunanUst = ustHarf();
   }
   kartYerles();
   odaYenile();
