@@ -1302,6 +1302,9 @@ mod tests {
         strict.is(|s| s.strict = true);
         next_round(&mut prober(&[&own, &strict], 1));
         assert_eq!(says(&own.got()[0], &strict, "mesaj"), Some(true));
+        // each entry has one of its own: another one could have got it from a node that passes it on
+        let [a, b] = [&own, &strict].map(|n| n.said.lock().unwrap().mail.lock().unwrap().iter().filter(|x| x.1.get("gecici").is_none()).map(|x| x.0.clone()).collect::<Vec<_>>());
+        assert!(a.len() == 1 && b.len() == 1 && a != b, "{a:?} {b:?}");
     }
     /// The page comes from an own node, and nobody else is asked for it
     #[test]
