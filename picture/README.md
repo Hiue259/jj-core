@@ -57,6 +57,9 @@ A node's folder decides which network it joins, whom it calls and who is paid fo
                                  program for users, with the mouse itself
     python -X utf8 ../tests/icon_trials.py <the finished jjnet.exe> --mouse --language tr|en   the lines of the icon: size, place, always on top, the logs, the state of the
                                  network. Only in `windows.yml`, after picture_trials.py. Its list `KNOWN` names the windows that the picture is known to cover
+    python -X utf8 ../tests/message_trials.py <the finished jjnet.exe> --mouse --language tr|en   the room of messages with a real wallet: a long conversation and the wheel,
+                                 "Reply", two accounts, messages that do not go out, how the messages stay open without the password and end, that nothing of them is left then, and
+                                 "Reply" in mail. Only in `windows.yml`
     python -X utf8 ../tests/picture_trials.py <the finished jjnet.exe> --mouse --language tr|en   the program for users beside real nodes: the rooms used, new
                                  wallets, another network, closing, starting with Windows. Only on the runners of GitHub (`windows.yml`, `release.yml`): it takes the mouse, the profile and settings of Windows
     python -X utf8 ../tests/screen_trials.py <the finished jjnet.exe> --mouse --language tr|en   the same program at 1366x768 and 1920x1080 with 100 to 150 %, and while size or
