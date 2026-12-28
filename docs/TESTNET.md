@@ -9,6 +9,8 @@ preparation. For people who only want to take part: [`TESTNET-JOIN.md`](TESTNET-
 - **Known limit until then:** finality before v2 does not hold against members that contradict themselves. A second final block at the same height is
   taken, and a final block on another branch can replace an earlier one, also if every member followed its own node. So do not treat a block as
   irrevocable. `jj-fable-test-1` has no finality v2 (`finalityV2Height` is not in its rules).
+- **What is said to people outside:** each named network of the project starts without finality v2. Until it is on, nobody outside is told that a block is final, whatever the program shows. It is switched on
+  as [`UPGRADING.md`](UPGRADING.md), "Activating finality v2", says, as soon as at least 5 members are scored. An invitation to rely on anything in the network waits for that; an invitation to try it does not.
 - Each node and each prober gets a machine that does nothing else. `setup.sh` refuses a machine on which something else listens.
 
 **At first the project runs everything: all nodes, all finality members, all three probers. So the first test shows no independence.** It
