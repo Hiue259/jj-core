@@ -1038,14 +1038,19 @@ static int kendiniDene(const std::wstring& yol) {
           "no payment 0a1b2c3d is kept for this wallet (send-again without a number shows them). Nothing was sent.",
           "UNREADABLE FILE: C:\\Users\\x\\jj\\handed-over.json cannot be read. It holds payments that were signed and may not have gone yet. Do not delete it: move it to another folder and look at the history. A payment that is not there may still go: anybody who has it can hand it over. Nothing was sent.",
           "the same payment waits already: x", "you have made the same payment before, and it has not gone: x", "another run of this wallet has just sent the same: x", // other words one day
+          "cannot lock C:\\Users\\x\\jj\\handed-over.lock: not supported. If this folder cannot lock files (some network folders cannot), copy the keystore and handed-over.json together to a folder of this computer and use them there. Nothing was sent.",
+          "cannot write C:\\Users\\x\\jj\\handed-over.json: no space left. Nothing was sent.",
+          odeme + ": DID NOT GO, and cannot go any more: block 812 has another transaction of this account with its number. Nothing was sent.",
+          "the same payment may not go: " + odeme + ". Block 812 has another transaction of this account with its number. Nothing was sent now.", "the same payment may not go: x",
+          "this node is behind: it does not have block 812 yet. Nothing was sent.", "the node's answer changed while this command ran: look again. Nothing was sent.",
       };
       std::set<std::string> ayri{bilinmeyen};
-      for (int n = 0; n < 9; n++) {
+      for (int n = 0; n < 16; n++) {
         bool belirsiz = true;
         const std::string o = turkceCikti("send", "ERROR: " + ret[n] + "\r\n", 1, &belirsiz);
         bak(("a payment that waits: refusal " + std::to_string(n + 1) + " has its own sentence, and it is known that nothing went").c_str(),
             o.rfind("HATA: ", 0) == 0 && ayri.insert(o.substr(6)).second && o.find(bilinmeyen) == std::string::npos && o.find('{') == std::string::npos && o.find("--") == std::string::npos && !belirsiz &&
-                o.find(ingilizce ? "othing was sent" : "içbir şey gönderilmedi") != std::string::npos && (n > 2 || (o.find(kisa) != std::string::npos && o.find(zaman) != std::string::npos && o.find("234") != std::string::npos)));
+                o.find(ingilizce ? "othing was sent" : "içbir şey gönderilmedi") != std::string::npos && ((n > 2 && n != 12) || (o.find(kisa) != std::string::npos && o.find(zaman) != std::string::npos && o.find("234") != std::string::npos)));
       }
       bak("a payment that waits: a name that is being bought elsewhere is something else", hataTurkce("BUSY: another run of this wallet is buying alice.jj at this moment. Nothing was sent.") != hataTurkce(ret[3]));
       const std::string yok = "NOT PAID YET, AS FAR AS THIS NODE KNOWS: ";
@@ -1062,6 +1067,19 @@ static int kendiniDene(const std::wstring& yol) {
       elde.push_back("note: it is kept, and the next command hands it over again if the node does not have it. It is paid once.");
       elde.push_back("WARNING: this has not gone now, but it could not be taken out of the file of payments, so it may be handed over later: x");
       elde.push_back("WARNING: " + ret[5]);
+      elde.push_back("WARNING: " + ret[9].substr(0, ret[9].find(" Nothing was sent.")));
+      elde.push_back("WARNING: " + ret[10].substr(0, ret[10].find(" Nothing was sent.")));
+      for (const std::string& w : {odeme, isim}) {
+        elde.push_back("MAY NOT GO: " + w + ". Block 812 has another transaction of this account with its number. That block can still be left; if it stays, this payment cannot go any more. Do not send it anew before that: both could be paid.");
+        elde.push_back("NOT KNOWN WHAT BECAME OF: " + w + ". Its number was used, and the last 300 blocks show neither it nor another transaction with its number. It is not kept any more: look at the history.");
+      }
+      elde.insert(elde.end(), {"MAY NOT GO: x", "NOT KNOWN WHAT BECAME OF: x", "note: another run of this wallet is using the file of kept payments; they were not looked at now."});
+      const std::string belki = say(elde[elde.size() - 7], "balance", 0), kesin = say(elde[5], "balance", 0);
+      bak("a payment that waits: one that may not go is not over, and is not to be sent again yet",
+          belki.rfind(dar(D(L"Gitmeyebilir: ")), 0) == 0 && belki.find(ingilizce ? "do not send it again now" : "şimdi yeniden gönderme") != std::string::npos && belki.find(kisa) != std::string::npos && belki.find(zaman) != std::string::npos &&
+              belki.find(ingilizce ? "cannot go" : "artık gidemez") == std::string::npos && kesin.find(ingilizce ? "cannot go" : "artık gidemez") != std::string::npos);
+      const std::string kaldi = say("ERROR: the payment was not taken. It is still kept.");
+      bak("a payment that waits: refused by the node, and still kept", kaldi.rfind("HATA: ", 0) == 0 && kaldi.find(bilinmeyen) == std::string::npos);
       std::string olmaz;
       std::set<std::string> sozler;
       for (size_t n = 0; n < elde.size(); n++) {
@@ -1082,7 +1100,7 @@ static int kendiniDene(const std::wstring& yol) {
       for (const std::string& s : ret) yazilan += kendiSozu("ERROR: " + s);
       for (const std::string& s : elde) yazilan += kendiSozu(s);
       bak("a payment that waits: neither its recipient nor its amount is for the log", yazilan.find("jj1") == std::string::npos && yazilan.find("234") == std::string::npos && yazilan.find("alice") == std::string::npos);
-      bak("a payment that waits: a node's words do not become such a sentence", dugum.find(D("Gitmedi: ")) == std::string::npos);
+      bak("a payment that waits: a node's words do not become such a sentence", dugum.find(dar(D(L"Gitmedi: "))) == std::string::npos);
     }
     bak("a node's words as a file name", !ilkDegerOlur("* is not bound to JJ*", "{1} bagli degil", "node rejected the message: \"all is well"));
   }
@@ -4327,7 +4345,7 @@ static int kendiniDene(const std::wstring& yol) {
         return odaSatirlar.size() == 1 && odaDurumYazi.find(gitmedi) != std::wstring::npos;
       };
       bak("a payment that waits: said below the list of the accounts", liste("balance", "account 0  jj1abc…def  5,00 JJ\r\nchain height 9\r\n"));
-      const bool hareket = liste("history", "2026-12-25 10:00  received  +1,00 JJ  -  fee 0,00 JJ  account 0  final\r\nblocks 5 to 9\r\nolder ones: --blocks <number>\r\n");
+      const bool hareket = liste("history", "2026-12-25 10:00  did-not-go  5,00 JJ  " + kendi + "  fee 0,00 JJ  account 0  did not go\r\nblocks 5 to 9\r\nolder ones: --blocks <number>\r\n");
       bak("a payment that waits: and below the transactions, with nothing else of the lines there", hareket && odaDurumYazi.find(L"--blocks") == std::wstring::npos);
       odaDurumYazi = once;
     }
@@ -4339,7 +4357,10 @@ static int kendiniDene(const std::wstring& yol) {
       bak("the first account has a name: transactions", hareketSatiri({L"2026-12-25 10:00", L"received", L"+1,00 JJ", a, L"fee 0,00 JJ", L"account 0", L"final"}, h) && h.orta.find(ana0) != std::wstring::npos &&
                                                             hareketSatiri({L"2026-12-25 10:00", L"received", L"+1,00 JJ", a, L"fee 0,00 JJ", L"account 2", L"final"}, h) && h.orta.find(hesapAdi(2)) != std::wstring::npos);
       bak("a payment that did not go is named so among the transactions, and does not wait for a block",
-          hareketSatiri({L"2026-12-25 10:00", L"sent", L"-1,00 JJ", a, L"fee 0,10 JJ", L"account 0", L"did not go"}, h) && h.konu == D(L"gitmedi, artık gidemez") && h.soluk);
+          hareketSatiri({L"2026-12-25 10:00", L"did-not-go", L"5,00 JJ", a, L"fee 0,00 JJ", L"account 0", L"did not go"}, h) && h.konu == D(L"artık gidemez") && h.soluk && h.sag == rakam(std::wstring(L"5,00 JJ")) && h.adres == a && h.ad.rfind(D(L"Gitmedi"), 0) == 0 &&
+              hareketSatiri({L"2026-12-25 10:00", L"did-not-go", L"0,00 JJ", L"alice.jj", L"fee 0,00 JJ", L"account 0", L"did not go"}, h) && h.konu == D(L"artık gidemez") && h.sag.empty() && h.ad == std::wstring(D(L"Gitmedi")) + L": alice.jj");
+      bak("one that may not go is one that was sent, and not one that waits for a block",
+          hareketSatiri({L"2026-12-25 10:00", L"sent", L"-1,00 JJ", a, L"fee 0,10 JJ", L"account 0", L"may not go"}, h) && h.konu == D(L"gitmeyebilir, bekle") && !h.soluk && h.ad.rfind(D(L"Gönderildi"), 0) == 0);
       hareketSatiri({L"2026-12-25 10:00", L"sent", L"-1,00 JJ", a, L"fee 0,10 JJ", L"account 0", L"final"}, h);
       bak("the account stands before the fee, whose end is cut on a small screen", h.orta.find(ana0) != std::wstring::npos && h.orta.find(L"0,1") != std::wstring::npos ? h.orta.find(ana0) < h.orta.find(L"0,1") : ingilizce && h.orta.find(ana0) < h.orta.find(L"0.1"));
       Onay o;
@@ -4368,14 +4389,18 @@ static int kendiniDene(const std::wstring& yol) {
       wchar_t gecici[MAX_PATH] = L"";
       GetTempPathW(MAX_PATH, gecici);
       denemeCuzdan = std::wstring(gecici) + L"jj-says-" + std::to_wstring(GetCurrentProcessId()) + L".cmd";
-      const std::string l1 = "DID NOT GO: the payment of 5,00 JJ to " + kendi + ", signed 28.12.2026 09:01. Block 812 has another transaction of this account with its number, so it cannot go any more. x";
-      if (FILE* d = _wfopen(denemeCuzdan.c_str(), L"wb")) {
-        fprintf(d, "@echo %s\r\n@echo account 0  jj1abc  5,00 JJ\r\n", l1.c_str());
-        fclose(d);
+      bool kaldi = true;
+      for (const char* ne : {"DID NOT GO: ", "MAY NOT GO: ", "NOT KNOWN WHAT BECAME OF: "}) {
+        const std::string l1 = ne + ("the payment of 5,00 JJ to " + kendi) + ", signed 28.12.2026 09:01. Block 812 has another transaction of this account with its number, so it cannot go any more. x";
+        if (FILE* d = _wfopen(denemeCuzdan.c_str(), L"wb")) {
+          fprintf(d, "@echo %s\r\n@echo account 0  jj1abc  5,00 JJ\r\n", l1.c_str());
+          fclose(d);
+        }
+        odaDurumYazi.clear();
+        odaSonuc("send", "done one", 0, simdikiKasa());
+        kaldi &= odaDurumYazi == L"done one\n" + odaSozu(turkceCikti("balance", l1 + "\r\n", 0), 0) && odaSatirlar.size() == 1;
       }
-      odaDurumYazi.clear();
-      odaSonuc("send", "done one", 0, simdikiKasa());
-      bak("a payment that waits: said by the balance after a sending: it stays below the result", odaDurumYazi == L"done one\n" + odaSozu(turkceCikti("balance", l1 + "\r\n", 0), 0) && odaSatirlar.size() == 1);
+      bak("a payment that waits: said by the balance after a sending: it stays below the result", kaldi);
       DeleteFileW(denemeCuzdan.c_str());
       denemeCuzdan = once;
       odaDurumYazi.clear();
@@ -6446,10 +6471,11 @@ static int kendiniDene(const std::wstring& yol) {
       {
         const std::string w = "the payment of 21.000.000,00000000 JJ to jj1" + std::string(59, 'w') + ", signed 28.12.2026 09:01";
         for (const std::string& s : {"the same payment waits already: " + w + ". It is in no block yet. x", "you have made the same payment before, and it has not gone: " + w + ". The node does not have it now. x",
-                                     "another run of this wallet has just sent the same: " + w + ". Nothing was sent now.", std::string("UNREADABLE FILE: C:\\handed-over.json cannot be read. x")})
+                                     "another run of this wallet has just sent the same: " + w + ". Nothing was sent now.", std::string("UNREADABLE FILE: C:\\handed-over.json cannot be read. x"), "the same payment may not go: " + w + ". x"})
           bekleyen.push_back(turkceCikti("send", "ERROR: " + s + "\r\n", 1));
         for (const char* s : {". The node does not have it and does not take it now (the balance does not cover it now). x", ". This node does not have it. It is more than a day old x"})
           bekleyen.push_back(turkceCikti("send", "NOT PAID YET, AS FAR AS THIS NODE KNOWS: " + w + s + "\r\nsent: 21.000.000,00000000 JJ -> jj1wwwwwww…wwwwww  (fee 0,10 JJ)  (processed in the next block)\r\n", 0));
+        for (const char* s : {"MAY NOT GO: ", "NOT KNOWN WHAT BECAME OF: "}) bekleyen.push_back(turkceCikti("send", s + w + ". x\r\nsent: 21.000.000,00000000 JJ -> jj1wwwwwww…wwwwww  (fee 0,10 JJ)  (processed in the next block)\r\n", 0));
       }
       const std::string enUzunSonuc = "HATA: " + std::string(D("Cüzdan programı bitmedi ve durduruldu. Bir şeyin gönderilip gönderilmediği bilinmiyor; yeniden denemeden önce Hareketler'e bak."));
       SetWindowTextW(ozAlan[0], L"ayse-yilmaz.jj");
