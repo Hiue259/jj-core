@@ -1090,7 +1090,7 @@ static void ekranDene(const std::function<void(const char*, bool)>& bak) {
     const bool orada = penX == 1920 && penW == 1366;
     merkezX = 960, merkezY = 540;
     don([] { return penX != 1920; }, 400);
-    bak("the picture goes to another screen: an open room does not go with it", orada && penX == 1920 && penW == 1366);
+    bak("the picture goes to another screen: an open room does not go with it, and is not laid out for nothing", orada && penX == 1920 && penW == 1366 && !odaYeniSon);
     denemeEkran2 = RECT{0, 0, 0, 0};
     bak("the screen of the room goes: the room comes to the other one", don([] { return penX == 0 && penW == 1920; }, 3000) && icinde(yerler(ozPencere)));
     merkezX = mx, merkezY = my;
