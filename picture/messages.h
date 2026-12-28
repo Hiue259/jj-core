@@ -12,6 +12,7 @@ struct MesajOkuma {
   bool gidenEksik = false, dahaVar = false;
   std::string kutu, adres;          // adres: our own, of the account that was read
   int enCok = 0;
+  bool oturum = false, eskiAnahtar = false; // from the process that stays open, which has the keys of two periods only (talk.h)
 };
 static std::wstring yerKoy(std::wstring s, const std::wstring& v);
 struct MesajKisi {
@@ -21,27 +22,41 @@ struct MesajKisi {
   long long son = 0;
 };
 static bool tamAdres(const std::string& a) { return a.size() == 88 && a.find_first_not_of("0123456789abcdef") == std::string::npos; }
+static std::string tamAdresi(const std::string& jj) { // the 88 letters that a jj1 address stands for: a fixed beginning and the 32 bytes of the key; empty: it does not hold
+  if (!jj1Dogru(jj)) return "";
+  static const char* const HARF = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+  std::string s = "302a300506032b6570032100";
+  int var = 0, n = 0;
+  for (size_t i = 4; i < 56; i++) { // one letter says which kind it is, six are the checksum
+    var = (var << 5 | (int)(strchr(HARF, jj[i]) - HARF)) & 0xfff;
+    for (n += 5; n >= 4 && s.size() < 88; n -= 4) s += "0123456789abcdef"[var >> (n - 4) & 15];
+  }
+  return s;
+}
 static bool mesajKelime(const std::string& k) { // a word of the program: only what looks like one goes to the log
   return !k.empty() && k.size() <= 20 && k.find_first_not_of("abcdefghijklmnopqrstuvwxyz-") == std::string::npos;
 }
 static bool mesajGitmedi(const std::string& k) { // a message was refused with this word: nothing has gone out, for certain. Any other word, also one that we do not know: it may have gone out
-  for (const char* x : {"parola", "saat", "uzun", "eski-cuzdan", "kutu-yok", "bitti", "dugum", "kasa", "ag", "ret", "adres", "kayit"})
+  for (const char* x : {"parola", "saat", "uzun", "eski-cuzdan", "kutu-yok", "bitti", "dugum", "kasa", "ag", "ret", "adres", "kayit", "surec"})
     if (k == x) return true;
   return false;
 }
 static std::wstring mesajUzun(long long var, int enCok) {
   return yerKoy(D(L"Mesaj çok uzun: {1} bayt."), std::to_wstring(var)) + (enCok > 0 ? L" " + yerKoy(D(L"En çok {1}."), std::to_wstring(enCok)) : L"");
 }
+static std::wstring mesajBittiNeden; // why the messages that stay open have ended (talk.h)
 static std::wstring mesajNeden(const std::string& k, int enCok = 0) { // the reason, without what became of the message
   if (k == "parola") return D(L"Kasa parolası yanlış.");
   if (k == "kasa") return D(L"Kasa dosyası okunamadı.");
   if (k == "saat") return D(L"Bilgisayarın saati yanlış görünüyor.");
   if (k == "uzun") return enCok > 0 ? yerKoy(D(L"Mesaj çok uzun; en çok {1} bayt olabilir."), std::to_wstring(enCok)) : std::wstring(D(L"Mesaj çok uzun."));
-  if (k == "eski-cuzdan") return D(L"Alıcının cüzdan programı eski.");
+  if (k == "eski-cuzdan") return D(L"Alıcının cüzdan programı eski; ona yalnız kasa parolanla yazabilirsin.");
   if (k == "kutu-yok") return D(L"Alıcının henüz posta kutusu yok.");
   if (k == "dugum") return D(L"JJ düğümü cevap vermedi.");
   if (k == "ag") return D(L"Düğüm başka bir JJ ağında.");
   if (k == "ret") return D(L"Düğüm mesajı kabul etmedi.");
+  if (k == "surec") return D(L"Cüzdan programı mesajları açamadı.");
+  if (k == "bitti") return mesajBittiNeden + (mesajBittiNeden.empty() ? L"" : L" ") + D(L"Mesajlar kapandı.");
   if (k == "adres") return D(L"Alıcının adresi geçersiz.");
   return D(L"Cüzdan programı işi yapamadı.");
 }
@@ -97,6 +112,8 @@ static bool mesajOku(const std::string& c, MesajOkuma& o, std::string& kod) { //
     if (d.count("adres")) o.adres = jsonCoz(d["adres"]);
     if (d.count("kutu")) o.kutu = jsonCoz(d["kutu"]);
     if (d.count("enCok")) o.enCok = jsonAdet(d["enCok"]);
+    o.oturum |= d["oturum"] == "true";
+    o.eskiAnahtar |= d["eskiAnahtar"] == "true";
     son = d["son"] == "true";
   }
   return son;
