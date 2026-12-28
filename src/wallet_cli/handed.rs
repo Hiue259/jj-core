@@ -7,6 +7,7 @@
 //! 2. `Handed::go_on` hands over by itself what is not older than `BY_ITSELF`, and says so each time. Older ones are shown, and go out only when the user says so.
 //! 3. An entry ends in one of two ways: it is in a block at the depth below which a running node follows no other branch, or a block has another transaction of the account with
 //!    its number. The second is said, once.
+//! What is said on stderr begins with the same words each time, for a program that reads it: `handed over again:`, `NOT PAID YET`, `DID NOT GO:` (PROTOCOL.md, "A payment that a node loses").
 //! The file holds no key: signed payments, so whom this account paid, how much and when. A node is believed here as everywhere in the wallet: one that shows blocks which do not
 //! exist can make an entry end too early. It cannot make one that pays somebody else, or pays twice.
 use super::{date_text, is_name, jj, names::{self, array}, now_, plain_reasons, Outcome};
@@ -14,6 +15,8 @@ use crate::chain::{full, height_of, sha, signed_by_sender, tx_fee, Config};
 use crate::client::{get_json, hand_over_within, Lost};
 use crate::services::{is_address, write_address};
 use serde_json::{json, Value};
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -86,7 +89,8 @@ fn why(reason: &str) -> String {
     }
 }
 
-pub(super) struct Handed { path: PathBuf }
+/// `said`: a command that stays on (`swaps --watch 1`) looks again and again, and says what has not changed once
+pub(super) struct Handed { path: PathBuf, said: RefCell<HashSet<String>> }
 /// The lock, and what the file held when it was taken
 struct Open<'a> { at: &'a Path, _lock: File, l: Vec<Entry> }
 impl Open<'_> {
@@ -99,10 +103,12 @@ impl Open<'_> {
 }
 impl Handed {
     /// `key`: the keystore, or a node's identity file
-    pub fn beside(key: &Path) -> Handed { Handed { path: key.parent().map(|p| p.join("handed-over.json")).unwrap_or_else(|| "handed-over.json".into()) } }
+    pub fn beside(key: &Path) -> Handed { Handed { path: key.parent().map(|p| p.join("handed-over.json")).unwrap_or_else(|| "handed-over.json".into()), said: Default::default() } }
+    /// Says what stays as it is, once in a run
+    pub fn once(&self, text: String) { if !self.said.borrow().contains(&text) { eprintln!("{text}"); self.said.borrow_mut().insert(text); } }
     fn load(&self) -> Outcome<Vec<Entry>> {
         let p = &self.path;
-        let broken = || format!("{} cannot be read. It holds payments that were signed and may not have gone yet, so nothing was sent now. Do not delete it: move it to another folder and look at the history. A payment that is not there may still go: anybody who has it can hand it over.", p.display());
+        let broken = || format!("UNREADABLE FILE: {} cannot be read. It holds payments that were signed and may not have gone yet. Do not delete it: move it to another folder and look at the history. A payment that is not there may still go: anybody who has it can hand it over.", p.display());
         match std::fs::metadata(p) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Ok(m) if m.is_file() && m.len() <= MOST_BYTES => {}
@@ -118,14 +124,14 @@ impl Handed {
                 Ok(()) => break,
                 Err(TryLockError::WouldBlock) if Instant::now() < end => std::thread::sleep(Duration::from_millis(50)),
                 Err(TryLockError::WouldBlock) => return Ok(None),
-                Err(TryLockError::Error(e)) => return Err(format!("cannot lock {}: {}. Nothing was sent. If this folder cannot lock files (some network folders cannot), copy the keystore and handed-over.json together to a folder of this computer and use them there.", self.path.display(), e)),
+                Err(TryLockError::Error(e)) => return Err(format!("cannot lock {}: {}. If this folder cannot lock files (some network folders cannot), copy the keystore and handed-over.json together to a folder of this computer and use them there.", self.path.display(), e)),
             }
         }
         if crate::chain_file::unfinished(&self.path) { crate::chain_file::remove_unfinished(&self.path); }         // left by a run that was cut off while it wrote
         Ok(Some(Open { at: &self.path, _lock: lock, l: self.load()? }))
     }
     /// For a command that sends: it waits for another run, which can wait a minute for its node
-    fn mine(&self) -> Outcome<Open<'_>> { self.open(Duration::from_secs(150))?.ok_or_else(|| "BUSY: another run of this wallet is sending at this moment. Nothing was sent.".into()) }
+    fn mine(&self) -> Outcome<Open<'_>> { self.open(Duration::from_secs(150)).map_err(|e| if e.contains("Nothing was sent") { e } else { format!("{e} Nothing was sent.") })?.ok_or_else(|| "BUSY: another run of this wallet is sending at this moment. Nothing was sent.".into()) }
 
     /// Hands over what is kept for these accounts and not seen by the node, ends what has ended, and says both on stderr. -> what is left, with what was seen of it.
     /// `patient`: a command that sends waits for another run; one that only shows does not. `chosen`: the user says that this one is to go now, however old it is
@@ -134,7 +140,7 @@ impl Handed {
         let mut o = if patient { self.mine()? } else { match self.open(Duration::from_secs(2))? { Some(o) => o, None => return Ok(Vec::new()) } };
         let before = o.l.clone();
         let (mut l, others): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut o.l).into_iter().partition(|e| e.network == network && accounts.contains(&e.from()));
-        if !others.is_empty() { eprintln!("note: {} also holds {} payment(s) of another network or another wallet. They are left alone.", self.path.display(), others.len()); }
+        if !others.is_empty() { self.once(format!("note: {} also holds {} payment(s) of another network or another wallet. They are left alone.", self.path.display(), others.len())); }
         l.sort_by_key(|e| number(e.tx()));         // the node takes the numbers of an account one after the other
         let mut out: Vec<(Entry, State)> = Vec::new();
         let tip = || get_json(&format!("{}/tip", node_)).as_ref().and_then(height_of);
@@ -153,8 +159,8 @@ impl Handed {
                         e.block = None;
                         let chosen = chosen == Some(e.id().as_str());
                         if chosen { e.asked = now_(); }
-                        if chosen || e.by_itself(now_()) { hand(node_, &e) } else {
-                            eprintln!("NOT PAID YET, AS FAR AS THIS NODE KNOWS: {}. This node does not have it. It is more than a day old, so it is not handed over by itself any more. To hand it over: send-again {}. It cannot be called back: anybody who has it can still hand it over, until another transaction of this account has its number.", e.what(), e.id());
+                        if chosen || e.by_itself(now_()) { self.hand(node_, &e) } else {
+                            self.once(format!("NOT PAID YET, AS FAR AS THIS NODE KNOWS: {}. This node does not have it. It is more than a day old, so it is not handed over by itself any more. To hand it over: send-again {}. It cannot be called back: anybody who has it can still hand it over, until another transaction of this account has its number.", e.what(), e.id()));
                             State::Away
                         }
                     }
@@ -212,21 +218,23 @@ impl Handed {
 }
 fn pays(e: &Entry, from: &str, to: &str, amount: i64) -> bool { let t = e.tx(); t["tur"] == "para" && t["gon"] == from && t["al"] == to && full(t.get("miktar")) == Some(amount) }
 
-/// Hands over the one with the highest fee that the node takes
-fn hand(node_: &str, e: &Entry) -> State {
-    let mut reason = String::new();
-    for t in e.txs.iter().rev() {
-        match hand_over_within(&format!("{}/tx", node_), &json!({ "tx": t }), Duration::from_secs(20), 100_000) {
-            Ok((200, v)) if v.get("sonuc") == Some(&Value::Null) => { eprintln!("handed over again: {}. The node did not have it. It is the same payment, not a new one.", e.what()); return State::Waits; }
-            Ok((_, v)) => { let v = plain_reasons(v); reason = v["sonuc"].as_str().or(v["hata"].as_str()).unwrap_or("unreadable-reason").into(); }
-            Err(Lost::NotSent) => return State::Unknown,
-            Err(Lost::Unknown) => { eprintln!("handed over again: {}. The node gave no answer. It is the same payment, not a new one.", e.what()); return State::Unknown; }
+impl Handed {
+    /// Hands over the one with the highest fee that the node takes
+    fn hand(&self, node_: &str, e: &Entry) -> State {
+        let mut reason = String::new();
+        for t in e.txs.iter().rev() {
+            match hand_over_within(&format!("{}/tx", node_), &json!({ "tx": t }), Duration::from_secs(20), 100_000) {
+                Ok((200, v)) if v.get("sonuc") == Some(&Value::Null) => { eprintln!("handed over again: {}. The node did not have it. It is the same payment, not a new one.", e.what()); return State::Waits; }
+                Ok((_, v)) => { let v = plain_reasons(v); reason = v["sonuc"].as_str().or(v["hata"].as_str()).unwrap_or("unreadable-reason").into(); }
+                Err(Lost::NotSent) => return State::Unknown,
+                Err(Lost::Unknown) => { eprintln!("handed over again: {}. The node gave no answer. It is the same payment, not a new one.", e.what()); return State::Unknown; }
+            }
         }
+        // it can have entered the queue on another way since the number was asked for
+        if reason == "seq" && get_json(&format!("{}/seq/{}", node_, e.from())).and_then(|v| full(v.get("sira"))).map_or(false, |n| n > number(e.tx())) { return State::Unknown; }
+        self.once(format!("NOT PAID YET, AS FAR AS THIS NODE KNOWS: {}. The node does not have it and does not take it now ({}). It is kept and tried again. Once another transaction of this account has its number, it cannot go any more.", e.what(), why(&reason)));
+        State::Away
     }
-    // it can have entered the queue on another way since the number was asked for
-    if reason == "seq" && get_json(&format!("{}/seq/{}", node_, e.from())).and_then(|v| full(v.get("sira"))).map_or(false, |n| n > number(e.tx())) { return State::Unknown; }
-    eprintln!("NOT PAID YET, AS FAR AS THIS NODE KNOWS: {}. The node does not have it and does not take it now ({}). It is kept and tried again. Once another transaction of this account has its number, it cannot go any more.", e.what(), why(&reason));
-    State::Away
 }
 /// The node's chain when a look begins. None: there is nothing to look for, or the node does not answer
 struct Chain { top: String, tip: i64, last: i64, depth: i64, waiting: Vec<Value> }

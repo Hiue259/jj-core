@@ -232,7 +232,7 @@ send hand it over again if the node does not have it. They say so on stderr. It 
 Not covered yet: `bond`, `unbond` and swaps; names that are being bought have a file of their own (below).
 
 If the same payment (account, recipient, amount) is in no block yet, `send` asks before it makes a second one. Without a terminal it refuses, unless `--second-payment` says that a second one is meant.
-If a block has another transaction with the number of a kept payment, the wallet says once that this payment did not go. If `handed-over.json` cannot be read, nothing is sent until you have moved it to another folder.
+If a block has another transaction with the number of a kept payment, the wallet says once that this payment did not go. If `handed-over.json` cannot be read, nothing is sent until you have moved it to another folder; only an open swap goes on.
 
 **Swapping JJ for another coin**, for trying out: so far against `NIM-test` and `XRP-test` only, the worthless coins of the test networks of Nimiq and of the XRP Ledger, and only on a JJ network with `swapHeight`. Nobody holds the money in between. Swaps against coins of value are refused until the conditions in
 PROTOCOL.md, "Locked swaps", are met.

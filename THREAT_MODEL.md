@@ -387,6 +387,8 @@ still take a small node offline.
 - `handed-over.json` next to the keystore holds payments that were signed and are not in a block for good. It has no key and no password in it, but it is readable: whom you paid, how much and when, as
   the history shows. Whoever copies it can hand these payments to a node, which pays them once, as you signed them. It cannot be used to change them or to pay twice. The wallet gives them to the node that it is
   used with, also if that is another one than the first time.
+- A node that lies can make the wallet stop keeping a payment too early: it shows the payment in a block that does not exist, or says that a block is final. If the payment was then lost, the wallet does not
+  hand it over again and does not say so; an honest node shows in `history` that it is missing. A lying node cannot change a payment, send it to somebody else or have it paid twice.
 - A payment that has not gone cannot be called back: every node that got it can still have it. It ends when it is in a block, or when another transaction of the account has its number.
 - **The wallet trusts its node**, for example for balances, finality and the owner of a name. Use it with a node you run. For larger
   amounts, send to a `jj1...` address that you got another way.

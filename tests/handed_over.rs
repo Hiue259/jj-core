@@ -448,6 +448,37 @@ fn a_file_that_cannot_be_read_stops_what_sends_and_is_left_as_it_is() {
     assert_eq!(s.given(), given + 1);
 }
 
+/// A swap has an end by the clock: its commands hand over what is kept too, but no file holds them up
+#[test]
+fn the_commands_of_a_swap_hand_over_first_and_go_on_without_the_file() {
+    let s = Setup::new();
+    s.fine(&["send", &s.to, "5"]);
+    let good = std::fs::read(s.file()).unwrap();
+    for c in [&["swaps"][..], &["offer-take", &s.to]] {
+        s.world().lose_queue();
+        let o = s.run(c);
+        assert!(o.err.contains(AGAIN) && s.waiting() == [FIVE], "{c:?}: {}{}", o.out, o.err);
+        std::fs::write(s.file(), "[]").unwrap();
+        s.world().asks.clear();
+        let o = s.run(c);
+        assert!(o.err.contains("WARNING: UNREADABLE FILE: ") && o.err.contains("The swaps go on without it."), "{c:?}: {}{}", o.out, o.err);
+        assert!(s.world().asks.iter().any(|p| p == "/offers"), "{c:?} went on: {}{}", o.out, o.err);
+        std::fs::write(s.file(), &good).unwrap();
+    }
+    // a command that stays on says what does not change once
+    s.world().lose_queue();
+    s.change(|e| e["asked"] = json!(now() - DAY - 60_000));
+    let mut p = Command::new(env!("CARGO_BIN_EXE_jjnet")).args(["swaps", "--watch", "1", "--node", &s.node, "--keystore"]).arg(s.dir.join("k.json")).env("JJ_DATA", s.dir.join("elsewhere")).env_remove("JJ_INPUT")
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut typed = p.stdin.take().unwrap();
+    typed.write_all(format!("{PASSWORD}\n").as_bytes()).unwrap();
+    s.world().asks.clear();
+    s.until("three rounds", || s.world().asks.iter().filter(|p| p.starts_with("/seq/")).count() >= 3);
+    p.kill().unwrap();
+    let o = p.wait_with_output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&o.stderr).matches("NOT PAID YET").count(), 1);
+}
+
 #[test]
 fn a_name_that_is_given_away_is_kept_too() {
     let s = Setup::new();

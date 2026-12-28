@@ -93,8 +93,8 @@ fn address_text(a: &str) -> String { write_address(a).unwrap_or_default() }
 /// A sentence for people. A program that reads data (`room`) gets none
 macro_rules! out { ($desk:expr, $($x:tt)*) => { if !$desk.data { println!($($x)*) } } }
 
-/// Everything that a swap of this wallet needs. `data`: what is said goes to a program (`room`)
-pub(super) struct Desk<'a> { pub keystore: &'a Path, pub node_: &'a str, pub net: &'a Net, pub pick: &'a HashMap<String, String>, pub seed: &'a [u8; 64], pub no: u32, pub keys: &'a Keys, pub data: bool }
+/// Everything that a swap of this wallet needs. `first`: hands over the payments that the node has lost (`handed.rs`), so that a step does not take the number of one. `data`: what is said goes to a program (`room`)
+pub(super) struct Desk<'a> { pub keystore: &'a Path, pub node_: &'a str, pub net: &'a Net, pub pick: &'a HashMap<String, String>, pub seed: &'a [u8; 64], pub no: u32, pub keys: &'a Keys, pub first: &'a dyn Fn(), pub data: bool }
 pub(super) enum Step { Request, Lock(Ask), Pay(Box<(Kept, Deal)>) }
 pub(super) struct Question { number: usize, pub key: String, pub take: Option<Take>, pub step: Step, /// what locking the JJ costs, as it stood in the terms
     pub fee: Option<i64> }
@@ -412,6 +412,7 @@ impl Desk<'_> {
             (Step::Lock(a), Some(t)) => {
                 let chain = self.chain(&a.coin)?;
                 chain.check()?;
+                (self.first)();
                 let have = get_json(&format!("{}/balance/{}", self.node_, self.me())).and_then(|v| full(v.get("bakiye"))).ok_or("Your JJ node does not answer. Nothing was done.")?;
                 let fee = fee.ok_or("Nothing was done: the fee was not part of the terms.")?;
                 if have < a.jj.saturating_add(fee) { return Err(format!("Nothing was done: there are {} JJ at your address, and the swap needs {} and a fee of {}.", jj(have), jj(a.jj), jj(fee))); }
@@ -461,6 +462,7 @@ impl Desk<'_> {
     /// The next step of every swap, and what is new on the board. Ok: how many things are still open
     pub(super) fn go_round(&self, last: &mut HashMap<String, String>, talk: &mut Talk, watch: bool) -> Outcome<usize> {
         let mut open = 0;
+        (self.first)();
         for mut k in read_swaps(self.keystore)? {
             // another account's swap, or one that is over
             let me = if k.salt.is_some() { k.deal.as_ref().map_or(false, |d| d.seller == self.me()) } else { k.ask.buyer == self.me() };

@@ -1376,15 +1376,17 @@ Limits of the free-tx queue are node options, not consensus parameters: each nod
 Not a consensus rule: what the wallet in this repository does (`src/wallet_cli/handed.rs`). A node's queue is in its memory only, so a payment that no block and no other node has yet ends with the node. The wallet
 writes each payment (`para`, `devir`, and their raised versions) to `handed-over.json` before a node gets it, and takes it out again if the node refuses it or cannot be reached, since the user then hears that nothing was sent.
 
-- **Handing over again.** `send`, `raise`, `name-transfer`, `name-register`, `bond`, `unbond`, `swap-lock`, `send-again` and a page's payment begin with it, and so do `balance` and `history`: **these two can therefore POST `/tx` to the node.**
+- **Handing over again.** `send`, `raise`, `name-transfer`, `name-register`, `bond`, `unbond`, `swap-lock`, `send-again`, a page's payment, `swap-pay`, `offer-take`, each round of `swaps` and of `swap-room` begin with it, and so do `balance` and `history`: **these two can therefore POST `/tx` to the node.**
   A payment goes out again if the node's `/seq/<address>` is not above its number, and if the user's word for it is less than 24 hours old; earlier ones go in the order of their numbers. One that was seen in a block above the node's tip is left alone: that node is behind. The bytes are the same, so it can enter the chain once.
-- **What is said.** Every payment that is handed over again, is refused then, is too old, or cannot go any more has a line on stderr. Standard output is as before. The JSON that `gateway-job` prints has no field for it, because that line is given to the site.
+- **What is said.** Every payment that is handed over again, is refused then, is too old, or cannot go any more has a line on stderr. For a program that reads it, these lines begin with the same words each time: `handed over again:`, `NOT PAID YET`, `DID NOT GO:`.
+  The errors of the commands that send begin with `the same payment waits already:` (it is in no block yet), `you have made the same payment before, and it has not gone:` (the node does not have it), `BUSY:` (another run is sending) and `UNREADABLE FILE:`. A command that stays on says what does not change once.
+  Standard output is as before. The JSON that `gateway-job` prints has no field for it, because that line is given to the site.
 - **The end of an entry.** It is in a block at or below the node's final height (`/confirmed`) or `stateDepth` blocks (300 if the rules do not say) below the tip, where a running node follows no other branch. Until then a payment
   whose block was left comes back. Or a block has another transaction of the account with its number: the entry ends at once, with a line.
 - **An equal payment.** While one with the same sender, recipient and amount is in no block, another one needs a yes at the terminal or `--second-payment`.
 - **One run at a time.** From the question for the number until the node's answer a run holds `handed-over.lock`, so two runs do not take the same number. This does not cover the commands that are not kept.
 - **The file** is `{"payments":[{"network","signed","asked","block","txs"}]}`: the network's name (empty: the one without a name), when it was signed and when the user last asked for it (UNIX ms), the block in which it was seen, and the signed
-  transactions, the lowest fee first. It lies next to the keystore, or next to the identity file for `--identity`. Every signature is checked when it is read; a file with anything else in it is not used and not changed, and no command sends. Entries of
+  transactions, the lowest fee first. It lies next to the keystore, or next to the identity file for `--identity`. Every signature is checked when it is read; a file with anything else in it is not used and not changed, and no command sends, except those of an open swap: a swap has an end by the clock, so they go on without the file, with a line. Entries of
   another network or wallet are left alone. A keystore that is used on two computers has a file on each, and neither knows of the other's.
 
 ### Raising the fee of a waiting transaction

@@ -811,6 +811,11 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
         let r = net.rules().and_then(|r| handed.go_on(&node_, r, net.name()?.unwrap_or(""), &accounts_of(k), false, None));
         if let Err(e) = r { eprintln!("WARNING: {}", e); }
     };
+    // the same for the commands that go on with an open swap: a swap has an end by the clock, so nothing here holds it up. Without the file they go on, with a line
+    let first = || {
+        let r = read_keystore().and_then(|k| handed.go_on(&node_, net.rules()?, net.name()?.unwrap_or(""), &accounts_of(&k), false, None));
+        if let Err(e) = r { handed.once(format!("WARNING: {e} The swaps go on without it.")); }
+    };
     // announces our current epoch mailbox if the network does not have it yet, and gives the keys to read with
     let prepare_mailbox = |t: &[u8], h: &Account| post::open_mailbox(&node_, t, h);
 
@@ -1060,6 +1065,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let usage = "usage: offer-take <address of the maker> [<JJ amount>] [--slot 0] [--account 0]   (what there is: offers)";
             let who = remaining.get(1).ok_or(usage)?;
             let network = net.for_swaps()?;
+            first();
             let maker = find_address(who, &node_)?;
             let v = takes::ask_board(&node_)?;
             let l: Vec<Posted> = v["offers"].as_array().ok_or("the node's answer cannot be read")?.iter().filter_map(|x| Posted::read(x).ok()).filter(|p| p.offer.maker == maker && !p.offer.cancels() && p.offer.network == network && p.offer.until > now_()).collect();
@@ -1075,7 +1081,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let (t, h) = unlock(&mut input)?;
             if h.address == maker { return Err("this is your own offer.".into()); }
             let keys = swap_run::Keys::from_seed(&t, h);
-            let desk = takes::Desk { keystore: &keystore_path, node_: &node_, net: &net, pick: &pick, seed: &t, no, keys: &keys, data: false };
+            let desk = takes::Desk { keystore: &keystore_path, node_: &node_, net: &net, pick: &pick, seed: &t, no, keys: &keys, first: &first, data: false };
             desk.take(&mut input, p.clone(), amount)?;
             desk.watch(&mut input, true)?;
         }
@@ -1100,6 +1106,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let d = Deal::from_text(&remaining[1..].concat()).ok_or("that is not a complete answer of a seller (it begins with jj-takas-soz). Nothing was done.")?;
             let coin = open_coin(&d.ask.coin)?;
             net.for_swaps()?;
+            first();
             let mut kept = read_swaps(&keystore_path)?.into_iter().find(|k| k.ask == d.ask && k.salt.is_none()).ok_or("this answer does not belong to a request of this wallet, or something in it was changed. Nothing was done.")?;
             let most = swap_run::claim_most(chosen_fee(&pick)?, d.ask.jj);
             println!("You give:  {} {}, to {}\nYou get:   {} JJ, less a network fee when you take them: normally up to {} JJ; if the network's fee has risen since, more, at most half of what you receive ({} JJ)", amount_text(d.ask.other, coin.unit), d.ask.coin, d.receives_at, jj(d.ask.jj), jj(most), jj(swap_run::claim_limit(d.ask.jj)));
@@ -1121,7 +1128,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             for l in input.lines_.iter_mut().flatten() { zeroize::Zeroize::zeroize(l); }
             let (mut t, h) = unlocked?;
             let keys = swap_run::Keys::from_seed(&t, h);
-            let r = room::run(takes::Desk { keystore: &keystore_path, node_: &node_, net: &net, pick: &pick, seed: &t, no, keys: &keys, data: true }, lines);
+            let r = room::run(takes::Desk { keystore: &keystore_path, node_: &node_, net: &net, pick: &pick, seed: &t, no, keys: &keys, first: &first, data: true }, lines);
             zeroize::Zeroize::zeroize(&mut t);
             drop(keys);
             r?;
@@ -1138,7 +1145,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             }
             let (t, h) = unlock(&mut input)?;
             let keys = swap_run::Keys::from_seed(&t, h);
-            takes::Desk { keystore: &keystore_path, node_: &node_, net: &net, pick: &pick, seed: &t, no, keys: &keys, data: false }.watch(&mut input, watch)?;
+            takes::Desk { keystore: &keystore_path, node_: &node_, net: &net, pick: &pick, seed: &t, no, keys: &keys, first: &first, data: false }.watch(&mut input, watch)?;
         }
         "name-register" => {
             let raw_ = remaining.get(1).map(|x| x.trim().to_lowercase()).unwrap_or_default();
