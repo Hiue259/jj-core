@@ -1188,15 +1188,22 @@ def talk_end(o):
 
 def texts_of(p, o, right):
     """the texts of the open conversation on one side, from the top: a click on one copies it, and between two there is a gap where a click copies nothing"""
-    seen, last = [''], 0
-    for down in range(88, talk_end(o), 10):
+    def copied(down):
         empty_clipboard()
         line_of_the_list(o, down, right)
         c.until(p, clipboard, 0.2)
-        if (t := clipboard()) != seen[-1]:
+        return clipboard()
+    seen, last, down = [''], 0, 78
+    while (down := down + 10) < talk_end(o):
+        t = copied(down)
+        if not t and seen[-1]:  # a gap, or an answer that came late: in the middle of a text that would make two of it
+            t = copied(down)
+        new = t != seen[-1]
+        if new:
             seen.append(t)
         if t:
             last = down
+            down += 30 * new  # a text of one line is about 70 high: still inside of it, and the gap below it is not passed over
         elif last and down - last > 300:
             break  # below the last one
     return [t for t in seen if t]
@@ -2278,9 +2285,15 @@ BROWSERS = 'msedge.exe', 'chrome.exe', 'firefox.exe', 'iexplore.exe'
 
 
 def processes():
-    r = subprocess.run(['powershell', '-NoProfile', '-Command', "[Console]::OutputEncoding=[Text.Encoding]::UTF8;ConvertTo-Json -Compress @(Get-CimInstance Win32_Process | "
-                        'select ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine)'], capture_output=True, timeout=60, creationflags=NO_WINDOW)
-    return json.loads(r.stdout or b'[]')
+    """a list that could not be read is no empty one: whoever asks whether something is gone would hear yes"""
+    for _ in range(3):
+        r = subprocess.run(['powershell', '-NoProfile', '-Command', "[Console]::OutputEncoding=[Text.Encoding]::UTF8;ConvertTo-Json -Compress @(Get-CimInstance Win32_Process | "
+                            'select ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine)'], capture_output=True, timeout=60, creationflags=NO_WINDOW)
+        found = json.loads(r.stdout or b'[]') if not r.returncode else []
+        if any(x['ProcessId'] == os.getpid() for x in found):
+            return found
+        time.sleep(1)
+    raise RuntimeError(f'the list of processes could not be read: {r.returncode}, {len(found)} of them, {r.stderr[-300:]}')
 
 
 def programs():
