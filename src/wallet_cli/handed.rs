@@ -5,12 +5,12 @@
 //! 1. `Handed::send` and `Handed::raise` write the bytes before a node gets them, under the lock that also covers the question for the number. What the user is told has
 //!    not gone (a refusal, no connection) is taken out again; what may have gone stays.
 //! 2. `Handed::go_on` hands over by itself what is not older than `BY_ITSELF`, and says so each time. Older ones are shown, and go out only when the user says so.
-//! 3. `may_take`: a new payment gets the next number only if no open entry of the account can stand in its way without the user knowing it. Two payments are both paid only if the user
-//!    was told that they can be.
-//! 4. An entry ends with a block that stays: at the depth below which a running node follows no other branch (`Chain::stays`). Either that block has the payment, or another transaction
+//! 3. `may_take`: a new transaction gets the next number only if no open entry of the account can stand in its way without the user knowing it. Two payments are both paid only if the user
+//!    was told that they can be. The steps of a swap or a name that have an end by the clock are not stopped; `takes` says what they do.
+//! 4. An entry ends with a block that stays (`Chain::stays`). Either that block has the payment, or another transaction
 //!    of the account with its number. As long as the second one can still be left, the payment may go (`State::May`), and nobody is told to send it anew. What did not go is said by every command that
 //!    looks for a day, and the entry stays as closed for `SHOWN_CLOSED`, so that it does not hang on one line that somebody reads. A closed one is never handed over again.
-//! What is said on stderr begins with the same words each time, for a program that reads it: `handed over again:`, `NOT PAID YET`, `MAY NOT GO:`, `DID NOT GO:`, `NOT KNOWN WHAT BECAME OF:` (PROTOCOL.md, "A payment that a node loses").
+//! What is said on stderr begins with the same words each time, for a program that reads it: `handed over again:`, `NOT PAID YET`, `ANOTHER ONE WAITS IN PLACE OF:`, `MAY NOT GO:`, `DID NOT GO:`, `NOT KNOWN WHAT BECAME OF:` (PROTOCOL.md, "A payment that a node loses").
 //! The file holds no key: signed payments, so whom this account paid, how much and when. A node is believed here as everywhere in the wallet: one that lies about
 //! a block and its depth can make an entry end too early. If it so brings the wallet to say that a payment did not go, and the user sends it anew, both can be paid (THREAT_MODEL.md).
 use super::{date_text, is_name, jj, names::array, now_, Outcome, NOT_KNOWN, REFUSALS};
@@ -19,7 +19,7 @@ use crate::client::{get_json, hand_over, hand_over_within, Lost};
 use crate::services::{is_address, write_address};
 use serde_json::{json, Value};
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -29,8 +29,10 @@ const BY_ITSELF: i64 = 24 * 3_600_000;
 /// So long a payment that cannot go any more stays in the file, for `history` and `send-again`
 const SHOWN_CLOSED: i64 = 7 * 24 * 3_600_000;
 const MOST_BYTES: u64 = 4 << 20;
-/// The most blocks that are looked through: a node is not believed without an end
-const MOST_BLOCKS: i64 = 20_000;
+/// The most blocks that are looked through: a node is not believed without an end. The usual end is the time of signing
+const MOST_BLOCKS: i64 = 200_000;
+/// A block with the payment can say an earlier time than the wallet's clock did when it was signed, by no more than this
+const EARLIER: i64 = 3 * 3_600_000;
 /// A time that lies further ahead than this was written by a clock that has been set back since
 const AHEAD: i64 = 10 * 60_000;
 
@@ -48,12 +50,29 @@ pub(super) enum State {
     /// this node does not have it, and the user has a line on stderr about it
     Away,
     Unknown,
+    /// another transaction with its number waits at the node
+    Rival,
     /// this block has another transaction with its number, and can still be left
     May(i64),
     /// the same, and it stays
     Closed(i64),
     /// its number was used, and nobody knows by what
     Lost,
+    /// in this block, and it stays: not kept any more
+    Paid(i64),
+}
+/// What the user said yes to: the equal payments that were named (`ids`), and `instead`, the one in whose place the new one goes. Without that, the new one is one more
+#[derive(Default)]
+pub(super) struct Meant { pub ids: Vec<String>, pub instead: Option<String> }
+/// The number that is free for a transaction which is not kept, for as long as this is held
+pub(super) struct Number<'a> { pub next: i64, held: Open<'a>, #[allow(clippy::type_complexity)] again: Box<dyn Fn(&[Entry]) -> Option<i64> + 'a> }
+impl Number<'_> {
+    /// Signs with the number and hands over. A node counts what can no longer be paid in the next number until something is handed in: if the answer is `seq`, the number is read once more,
+    /// under the same rule and the same lock, and if it is another one, it is tried once with that
+    pub fn hand<T>(&self, give: impl Fn(i64) -> T, seq: impl Fn(&T) -> bool) -> T {
+        let r = give(self.next);
+        match seq(&r).then(|| (self.again)(&self.held.l)).flatten().filter(|n| *n != self.next) { Some(n) => give(n), None => r }
+    }
 }
 /// `next`: the next number of the account at the end of this look, by the node
 #[derive(Clone, Debug)]
@@ -111,6 +130,11 @@ impl Entry {
         let (t, fee) = (self.tx(), self.txs.last().map_or(0, tx_fee));
         if t["tur"] == "para" { (self.signed, "sent", full(t.get("miktar")).unwrap_or(0), fee, t["al"].as_str().and_then(write_address).unwrap_or_default()) } else { (self.signed, "name-given", 0, fee, format!("{}.jj", t["isim"].as_str().unwrap_or(""))) }
     }
+    /// How many blocks reach back to its signing, by the pace of this network and with a quarter more
+    pub fn far(&self, rules: &Value, now: i64) -> i64 {
+        let pace = full(rules.get("blockTime")).filter(|t| *t > 0).unwrap_or(crate::chain::BLOCK_TIME as i64);
+        (now.saturating_sub(self.signed).max(0) + EARLIER) / pace * 5 / 4 + 1
+    }
     fn by_itself(&self, now: i64) -> bool { (-AHEAD..BY_ITSELF).contains(&(now - self.asked)) }
 }
 fn parse(text: &[u8]) -> Option<Vec<Entry>> {
@@ -142,22 +166,23 @@ fn word(r: Result<(u16, Value), Lost>) -> Word {
 
 /// `said`: a command that stays on (`swaps --watch 1`) looks again and again, and says what has not changed once. `top`: the tip up to which the noted blocks were looked for last.
 /// `most`: `MOST_BLOCKS`
-pub(super) struct Handed { path: PathBuf, said: RefCell<HashSet<String>>, top: RefCell<String>, most: i64, /** so long a command that sends waits for another run, which can wait a minute for its node */ patience: Duration }
+pub(super) struct Handed { path: PathBuf, said: RefCell<HashSet<String>>, top: RefCell<String>, most: i64, /** so long a command that sends waits for another run, which can wait a minute for its node */ patience: Duration, /** the trials put another one here */ put: Put }
+type Put = fn(&Path, &[u8]) -> std::io::Result<std::io::Result<()>>;
 /// The lock, and what the file held when it was taken
-struct Open<'a> { at: &'a Path, _lock: File, l: Vec<Entry> }
+struct Open<'a> { at: &'a Path, _lock: File, l: Vec<Entry>, put: Put }
 impl Open<'_> {
     /// Nothing is written that cannot be read back
     fn write(&self) -> Outcome<()> {
         let bytes = json!({ "payments": self.l.iter().map(Entry::json).collect::<Vec<_>>() }).to_string();
         if bytes.len() as u64 > MOST_BYTES || parse(bytes.as_bytes()).as_ref() != Some(&self.l) { return Err(format!("{} could not be read again if this were written; it stays as it is", self.at.display())); }
         // the new version is in force although its place in the folder may not outlast a power cut: what is in it can go, so nobody hears that nothing was sent
-        if let Err(e) = crate::chain_file::replace_private_in_force(self.at, bytes.as_bytes()).map_err(|e| format!("cannot write {}: {}", self.at.display(), e))? { eprintln!("WARNING: {} was written, but it may be lost if the computer loses its power now: {}", self.at.display(), e); }
+        if let Err(e) = (self.put)(self.at, bytes.as_bytes()).map_err(|e| format!("cannot write {}: {}", self.at.display(), e))? { eprintln!("WARNING: {} was written, but it may be lost if the computer loses its power now: {}", self.at.display(), e); }
         Ok(())
     }
 }
 impl Handed {
     /// `key`: the keystore, or a node's identity file
-    pub fn beside(key: &Path) -> Handed { Handed { path: key.parent().map(|p| p.join("handed-over.json")).unwrap_or_else(|| "handed-over.json".into()), said: Default::default(), top: Default::default(), most: MOST_BLOCKS, patience: Duration::from_secs(150) } }
+    pub fn beside(key: &Path) -> Handed { Handed { path: key.parent().map(|p| p.join("handed-over.json")).unwrap_or_else(|| "handed-over.json".into()), said: Default::default(), top: Default::default(), most: MOST_BLOCKS, patience: Duration::from_secs(150), put: crate::chain_file::replace_private_in_force } }
     /// Says what stays as it is, once in a run
     pub fn once(&self, text: String) { if !self.said.borrow().contains(&text) { eprintln!("{text}"); self.said.borrow_mut().insert(text); } }
     fn load(&self) -> Outcome<Vec<Entry>> {
@@ -182,13 +207,14 @@ impl Handed {
             }
         }
         if crate::chain_file::unfinished(&self.path) { crate::chain_file::remove_unfinished(&self.path); }         // left by a run that was cut off while it wrote
-        Ok(Some(Open { at: &self.path, _lock: lock, l: self.load()? }))
+        Ok(Some(Open { at: &self.path, _lock: lock, l: self.load()?, put: self.put }))
     }
     /// For a command that sends
     fn mine(&self) -> Outcome<Open<'_>> { self.open(self.patience).map_err(|e| format!("{e} Nothing was sent."))?.ok_or_else(|| "BUSY: another run of this wallet is sending at this moment. Nothing was sent.".into()) }
 
     /// Hands over what is kept for these accounts and not seen by the node, ends what has ended, and says both on stderr. -> what is left, with what was seen of it.
-    /// `patient`: a command that sends waits for another run; one that only shows does not. `chosen`: the user says that this one is to go now, however old it is
+    /// `patient`: a command that sends waits for another run; one that only shows does not. `chosen`: the user says that this one is to go now, however old it is and whatever block was noted;
+    /// it is among the answers also if it is not kept any more
     pub fn go_on(&self, node_: &str, rules: &Value, network: &str, accounts: &[&str], patient: bool, chosen: Option<&str>) -> Outcome<Vec<Seen>> {
         if !self.path.exists() { return Ok(Vec::new()); }
         let own = |e: &Entry| e.network == network && accounts.contains(&e.from());
@@ -219,14 +245,18 @@ impl Handed {
                 let mut s = e.noted();
                 if e.closed.is_none() && next.is_some_and(|n| e.number() >= n) {
                     // a node that is still loading the chain, or lost its last blocks: it says nothing about a block that is above its tip. If it is not, that block was left
-                    if e.block.is_none() || tip().is_some_and(|t| t >= e.height()) {
+                    // for good. The user can say so (`chosen`): the same bytes cannot be paid twice
+                    let chosen = chosen == Some(e.id().as_str());
+                    if chosen || e.block.is_none() || tip().is_some_and(|t| t >= e.height()) {
+                        let was = e.clone();
                         e.no_block();
-                        let chosen = chosen == Some(e.id().as_str());
                         if chosen { e.asked = now; }
                         s = if chosen || e.by_itself(now) { self.hand(node_, &e, &mut next) } else {
                             self.once(format!("NOT PAID YET, AS FAR AS THIS NODE KNOWS: {}. This node does not have it. It is more than a day old, so it is not handed over by itself any more. To hand it over: send-again {}. It cannot be called back: anybody who has it can still hand it over, until another transaction of this account has its number.", e.what(), e.id()));
                             State::Away
                         };
+                        // nothing new is known of that block if the node did not take it
+                        if chosen && s != State::Waits { (e.block, e.other) = (was.block, was.other); }
                     }
                 }
                 out.push(Seen { e, s, next: None });
@@ -243,49 +273,79 @@ impl Handed {
             match s {
                 State::May(h) => self.once(format!("MAY NOT GO: {}. Block {} has another transaction of this account with its number. That block can still be left; if it stays, this payment cannot go any more. Do not send it anew before that: both could be paid.", e.what(), h)),
                 State::Closed(h) if fresh => self.once(format!("DID NOT GO: {}. Block {} has another transaction of this account with its number, so it cannot go any more. If it is still to be paid, send it anew.", e.what(), h)),
-                State::Lost if fresh => self.once(format!("NOT KNOWN WHAT BECAME OF: {}. Its number was used, and the last {} blocks show neither it nor another transaction with its number. It is not kept any more: look at the history.", e.what(), self.most)),
+                State::Rival => self.once(format!("ANOTHER ONE WAITS IN PLACE OF: {}. Another transaction of this account with its number waits at the node. Once that one is in a block that stays, this payment cannot go any more. Do not send it anew before that: both could be paid.", e.what())),
+                State::Lost if fresh => self.once(format!("NOT KNOWN WHAT BECAME OF: {}. It MAY HAVE BEEN PAID: its number was used, and this node does not show by what. It is not handed over any more. Before you pay again, look for it: history --blocks {}", e.what(), e.far(rules, now))),
                 _ => {}
             }
         }
-        o.l = out.iter().map(|x| x.e.clone()).chain(others).collect();
+        o.l = out.iter().filter(|x| !matches!(x.s, State::Paid(_))).map(|x| x.e.clone()).chain(others).collect();
         if o.l != before { o.write()?; }
+        out.retain(|x| !matches!(x.s, State::Paid(_)) || chosen == Some(x.e.id().as_str()));
         Ok(out)
     }
     fn next(&self, node_: &str, account: &str) -> Option<i64> { get_json(&format!("{}/seq/{}", node_, account)).and_then(|v| full(v.get("sira"))) }
-    /// The payments to the same recipient with the same amount that are not in a block, or may not stay out of one
+    /// The payments to the same recipient with the same amount that are not in a block, may not stay out of one, or may have been paid
     pub fn equal<'a>(kept: &'a [Seen], from: &str, to: &str, amount: i64) -> Vec<&'a Seen> {
-        kept.iter().filter(|x| !matches!(x.s, State::Block(_) | State::Closed(_) | State::Lost) && pays(&x.e, from, to, amount)).collect()
+        kept.iter().filter(|x| !matches!(x.s, State::Block(_) | State::Closed(_) | State::Paid(_)) && pays(&x.e, from, to, amount)).collect()
     }
     /// Before anything is signed: a node without a block in which this program saw one of the account's numbers would give that number out again
     pub fn not_behind(kept: &[Seen], from: &str) -> Outcome<()> {
         match kept.iter().find(|x| x.e.from() == from && matches!(x.s, State::Block(_) | State::May(_)) && x.next.is_some_and(|n| x.e.number() >= n)) { Some(x) => Err(behind(&x.e)), None => Ok(()) }
     }
     /// The rule of the numbers, under the lock: `next` goes to a new payment only if every open entry of the account that does not stand before it is one that the node does not have,
-    /// and the user was told so in this run (`kept`, its line on stderr) while the same number was the next one. The same for the equal ones that the user was asked about (`known`):
-    /// what was said there about the numbers must still be so
-    fn may_take(&self, node_: &str, network: &str, from: &str, l: &[Entry], next: i64, kept: &[Seen], known: &[String]) -> Outcome<()> {
+    /// and the user was told so in this run (`kept`, its line on stderr) while the same number was the next one. The same for the equal ones that the user was asked about (`meant`):
+    /// what was said there about the numbers must still be so. The number of an equal one is taken only by a payment that is meant to go in its place
+    fn may_take(&self, node_: &str, network: &str, from: &str, l: &[Entry], next: i64, kept: &[Seen], meant: &Meant) -> Outcome<()> {
+        let mut replaces = false;
         for e in l.iter().filter(|e| e.network == network && e.from() == from && e.closed.is_none()) {
-            let told = kept.iter().find(|x| x.e.id() == e.id() && x.s == State::Away);
-            if e.number() < next && !(told.is_some() && known.contains(&e.id())) { continue; }
+            let (id, seen) = (e.id(), kept.iter().find(|x| x.e.id() == e.id()));
+            let told = seen.filter(|x| x.s == State::Away);
+            if e.number() < next && !(told.is_some() && meant.ids.contains(&id)) { continue; }
+            if e.block.is_none() && seen.is_some_and(|x| x.s == State::Unknown && x.next.is_none()) {
+                return Err(format!("this node does not say what became of {}, and a new transaction could take its number. Nothing was sent. Try again later, or use another node (--node).", e.what()));
+            }
             if e.block.is_some() && get_json(&format!("{}/tip", node_)).as_ref().and_then(height_of).map_or(true, |t| t < e.height()) { return Err(behind(e)); }
             if e.block.is_some() || told.map_or(true, |x| x.next != Some(next)) { return Err(CHANGED.into()); }
+            if e.number() == next && meant.ids.contains(&id) { if meant.instead.as_ref() != Some(&id) { return Err(CHANGED.into()); } replaces = true; }
         }
+        if meant.instead.is_some() && !replaces { return Err(CHANGED.into()); }
         Ok(())
     }
-    /// Takes the next number, signs, keeps the bytes and hands them over. `kept`: what this run saw; `known`: the equal payments that the user was asked about. A refusal comes back as
+    /// For what is signed here and not kept (a bond, the first step of a name, the lock of a swap): the next number, by the same rule as for a payment, and nobody else takes it meanwhile
+    pub fn number(&self, node_: &str, network: &str, from: &str, kept: &[Seen]) -> Outcome<Number<'_>> {
+        if let Some(p) = self.path.parent() { std::fs::create_dir_all(p).map_err(|e| format!("cannot write {}: {}. Nothing was sent.", self.path.display(), e))?; }
+        let o = self.mine()?;
+        let next = self.next(node_, from).ok_or_else(|| format!("cannot reach node: {}", node_))?;
+        self.may_take(node_, network, from, &o.l, next, kept, &Meant::default())?;
+        let (node_, network, from, kept) = (node_.to_string(), network.to_string(), from.to_string(), kept.to_vec());
+        let again = move |l: &[Entry]| self.next(&node_, &from).filter(|n| self.may_take(&node_, &network, &from, l, *n, &kept, &Meant::default()).is_ok());
+        Ok(Number { next, held: o, again: Box::new(again) })
+    }
+    /// A step that has an end by the clock takes this number, and nothing stops it: whose number that was is said
+    pub fn takes(&self, network: &str, from: &str, number: i64) {
+        for e in self.load().unwrap_or_default().iter().filter(|e| e.network == network && e.from() == from && e.closed.is_none() && e.number() == number) {
+            self.once(format!("WARNING: this takes the number of {}. Once this is in a block, that payment cannot go any more; send it anew then.", e.what()));
+        }
+    }
+    /// Takes the next number, signs, keeps the bytes and hands them over. `kept`: what this run saw; `meant`: what the user said about equal payments. A refusal comes back as
     /// the node's answer
-    pub fn send(&self, node_: &str, network: &str, from: &str, kept: &[Seen], known: &[String], sign: impl Fn(i64) -> Value) -> Outcome<Value> {
+    pub fn send(&self, node_: &str, network: &str, from: &str, kept: &[Seen], meant: &Meant, sign: impl Fn(i64) -> Value) -> Outcome<Value> {
         if let Some(p) = self.path.parent() { std::fs::create_dir_all(p).map_err(|e| format!("cannot write {}: {}. Nothing was sent.", self.path.display(), e))?; }
         let mut o = self.mine()?;
         let next = self.next(node_, from).ok_or_else(|| format!("cannot reach node: {}", node_))?;
-        self.may_take(node_, network, from, &o.l, next, kept, known)?;
+        self.may_take(node_, network, from, &o.l, next, kept, meant)?;
         let t = sign(next);
         if t["tur"] == "para" {
-            if let Some(e) = o.l.iter().find(|e| e.network == network && e.closed.is_none() && (e.block.is_none() || e.other) && pays(e, from, t["al"].as_str().unwrap_or(""), full(t.get("miktar")).unwrap_or(0)) && !known.contains(&e.id())) {
+            if let Some(e) = o.l.iter().find(|e| e.network == network && (e.block.is_none() || e.other && e.closed.is_none()) && pays(e, from, t["al"].as_str().unwrap_or(""), full(t.get("miktar")).unwrap_or(0)) && !meant.ids.contains(&e.id())) {
                 return Err(format!("another run of this wallet has just sent the same: {}. Nothing was sent now.", e.what()));
             }
         }
-        self.give(node_, network, &mut o, t, None)
+        let r = self.give(node_, network, &mut o, t, None)?;
+        // as in `Number::hand`: the refused one is not in the file any more, and the node did not keep it
+        if r["sonuc"] != "seq" { return Ok(r); }
+        let Some(again) = self.next(node_, from).filter(|n| *n != next) else { return Ok(r) };
+        self.may_take(node_, network, from, &o.l, again, kept, meant)?;
+        self.give(node_, network, &mut o, sign(again), None)
     }
     /// The same payment with a higher fee. The one before stays beside it: which of the two enters a block is not known
     pub fn raise(&self, node_: &str, network: &str, old: &Value, new: Value) -> Outcome<Value> {
@@ -318,8 +378,10 @@ impl Handed {
         refused
     }
 }
-const CHANGED: &str = "the node's answer changed while this command ran: look again. Nothing was sent.";
-fn behind(e: &Entry) -> String { format!("this node is behind: it does not have block {} yet, in which a {} of this wallet was seen. Nothing was sent.", e.height(), if e.other { "transaction" } else { "payment" }) }
+pub(super) const CHANGED: &str = "the node's answer changed while this command ran: look again. Nothing was sent.";
+fn behind(e: &Entry) -> String {
+    format!("this node is behind: it does not have block {} yet, in which a {} of this wallet was seen. Nothing was sent. Wait until it has caught up, or use another node (--node). If that block is gone for good (the network was begun anew): send-again {}", e.height(), if e.other { "transaction" } else { "payment" }, e.id())
+}
 fn pays(e: &Entry, from: &str, to: &str, amount: i64) -> bool { let t = e.tx(); t["tur"] == "para" && t["gon"] == from && t["al"] == to && full(t.get("miktar")) == Some(amount) }
 
 impl Handed {
@@ -339,70 +401,105 @@ impl Handed {
         self.once(format!("NOT PAID YET, AS FAR AS THIS NODE KNOWS: {}. The node does not have it and does not take it now ({}). It is kept and tried again. Once another transaction of this account has its number, it cannot go any more.", e.what(), why(&reason)));
         State::Away
     }
-    /// Where the entries are whose number is used: in the queue, or in which block. A noted block is looked for again each time the chain has grown, since it can be left, and until it stays:
-    /// from the tip down to it, so a few blocks. What is not found is looked for in `most` blocks, once
-    fn look(&self, node_: &str, rules: &Value, l: &mut Vec<Seen>) {
+    /// Where the entries are whose number is used: in which block, or in the queue. A block counts more than the queue: a node of an earlier version keeps a payment in its queue after another
+    /// transaction with its number is in a block. A noted block is looked for again each time the chain has grown, since it can be left, and until it stays.
+    /// All of it belongs to one tip: if the node has another one at the end, what was seen is thrown away and looked for again, and after a few times nothing is concluded
+    fn look(&self, node_: &str, rules: &Value, l: &mut [Seen]) {
         let used = |x: &Seen| x.e.closed.is_none() && x.next.is_some_and(|n| x.e.number() < n);
-        if !l.iter().any(used) { return; }
-        let Some(c) = Chain::now(node_, rules) else { return };
-        let grown = self.top.replace(c.top.clone()) != c.top;
-        let (mut open, mut ended) = (Vec::new(), Vec::new());
-        for (i, x) in l.iter_mut().enumerate().filter(|x| used(x.1)) {
-            if let Some(t) = c.waiting.iter().find(|t| t["gon"] == x.e.from() && full(t.get("sira")) == Some(x.e.number()) && signed_by_sender(t)) {
-                x.e.no_block();
-                x.s = if same(t, x.e.tx()) { State::Waits } else { State::Unknown };
-            } else if x.e.block.is_none() || grown && c.tip >= x.e.height() { open.push(i); }
-        }
-        let lowest = if open.iter().any(|i| l[*i].e.block.is_none()) { 0 } else { open.iter().map(|i| l[*i].e.height()).min().unwrap_or(0) };
-        let (mut at, mut next) = (c.top.clone(), c.tip);
-        'blocks: while !open.is_empty() && c.tip - next < self.most && is_hash(&at) {
-            let Ok(run) = array(node_, &format!("/blocks/{}?most={}", at, if next < lowest { 500 } else { (next - lowest + 1).min(500) })) else { break };
-            let Some(last) = run.last() else { break };
-            let below = last["onceki"].as_str().unwrap_or("").to_string();
-            for b in &run {
-                if height_of(b) != Some(next) { break 'blocks; }
-                for t in b["txler"].as_array().into_iter().flatten() {
-                    open.retain(|i| {
-                        let x = &mut l[*i];
-                        if t["gon"] != x.e.from() || full(t.get("sira")) != Some(x.e.number()) || !signed_by_sender(t) { return true; }
-                        (x.e.block, x.e.other) = (Some((next, at.clone())), !same(t, x.e.tx()));
-                        if x.e.other && c.stays(next) { x.e.closed = Some(now_()); }
-                        x.s = x.e.noted();
-                        if !x.e.other && c.stays(next) { ended.push(*i); }
-                        false
-                    });
-                }
-                at = b["onceki"].as_str().unwrap_or("").into();
-                next -= 1;
+        let mut blocks: HashMap<String, Looked> = HashMap::new();
+        for _ in 0..4 {
+            if !l.iter().any(used) { return; }
+            let Some(c) = Chain::now(node_, rules) else { return };
+            let grown = *self.top.borrow() != c.top;
+            let open: Vec<usize> = (0..l.len()).filter(|i| used(&l[*i]) && (l[*i].e.block.is_none() || grown && c.tip >= l[*i].e.height())).collect();
+            if open.is_empty() { break; }
+            let mut found = self.walk(node_, &c, l, &open, &mut blocks);
+            // where no block has its number the queue is asked, and then the number once more: a payment that waits is counted in it
+            for (i, w) in &mut found {
+                let x = &l[*i];
+                if !matches!(w, Where::Nowhere | Where::TooFar | Where::NotShown) { continue; }
+                let Some((waiting, whole)) = waiting(node_, x.e.from()) else { *w = Where::NotShown; continue };
+                if let Some(t) = waiting.iter().find(|t| t["gon"] == x.e.from() && full(t.get("sira")) == Some(x.e.number()) && signed_by_sender(t)) { *w = if same(t, x.e.tx()) { Where::Waits } else { Where::Rival }; }
+                else if !whole || self.next(node_, x.e.from()).map_or(true, |n| n <= x.e.number()) { *w = Where::NotShown; }
             }
-            at = below;
+            if get_json(&format!("{}/tip", node_)).and_then(|t| t["tepe"].as_str().map(String::from)).as_ref() != Some(&c.top) { continue; }
+            self.top.replace(c.top.clone());
+            for (i, w) in found {
+                let x = &mut l[i];
+                match w {
+                    Where::Block(h, hash, own) => {
+                        (x.e.block, x.e.other) = (Some((h, hash)), !own);
+                        if !own && c.stays(h) { x.e.closed = Some(now_()); }
+                        x.s = if own && c.stays(h) { State::Paid(h) } else { x.e.noted() };
+                    }
+                    Where::Waits => { x.e.no_block(); x.s = State::Waits; }
+                    Where::Rival => { x.e.no_block(); x.s = State::Rival; }
+                    Where::Nowhere | Where::TooFar => { x.e.no_block(); x.e.closed = Some(now_()); x.s = State::Lost; }
+                    Where::NotShown => {}
+                }
+            }
+            return;
         }
-        // every block was looked through that is, or as many as anybody would. The queue tells no more than 500, and the number is asked for once more
-        let through = c.tip - next >= self.most || next < 1;
-        for i in open {
-            let x = &mut l[i];
-            if !through || c.waiting.len() >= 500 || self.next(node_, x.e.from()).map_or(true, |n| n <= x.e.number()) { continue; }
-            // one that was seen, deeper than anybody looks: it stays there
-            if x.e.block.is_some() && c.stays(x.e.height()) && c.tip - x.e.height() >= self.most { if x.e.other { x.e.closed = Some(now_()); x.s = x.e.noted(); } else { ended.push(i); } continue; }
-            x.e.no_block();
-            x.e.closed = Some(now_());
-            x.s = State::Lost;
+    }
+    /// From the tip down to the first block that is older than the signing, and at least to the noted one: there either the same transaction is found again, or the chain has another block at that
+    /// height. `blocks`: those that an earlier try has read
+    fn walk(&self, node_: &str, c: &Chain, l: &[Seen], open: &[usize], blocks: &mut HashMap<String, Looked>) -> Vec<(usize, Where)> {
+        let (mut open, mut found) = (open.to_vec(), Vec::new());
+        let own: HashSet<String> = open.iter().map(|i| l[*i].e.from().to_string()).collect();
+        let (mut at, mut next) = (c.top.clone(), c.tip);
+        while !open.is_empty() && next >= 1 && c.tip - next < self.most {
+            if !blocks.contains_key(&at) {
+                // so many as reach the noted blocks, or the time of signing by the pace of the network
+                let far = open.iter().map(|i| match &l[*i].e { e if e.block.is_some() => next - e.height() + 1, e => e.far(&c.rules, now_()) }).max().unwrap_or(1);
+                let Ok(run) = array(node_, &format!("/blocks/{}?most={}", at, far.clamp(1, 500))) else { break };
+                let (mut hash, mut h) = (at.clone(), next);
+                for b in &run {
+                    let below = b["onceki"].as_str().unwrap_or("").to_string();
+                    if height_of(b) != Some(h) || !is_hash(&hash) || h > 1 && !is_hash(&below) { break; }
+                    let txs = b["txler"].as_array().into_iter().flatten().filter(|t| t["gon"].as_str().is_some_and(|g| own.contains(g))).cloned().collect();
+                    blocks.insert(std::mem::replace(&mut hash, below.clone()), Looked { below, time: full(b.get("zaman")), txs });
+                    h -= 1;
+                }
+            }
+            let Some(b) = blocks.get(&at) else { break };
+            open.retain(|i| {
+                let e = &l[*i].e;
+                let r = match b.txs.iter().find(|t| t["gon"] == e.from() && full(t.get("sira")) == Some(e.number()) && signed_by_sender(t)) {
+                    Some(t) => Where::Block(next, at.clone(), same(t, e.tx())),
+                    None if b.time.is_some_and(|t| t < e.signed - EARLIER) && e.block.as_ref().map_or(true, |n| next <= n.0) => Where::Nowhere,
+                    None => return true,
+                };
+                found.push((*i, r));
+                false
+            });
+            (at, next) = (b.below.clone(), next - 1);
         }
-        let mut i = 0;
-        l.retain(|_| { i += 1; !ended.contains(&(i - 1)) });
+        let end = if next < 1 { Where::Nowhere } else if c.tip - next >= self.most { Where::TooFar } else { Where::NotShown };
+        found.extend(open.into_iter().map(|i| (i, end.clone())));
+        found
     }
 }
+/// Of a block: the one below it, its time if the chain has one, and the transactions of the accounts that are looked for
+struct Looked { below: String, time: Option<i64>, txs: Vec<Value> }
+/// What a look says of an entry whose number is used. `Block`: its height and hash, and whether it has the payment itself or another transaction
+#[derive(Clone)]
+enum Where { Block(i64, String, bool), Waits, Rival, /** in no block since it was signed */ Nowhere, /** nobody looks further down */ TooFar, /** the node did not show it all */ NotShown }
+/// What waits of this account, and whether that is all: a node of an earlier version shows only the first 500 of everybody
+fn waiting(node_: &str, account: &str) -> Option<(Vec<Value>, bool)> {
+    if let Ok(l) = array(node_, &format!("/pending/{}", account)) { return Some((l, true)); }
+    array(node_, "/pending").ok().map(|l| { let whole = l.len() < 500; (l, whole) })
+}
 /// The node's chain when a look begins. None: the node does not answer
-struct Chain { top: String, tip: i64, last: i64, depth: i64, waiting: Vec<Value> }
+struct Chain { top: String, tip: i64, last: i64, depth: Option<i64>, rules: Value }
 impl Chain {
     fn now(node_: &str, rules: &Value) -> Option<Chain> {
-        let waiting = array(node_, "/pending").ok()?;          // before the tip: what a block takes from the queue after this is in the blocks that are looked through
         let top = get_json(&format!("{}/tip", node_))?;
-        let last = get_json(&format!("{}/confirmed", node_)).as_ref().and_then(height_of).unwrap_or(0);
-        Some(Chain { tip: height_of(&top)?, top: top["tepe"].as_str()?.into(), last, depth: Config::from_rules(rules, 0).state_depth.unwrap_or(300).max(1), waiting })
+        let (tip, last, r) = (height_of(&top)?, get_json(&format!("{}/confirmed", node_)).as_ref().and_then(height_of).unwrap_or(0), Config::from_rules(rules, 0));
+        Some(Chain { tip, top: top["tepe"].as_str()?.into(), last, depth: (!r.v2_on(tip)).then(|| r.state_depth.unwrap_or(300).max(1)), rules: rules.clone() })
     }
-    /// The chain's own end of going back: below a final block, or so deep that a running node follows no other branch (chain.rs, `prune_tree`)
-    fn stays(&self, h: i64) -> bool { h <= self.last || self.tip - h >= self.depth }
+    /// The chain's own end of going back. A final block is never left. By depth only where no finality v2 is on (chain.rs, `prune_tree`): with it a node that was cut off can leave a branch of
+    /// any depth for the one that the members made final (`resync`)
+    fn stays(&self, h: i64) -> bool { h <= self.last || self.depth.is_some_and(|d| self.tip - h >= d) }
 }
 
 #[cfg(test)]
@@ -424,44 +521,156 @@ mod tests {
         o.write().unwrap();
         me.address.clone()
     }
-    /// A chain of `tip` blocks in which nothing is but `with`, in the block of that height. -> its address, and what was asked
-    fn node(tip: i64, with: Option<(i64, Value)>) -> (String, Arc<Mutex<Vec<String>>>) {
+    /// A chain of `tip` blocks, one a minute, in which nothing is but `with`, in the block of that height. `tips`: the tips that it names one after the other, the last one for ever.
+    /// -> its address, and what was asked
+    fn node_with(tips: Vec<i64>, with: Option<(i64, Value)>, queue: Vec<Value>) -> (String, Arc<Mutex<Vec<String>>>) {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let (url, asks) = (format!("http://{}", l.local_addr().unwrap()), Arc::new(Mutex::new(Vec::new())));
         let seen = asks.clone();
-        std::thread::spawn(move || for mut s in l.incoming().flatten() {
+        std::thread::spawn(move || { let mut tips = tips; for mut s in l.incoming().flatten() {
             let mut b = [0u8; 4096];
             let n = s.read(&mut b).unwrap_or(0);
             let path = String::from_utf8_lossy(&b[..n]).split(' ').nth(1).unwrap_or("").to_string();
             let hash = |h: i64| format!("{:064x}", h);
             let v = match path.as_str() {
-                "/tip" => json!({ "yukseklik": tip, "tepe": hash(tip) }), "/pending" => json!([]), "/confirmed" => json!({ "yukseklik": 0 }),
+                "/tip" => { let t = if tips.len() > 1 { tips.remove(0) } else { tips[0] }; json!({ "yukseklik": t, "tepe": hash(t) }) }
+                "/pending" => json!(queue), "/confirmed" => json!({ "yukseklik": 0 }),
+                p if p.starts_with("/pending/") => json!({}),
                 p if p.starts_with("/seq/") => json!({ "sira": 1 }),
-                p => { let h = p.strip_prefix("/blocks/").and_then(|x| i64::from_str_radix(&x[..64], 16).ok()).unwrap_or(0); json!((0..5).map(|i| json!({ "yukseklik": h - i, "onceki": hash(h - i - 1), "txler": with.iter().filter(|w| w.0 == h - i).map(|w| &w.1).collect::<Vec<_>>() })).collect::<Vec<_>>()) }
+                p => { let h = p.strip_prefix("/blocks/").and_then(|x| i64::from_str_radix(&x[..64], 16).ok()).unwrap_or(0); json!((0..5).map(|i| json!({ "yukseklik": h - i, "onceki": hash(h - i - 1), "zaman": (h - i) * 60_000, "txler": with.iter().filter(|w| w.0 == h - i).map(|w| &w.1).collect::<Vec<_>>() })).collect::<Vec<_>>()) }
             }.to_string();
             seen.lock().unwrap().push(path);
             let _ = s.write_all(format!("HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n{}", v.len(), v).as_bytes());
-        });
+        } });
         (url, asks)
     }
-    /// A node is not asked for blocks without an end, and what is looked for in vain is looked for once
+    fn node(tip: i64, with: Option<(i64, Value)>) -> (String, Arc<Mutex<Vec<String>>>) { node_with(vec![tip], with, Vec::new()) }
+    fn blocks(asks: &Mutex<Vec<String>>) -> usize { asks.lock().unwrap().iter().filter(|p| p.starts_with("/blocks/")).count() }
+    fn at(h: i64) -> String { format!("{:064x}", h) }
+    /// the same account's other transaction with the number 0
+    fn other() -> Value { crate::wallet::transfer_tx_(&crate::wallet::account_from_seed([3; 32]), &crate::wallet::account_from_seed([5; 32]).address, 7, 1, 0, Some("n-1")) }
+    fn signed(h: &Handed, time: i64) { let mut o = h.mine().unwrap(); o.l[0].signed = time; o.write().unwrap(); }
+    /// A node is not asked for blocks without an end, and what is looked for in vain is looked for once. A noted block that was not compared ends nothing: then it is not known what became of the payment
     #[test]
     fn the_look_has_an_end() {
         let (dir, h) = handed("end");
         let (url, asks) = node(1000, None);
         let rules = json!({ "stateDepth": 5 });
-        // never seen; seen too deep to be looked for; the other one seen there
-        for (block, other, left) in [(None, false, Some(State::Lost)), (Some(900), false, None), (Some(900), true, Some(State::Closed(900))), (Some(990), false, Some(State::Lost))] {
+        for (block, other) in [(None, false), (Some(900), false), (Some(900), true), (Some(990), false)] {
             let me = kept(&h, block.map(|b| (b, "a".repeat(64))), other);
             h.top.borrow_mut().clear();
             asks.lock().unwrap().clear();
             let l = h.go_on(&url, &rules, "n-1", &[&me], true, None).unwrap();
-            assert_eq!((l.first().map(|x| x.s), l.len()), (left, usize::from(left.is_some())));
-            let blocks = || asks.lock().unwrap().iter().filter(|p| p.starts_with("/blocks/")).count();
-            assert_eq!(blocks(), 4, "20 blocks, 5 at a time: {block:?}");
+            assert_eq!((l[0].s, l[0].e.block.clone(), l.len()), (State::Lost, None, 1), "{block:?} {other}");
+            assert_eq!(blocks(&asks), 4, "20 blocks, 5 at a time: {block:?}");
             h.go_on(&url, &rules, "n-1", &[&me], true, None).unwrap();
-            assert_eq!(blocks(), 4, "not again: {block:?}");
+            assert_eq!(blocks(&asks), 4, "not again: {block:?}");
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    /// A noted block that is deep is compared with the one that the chain has there, and the other transaction in it decides
+    #[test]
+    fn a_noted_block_is_compared_before_it_ends_anything() {
+        for (with, noted_other, end) in [(Some(other()), true, Some(State::Closed(900))), (Some(other()), false, Some(State::Closed(900))), (None, true, Some(State::Lost)), (None, false, Some(State::Lost))] {
+            let (dir, h) = handed("deep");
+            let h = Handed { most: 1000, ..h };
+            let me = kept(&h, Some((900, "a".repeat(64))), noted_other);
+            let (url, _) = node(1000, with.map(|t| (900, t)));
+            let l = h.go_on(&url, &json!({ "stateDepth": 5 }), "n-1", &[&me], true, None).unwrap();
+            assert_eq!(l.first().map(|x| x.s), end);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+        // and the payment itself is there: it is not kept any more, and is named only to whoever asks for it
+        let (dir, h) = handed("deep");
+        let h = Handed { most: 1000, ..h };
+        let me = kept(&h, Some((900, at(900))), false);
+        let t = h.load().unwrap()[0].clone();
+        let (url, _) = node(1000, Some((900, t.tx().clone())));
+        assert_eq!(h.go_on(&url, &json!({ "stateDepth": 5 }), "n-1", &[&me], true, Some(&t.id())).unwrap()[0].s, State::Paid(900));
+        assert!(h.load().unwrap().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    /// A payment is in no block that is older than its signing, so nothing is looked for below
+    #[test]
+    fn the_time_of_signing_ends_the_look() {
+        let (dir, h) = handed("time");
+        let h = Handed { most: 100_000, ..h };
+        let me = kept(&h, None, false);
+        signed(&h, 5000 * 60_000);
+        let (url, asks) = node(5010, None);
+        assert_eq!(h.go_on(&url, &json!({}), "n-1", &[&me], true, None).unwrap()[0].s, State::Lost);
+        // ten blocks since, and three hours more
+        assert_eq!(blocks(&asks), (10 + 180) / 5 + 1);
+        // what waits is found with less than all: a full queue does not change that
+        let t = { kept(&h, None, false); signed(&h, 5000 * 60_000); h.load().unwrap()[0].tx().clone() };
+        let (url, asks) = node_with(vec![5010], None, vec![t; 500]);
+        assert_eq!(h.go_on(&url, &json!({}), "n-1", &[&me], true, None).unwrap()[0].s, State::Waits);
+        assert_eq!(blocks(&asks), (10 + 180) / 5 + 1);
+        // a queue that is not shown whole and does not show it: nothing is concluded
+        let (url, _) = node_with(vec![5010], None, vec![other_account(); 500]);
+        assert_eq!(h.go_on(&url, &json!({}), "n-1", &[&me], true, None).unwrap()[0].s, State::Unknown);
+        assert!(h.load().unwrap()[0].closed.is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    fn other_account() -> Value { crate::wallet::transfer_tx_(&crate::wallet::account_from_seed([8; 32]), &crate::wallet::account_from_seed([5; 32]).address, 7, 1, 0, Some("n-1")) }
+    /// A block counts more than the queue: an earlier node keeps a payment in its queue whose number is used
+    #[test]
+    fn a_block_wins_over_the_queue() {
+        let (dir, h) = handed("queue");
+        let me = kept(&h, None, false);
+        let t = h.load().unwrap()[0].tx().clone();
+        let (url, _) = node_with(vec![1000], Some((998, other())), vec![t]);
+        assert_eq!(h.go_on(&url, &json!({ "stateDepth": 5 }), "n-1", &[&me], true, None).unwrap()[0].s, State::May(998));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    /// What was seen while the node changed its chain says nothing. It is looked for again, and a node that never stands still ends nothing
+    #[test]
+    fn a_look_belongs_to_one_tip() {
+        for (tips, end) in [(vec![1000, 1001], State::Closed(990)), ((0..100).map(|i| 1000 + i).collect(), State::Unknown)] {
+            let (dir, h) = handed("tips");
+            let me = kept(&h, None, false);
+            let (url, asks) = node_with(tips, Some((990, other())), Vec::new());
+            assert_eq!(h.go_on(&url, &json!({ "stateDepth": 5 }), "n-1", &[&me], true, None).unwrap()[0].s, end);
+            assert_eq!(h.load().unwrap()[0].closed.is_some(), end != State::Unknown);
+            assert!(asks.lock().unwrap().iter().filter(|p| *p == "/tip").count() <= 8);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+    /// With finality v2 a node can leave a branch of any depth, so only a final block ends an entry
+    #[test]
+    fn depth_ends_nothing_where_blocks_become_final() {
+        for (rules, end) in [(json!({ "stateDepth": 5 }), State::Closed(900)), (json!({ "stateDepth": 5, "finalityV2Height": 1001 }), State::Closed(900)), (json!({ "stateDepth": 5, "finalityV2Height": 1000 }), State::May(900))] {
+            let (dir, h) = handed("final");
+            let h = Handed { most: 1000, ..h };
+            let me = kept(&h, None, false);
+            let (url, _) = node(1000, Some((900, other())));
+            assert_eq!(h.go_on(&url, &rules, "n-1", &[&me], true, None).unwrap()[0].s, end, "{rules}");
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+    /// The file could not be written: nothing goes. It was, and only its place in the folder is not sure: it goes
+    #[test]
+    fn what_could_not_be_written_is_not_sent() {
+        for (put, goes) in [(Put::from(|_: &Path, _: &[u8]| Err(std::io::Error::other("full"))) as Put, false), (|p, b| { std::fs::write(p, b)?; Ok(Err(std::io::Error::other("no sync"))) }, true)] {
+            let (dir, h) = handed("put");
+            let h = Handed { put, ..h };
+            let me = crate::wallet::account_from_seed([3; 32]);
+            let (url, asks) = node(1000, None);
+            let r = h.send(&url, "n-1", &me.address, &[], &Meant::default(), |n| crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, n, Some("n-1")));
+            assert_eq!(asks.lock().unwrap().iter().any(|p| p == "/tx"), goes, "{r:?}");
+            assert_eq!((r.unwrap_err().ends_with("Nothing was sent."), h.load().unwrap().len()), (!goes, usize::from(goes)));
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+    /// A step with an end by the clock takes the number of a kept payment: whoever reads stderr is told, once
+    #[test]
+    fn whose_number_is_taken_is_said() {
+        let (dir, h) = handed("takes");
+        let me = kept(&h, None, false);
+        for (net, n) in [("n-2", 0), ("n-1", 1)] { h.takes(net, &me, n); }
+        assert!(h.said.borrow().is_empty());
+        h.takes("n-1", &me, 0);
+        assert!(h.said.borrow().iter().all(|l| l.starts_with("WARNING: this takes the number of the payment of 0,00000005 JJ to ")) && h.said.borrow().len() == 1, "{:?}", h.said.borrow());
         std::fs::remove_dir_all(dir).unwrap();
     }
     /// `swaps --watch 1` looks every second
@@ -472,7 +681,7 @@ mod tests {
         let t = h.load().unwrap()[0].tx().clone();
         let (url, asks) = node(1000, Some((998, t)));
         for _ in 0..3 { assert_eq!(h.go_on(&url, &json!({ "stateDepth": 5 }), "n-1", &[&me], true, None).unwrap()[0].s, State::Block(998)); }
-        assert_eq!(asks.lock().unwrap().iter().filter(|p| p.starts_with("/blocks/")).count(), 1);
+        assert_eq!(blocks(&asks), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
@@ -480,7 +689,7 @@ mod tests {
         let (dir, h) = handed("busy");
         let me = kept(&h, None, false);
         let held = h.mine().unwrap();
-        for r in [h.go_on("http://127.0.0.1:1", &json!({}), "n-1", &[&me], true, None).map(|_| ()), h.send("http://127.0.0.1:1", "n-1", &me, &[], &[], |_| panic!("nothing is signed")).map(|_| ())] {
+        for r in [h.go_on("http://127.0.0.1:1", &json!({}), "n-1", &[&me], true, None).map(|_| ()), h.send("http://127.0.0.1:1", "n-1", &me, &[], &Meant::default(), |_| panic!("nothing is signed")).map(|_| ())] {
             assert_eq!(r, Err("BUSY: another run of this wallet is sending at this moment. Nothing was sent.".into()));
         }
         drop(held);

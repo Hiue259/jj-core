@@ -390,6 +390,8 @@ still take a small node offline.
 - A node that lies can make the wallet stop keeping a payment too early: it shows the payment in a block that does not exist, or says that a block is final. If the payment was then lost, the wallet does not
   hand it over again and does not say so; an honest node shows in `history` that it is missing. It cannot change a payment or send it to somebody else.
 - The wallet believes its node about blocks. One that lies about a block and about how deep it is can bring the wallet to say `DID NOT GO` for a payment that can still go. Who sends it anew then may pay twice.
+  The same holds for a node that says it refused a payment and passes it on all the same: the wallet believes the refusal and does not keep the payment. And one that names too high a number for the
+  account and hides the payment brings the wallet to say `NOT KNOWN WHAT BECAME OF`: it is not handed over any more, although nothing used its number. After either, look with another node before you pay again.
 - A payment that has not gone cannot be called back: every node that got it can still have it. It ends when it is in a block, or when another transaction of the account has its number.
 - **The wallet trusts its node**, for example for balances, finality and the owner of a name. Use it with a node you run. For larger
   amounts, send to a `jj1...` address that you got another way.

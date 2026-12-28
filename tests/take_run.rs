@@ -749,8 +749,18 @@ fn a_swap_by_data() {
     let third = serde_json::from_str::<Value>(&l.text()).unwrap()["offers"][0].clone();
     assert!(taker.say(take("3", &third))["ok"] == true);
     let terms = terms(&taker);
+    // payments that may not have gone are in a file that cannot be read: no swap is begun, on either side
+    let file = |p: &Person| p.dir.join("handed-over.json");
+    std::fs::write(file(&s.taker), "[]").unwrap();
+    assert_eq!(error(&taker.yes(&terms, "54,0")), "failed");
+    assert!(get_json(&format!("{}/takes/{}", s.url(1), s.taker.address)).unwrap()["takes"].as_array().unwrap().iter().all(|t| t["offer"] != third["id"]), "nobody was told anything");
+    std::fs::remove_file(file(&s.taker)).unwrap();
     assert!(taker.yes(&terms, "54,0")["ok"] == true);
     let q = maker.question("lock-jj");
+    std::fs::write(file(&s.maker), "[]").unwrap();
+    assert_eq!(error(&maker.yes(&q, "3")), "failed");
+    assert!(get_json(&format!("{}/swaps/{}", s.url(0), s.maker.address)).unwrap()["locks"].as_array().unwrap().is_empty(), "nothing is locked");
+    std::fs::remove_file(file(&s.maker)).unwrap();
     assert_eq!(maker.yes(&q, "3")["ok"], true);
     assert_eq!(error(&maker.yes(&q, "3")), "changed", "once");
     let q = taker.question("lock-coins");

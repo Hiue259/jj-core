@@ -93,8 +93,21 @@ fn address_text(a: &str) -> String { write_address(a).unwrap_or_default() }
 /// A sentence for people. A program that reads data (`room`) gets none
 macro_rules! out { ($desk:expr, $($x:tt)*) => { if !$desk.data { println!($($x)*) } } }
 
-/// Everything that a swap of this wallet needs. `first`: hands over the payments that the node has lost (`handed.rs`), so that a step does not take the number of one; `begin`: the same before the JJ of a new swap are locked, and it can stop that. `data`: what is said goes to a program (`room`)
-pub(super) struct Desk<'a> { pub keystore: &'a Path, pub node_: &'a str, pub net: &'a Net, pub pick: &'a HashMap<String, String>, pub seed: &'a [u8; 64], pub no: u32, pub keys: &'a Keys, pub first: &'a dyn Fn(), pub begin: &'a dyn Fn() -> Outcome<()>, pub data: bool }
+/// The node for the steps of a swap that has begun. They have an end by the clock and are never stopped; but right before a step takes a number, what the node has lost is handed over once more,
+/// and if the step takes the number of a kept payment all the same, that is said
+struct Anew<'a, 'b>(&'a Desk<'b>);
+impl crate::swap_run::Jj for Anew<'_, '_> {
+    fn get(&self, path: &str) -> Option<Value> {
+        let Some(account) = path.strip_prefix("/seq/") else { return NodeAt(self.0.node_).get(path) };
+        (self.0.first)();
+        let v = NodeAt(self.0.node_).get(path)?;
+        if let Some(n) = crate::chain::full(v.get("sira")) { (self.0.takes)(account, n); }
+        Some(v)
+    }
+    fn send(&self, tx: &Value) -> Option<Value> { NodeAt(self.0.node_).send(tx) }
+}
+/// Everything that a swap of this wallet needs. `first`: hands over the payments that the node has lost (`handed.rs`), so that a step does not take the number of one; `begin`: the same before the JJ of a new swap are locked, and it can stop that; `number`: the same, and nobody else takes the next number as long as the answer is held; `takes`: says whose number a step takes that cannot wait. `data`: what is said goes to a program (`room`)
+pub(super) struct Desk<'a> { pub keystore: &'a Path, pub node_: &'a str, pub net: &'a Net, pub pick: &'a HashMap<String, String>, pub seed: &'a [u8; 64], pub no: u32, pub keys: &'a Keys, pub first: &'a dyn Fn(), pub begin: &'a dyn Fn() -> Outcome<()>, pub number: &'a dyn Fn() -> Outcome<super::handed::Number<'a>>, pub takes: &'a dyn Fn(&str, i64), pub data: bool }
 pub(super) enum Step { Request, Lock(Ask), Pay(Box<(Kept, Deal)>) }
 pub(super) struct Question { number: usize, pub key: String, pub take: Option<Take>, pub step: Step, /// what locking the JJ costs, as it stood in the terms
     pub fee: Option<i64> }
@@ -401,6 +414,7 @@ impl Desk<'_> {
                 let chain = self.chain(&o.coin)?;
                 chain.check()?;
                 chain.can_lock(t.other())?;
+                (self.begin)()?;
                 self.agree(t)?;
                 let mut kept = swap_run::ask(self.keys, &*chain, &o.network, t.jj(), t.other(), now + TAKE_MS);
                 kept.notes.insert("take".into(), json!(t.id()));
@@ -412,7 +426,7 @@ impl Desk<'_> {
             (Step::Lock(a), Some(t)) => {
                 let chain = self.chain(&a.coin)?;
                 chain.check()?;
-                (self.begin)()?;
+                let _number = (self.number)()?;
                 let have = get_json(&format!("{}/balance/{}", self.node_, self.me())).and_then(|v| full(v.get("bakiye"))).ok_or("Your JJ node does not answer. Nothing was done.")?;
                 let fee = fee.ok_or("Nothing was done: the fee was not part of the terms.")?;
                 if have < a.jj.saturating_add(fee) { return Err(format!("Nothing was done: there are {} JJ at your address, and the swap needs {} and a fee of {}.", jj(have), jj(a.jj), jj(fee))); }
@@ -470,7 +484,7 @@ impl Desk<'_> {
             let (a, b) = self.amounts(k.ask.jj, k.ask.other, &k.ask.coin)?;
             let chain = self.chain(&k.ask.coin)?;
             let fee = chosen_fee(self.pick)?;
-            let r = self.with(&*chain, |w| swap_run::go_on(&mut k, self.keys, w, fee));
+            let r = self.with(&*chain, |w| swap_run::go_on(&mut k, self.keys, &World { jj: &Anew(self), network: w.network, other: w.other, now: w.now, save: w.save }, fee));
             let (code, over, text) = match r { Ok(Said::Done(t)) => { end_swap(self.keystore, &mut k, &t)?; (t.0, true, t.1) } Ok(Said::Did(t)) | Ok(Said::Wait(t)) => (t.0, false, t.1), Err(t) => ("trouble", false, t) };
             if !over { open += 1; }
             if self.data { let x = of_swap(&k, code)?; if over { talk.ended.push(x); } else { talk.open.push(x); } }

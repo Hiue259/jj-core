@@ -230,12 +230,12 @@ wallet keeps the signed payment in `handed-over.json` next to the keystore (`sen
 send hand it over again if the node does not have it. They say so on stderr. It is the same payment with the same number, so it can be paid only once. After a day it is only shown, and
 `send-again <id>` hands it over (`send-again` alone lists what is kept). Such a payment cannot be called back: whoever has it can hand it over until another transaction of the account has its number.
 The file is on this computer only: a wallet with the same words on another one does not know what is kept here.
-Not covered yet: `bond`, `unbond` and swaps; names that are being bought have a file of their own (below).
+Not kept yet: `bond`, `unbond` and swaps; names that are being bought have a file of their own (below).
 
-If the same payment (account, recipient, amount) is in no block yet, `send` asks before it makes a second one. Without a terminal it refuses, unless `--second-payment` says that a second one is meant. What it says about the
-numbers is meant: if an earlier transaction of the account is missing at the node, a new payment takes that number, and then both can be paid.
+If the same payment (account, recipient, amount) is in no block yet, `send` asks before it makes a second one. Without a terminal it refuses, unless a word says what is meant: `--second-payment` for
+one more, or `--instead <id>` for a new one in the place of the first, which the node does not have. What it says about the numbers is meant: if an earlier transaction of the account is missing at the node, a new payment takes that number, and then both can be paid.
 If a block has another transaction with the number of a kept payment, the wallet first says that it may not go: that block can still be left, so do not send the payment anew yet. Once the block stays, it says that the payment did not go. `balance`, `history` and the commands that send say so for a day, and `history` shows it for a week.
-If the number was used and the node does not show by what, that is said too, and you have to look at the history. If `handed-over.json` cannot be read, nothing is sent and no swap is begun until you have moved it to another folder; only an open swap goes on.
+If the number was used and the node does not show by what, that is said too: the payment may have been made, and you have to look for it (`history --blocks <number>`; the line names the number). If `handed-over.json` cannot be read, nothing is sent and no swap is begun until you have moved it to another folder; only an open swap goes on.
 
 **Swapping JJ for another coin**, for trying out: so far against `NIM-test` and `XRP-test` only, the worthless coins of the test networks of Nimiq and of the XRP Ledger, and only on a JJ network with `swapHeight`. Nobody holds the money in between. Swaps against coins of value are refused until the conditions in
 PROTOCOL.md, "Locked swaps", are met.

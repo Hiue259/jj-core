@@ -185,8 +185,9 @@ These files are replaced in one step (a new version is written beside the old on
 `kilit.json`, `zarflar.jsonl`, `hizmet.jsonl`, `peer-ids.json`, `finality-halt.json`, `vote-log-marker.json`, `join.json`, the chain file when another chain is adopted, and the wallet's
 `name-commits.json`. `kimlik.json`, `noise-key.json`, the prober's key and the keystore are made whole or not at all, and never overwritten. A backup that fails leaves the earlier one of the
 day. A leftover `*.new` is an unfinished version and can be deleted while the node is stopped.
-The wallet's `handed-over.json` is replaced in one step too. An older wallet does not read it. Before you go back to one, run `send-again` until it says that no payment is kept, or the older one
-can take the number of a payment that has not gone.
+The wallet's `handed-over.json` is replaced in one step too. An older wallet does not read it. So before you go back to one, run `send-again` for each keystore,
+each network and each `--identity` that you use. For every line that ends with `NOT at the node`, run `send-again <id>`. Go back when each line that is left says `DID NOT GO`, `not known what became of it`
+or `in block`, or when no payment is kept. Lines of the first two kinds stay for seven days and need nothing. Otherwise the older one can take the number of a payment that has not gone.
 
 Do not edit, replace or move the chain file while the node runs: it reads old blocks from it. The file's form has not changed, so an older program can go on with
 it, and a newer one takes over a data directory as it is.
