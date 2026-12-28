@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <exception>
 #include <functional>
 #include <future>
@@ -61,12 +62,15 @@ using std::max;
 #include "node.h"
 #include "window.h"
 #include "wallet.h"
+#include "messages.h"
 #include "jobs.h"
 #include "purchase.h"
 #include "gateway.h"
 #include "records.h"
 #include "passage.h"
 #include "room.h"
+#include "conversation.h"
+#include "session.h"
 #include "edges.h"
 #include "news.h"
 #include "notices.h"
@@ -209,6 +213,11 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, PWSTR, int) {
     else if (k == L"--odak") odaOdakZorla = _wtoi(a[i + 1]);
     else if (k == L"--cikis-dene") denemeCikis = _wtoi(a[i + 1]);
     else if (k == L"--cevap") denemeCevap = _wtoi(a[i + 1]);
+    else if (k == L"--sonra-yaz") denemeSonra = a[i + 1];
+    else if (k == L"--sira") denemeSira = dar(a[i + 1]);
+    else if (k == L"--sonra-bas") denemeSonraBas = _wtoi(a[i + 1]);
+    else if (k == L"--sonra-alici") denemeSonraAlici = a[i + 1];
+    else if (k == L"--sonra-geri") denemeSonraGeri = _wtoi(a[i + 1]);
     else if (k == L"--yaz") denemeYaz = a[i + 1];
     else if (k == L"--kasa-yolu") denemeKasa = a[i + 1];
     else if (k == L"--ozellik-komut") ozKomut = a[i + 1];

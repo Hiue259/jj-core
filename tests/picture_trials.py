@@ -323,6 +323,12 @@ def clipboard():
         user.CloseClipboard()
 
 
+def empty_clipboard():
+    if user.OpenClipboard(None):
+        user.EmptyClipboard()
+        user.CloseClipboard()
+
+
 def step(p, what, good, seconds=20):
     """good() must become true while the program runs"""
     x = c.until(p, good, seconds)
@@ -780,7 +786,7 @@ def arrived(p, o, n):
     control(p, o, MAIN, 'its main button')
     time.sleep(1.2)
     # the room of messages opens at the inbox as long as one is unread
-    tab.at = 1 if n == 1 and text(user.GetDlgItem(o, MAIN)) == {'tr': 'Gelenleri oku', 'en': 'Read received'}[language] else 0
+    tab.at = 1 if n == 1 and text(user.GetDlgItem(o, MAIN)) == {'tr': 'Mesajları oku', 'en': 'Read messages'}[language] else 0
     return o
 
 
@@ -1004,12 +1010,12 @@ def beside_a_node(p, node, address, watched):
     gone(p, c.NETWORK)
 
 
-def line_of_the_list(o, down):
-    """the lines are drawn, they are no windows: a click so far below the beginning of the list"""
+def line_of_the_list(o, down, right=80):
+    """the lines are drawn, they are no windows: a click so far below the beginning of the list, and right of it"""
     r = w.RECT()
     user.GetWindowRect(o, ctypes.byref(r))
     s = min((r.right - r.left) / 1920, (r.bottom - r.top) / 1080)
-    press_at(r.left + int((154 + 80) * s), r.top + int((448 + down) * s))
+    press_at(r.left + int((154 + right) * s), r.top + int((448 + down) * s))
 
 
 def copies(p, o, what, lines, address):
@@ -1152,6 +1158,54 @@ def opened_letter(p, o, what):
     answers(p, 'opening it')
 
 
+def talk_end(o):
+    """how far down, for line_of_the_list, the texts of a conversation go: on a screen of 4:3 much further than on a wide one, and when there are many the newest stands there"""
+    r = w.RECT()
+    user.GetWindowRect(o, ctypes.byref(r))
+    return int((r.bottom - r.top) / min((r.right - r.left) / 1920, (r.bottom - r.top) / 1080)) - 604
+
+
+def texts_of(p, o, right):
+    """the texts of the open conversation on one side, from the top: a click on one copies it, and between two there is a gap where a click copies nothing"""
+    seen, last = [''], 0
+    for down in range(88, talk_end(o), 10):
+        empty_clipboard()
+        line_of_the_list(o, down, right)
+        c.until(p, clipboard, 0.2)
+        if (t := clipboard()) != seen[-1]:
+            seen.append(t)
+        if t:
+            last = down
+        elif last and down - last > 300:
+            break  # below the last one
+    return [t for t in seen if t]
+
+
+def stands_once(p, o, what, t):
+    """a text stands in the open conversation, whoever wrote it, and only there"""
+    def times():
+        seen[:] = texts_of(p, o, 40) + texts_of(p, o, 560)
+        return seen.count(t) == 1
+    seen = []
+    if not c.said(times() or times(), what, str(seen)):
+        raise Red
+
+
+def back_to_list(p, o):
+    line_of_the_list(o, talk_end(o) + 26)
+    step(p, 'back in the list the form is not that of the conversation', lambda: not text(user.GetDlgItem(o, FIELD)))
+
+
+def opened_talk(p, o, who, what):
+    """a person in the list of messages is clicked: the form beside the conversation becomes the answer, and the text is drawn"""
+    line_of_the_list(o, 22)
+    step(p, 'opened, the form is the answer to that person', lambda: text(user.GetDlgItem(o, FIELD)) == who)
+    says(p, 'and what was written stands there', what)
+    empty_clipboard()
+    c.said(any(line_of_the_list(o, down, right) or c.until(p, lambda: clipboard() == what, 0.3) for right in (40, 560) for down in range(88, talk_end(o), 30)), 'a click on it copies it', clipboard())
+    answers(p, 'opening it')
+
+
 def letters(p, node, n, mine, count, fields):
     """messages (1) and mail (2): the box is read first, so that the network knows it; then something is sent to oneself and read"""
     o = room(p, n)
@@ -1173,9 +1227,19 @@ def letters(p, node, n, mine, count, fields):
     answers(p, 'after sending')
     step(p, 'the picture has counted it', lambda: counted() > counts, 60)
     read_box(p, o)
+    if n == 1:  # the conversation of the one who was written to has opened by itself
+        c.said(text(user.GetDlgItem(o, FIELD)) == mine and not text(user.GetDlgItem(o, FIELD + 1)), 'the conversation is open, with an empty form')
+        back_to_list(p, o)
     list_has_lines(p, o, 'something stands in the inbox')
-    opened_letter(p, o, fields[-1])
+    if n == 1:
+        opened_talk(p, o, mine, fields[-1])
+    else:
+        opened_letter(p, o, fields[-1])
     leave(p, o)
+
+
+def address_of(sender):
+    return jjnet(record={'parola': '', 'kalan': ['address', '0'], 'sec': {'keystore': str(sender)}}).strip()
 
 
 def comes_in(p, node, mine, sender):
@@ -1189,7 +1253,29 @@ def comes_in(p, node, mine, sender):
     o = arrived(p, window(p, ROOM), 1)
     read_box(p, o)
     list_has_lines(p, o, 'something stands in the inbox')
-    opened_letter(p, o, 'from outside')
+    leave(p, o)
+    c.said(count() == {'tr': '1 yeni', 'en': '1 new'}[language], 'read into the list, and not opened: it still counts as unread', count())
+    press(p, icon(p), line, 'the line for messages, once more')
+    o = arrived(p, window(p, ROOM), 1)
+    read_box(p, o)
+    list_has_lines(p, o, 'something stands in the inbox')
+    opened_talk(p, o, address_of(sender), 'from outside')
+    fill(p, o, FIELD + 1, 'a draft', 'a draft for that person')
+    back_to_list(p, o)
+    line_of_the_list(o, 126)
+    step(p, 'the next person has a form of their own', lambda: text(user.GetDlgItem(o, FIELD)) == mine and not text(user.GetDlgItem(o, FIELD + 1)))
+    back_to_list(p, o)
+    line_of_the_list(o, 22)
+    step(p, 'and the draft still stands where it was written', lambda: text(user.GetDlgItem(o, FIELD)) == address_of(sender) and text(user.GetDlgItem(o, FIELD + 1)) == 'a draft')
+    box = {'parola': PASSWORD, 'kalan': ['msg-read'], 'sec': {'keystore': str(sender), 'node': f'http://127.0.0.1:{node.port}', 'as': 'lines'}}
+    jjnet(record=box)  # the network knows the mailbox of the other one
+    fill(p, o, PASS, PASSWORD, 'password')
+    press(p, o, MAIN, 'send')  # the draft itself, as it has waited
+    step(p, 'it has gone, and the form is still the answer to that person', lambda: not text(user.GetDlgItem(o, FIELD + 1)) and text(user.GetDlgItem(o, FIELD)) == address_of(sender), 90)
+    c.said('a draft' in jjnet(record=box), 'the other one can read it')
+    stands_once(p, o, 'what was sent stands in the conversation at once', 'a draft')
+    read_box(p, o)
+    stands_once(p, o, 'read again: its copy is there, and it stands there once', 'a draft')
     leave(p, o)
     step(p, 'nothing is unread any more', lambda: not count(), 60)
     if 'JJTepsi' in c.windows(p.pid):  # count() opened it; while it is open the program gives no notice, and the next trial waits for one
@@ -1377,7 +1463,7 @@ def notice(p, node, mine, sender):
     press_the_notice(p, h, send, sentence)
     o = arrived(p, window(p, ROOM), 1)
     read_box(p, o)
-    opened_letter(p, o, 'with a notice')
+    opened_talk(p, o, address_of(sender), 'with a notice')
     leave(p, o)
 
 
@@ -1537,7 +1623,7 @@ def while_it_is_open(p, node, mine, sender):
     o = arrived(p, window(p, ROOM), 1)
     c.said(bool(c.until(p, lambda: not there(), 5)), 'and the notice that was clicked is gone')
     read_box(p, o)
-    opened_letter(p, o, 'while it is open')
+    opened_talk(p, o, address_of(sender), 'while it is open')
     leave(p, o)
 
 
@@ -1978,7 +2064,7 @@ def to_a_name(p, node, mine, other):
     step(p, 'the node has it', lambda: (count() or 0) > before, 90)
     read_box(p, o)
     list_has_lines(p, o, 'something stands in the inbox')
-    opened_letter(p, o, 'to a name')
+    opened_talk(p, o, mine, 'to a name')
     c.said(count() == before + 1, 'exactly one message was sent', f'{before} {count()}')
     leave(p, o)
 

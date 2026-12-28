@@ -234,7 +234,7 @@ static void isimSatirGeldi(const std::string& l) { // one line of a purchase tha
   if (const int b = tut("the node does not answer; it is asked again for * seconds") ? 1 : tut("the node is opening; it is asked again for * minutes") ? 2 : 0) {
     isimYol.bekler = b;
     isimYol.beklerAn = GetTickCount64();
-    if (ana) PostMessageW(ana, WM_APP + 16, 0, 0);
+    if (ana) PostMessageW(ana, WM_APP + 19, 0, 0);
     return;
   }
   IsimYol n = isimYol;
@@ -258,7 +258,7 @@ static void isimSatirGeldi(const std::string& l) { // one line of a purchase tha
   else {
     if (l.empty() || !isimYol.bekler) return;
     isimYol.bekler = 0; // it goes on, whatever it says
-    if (ana) PostMessageW(ana, WM_APP + 16, 0, 0);
+    if (ana) PostMessageW(ana, WM_APP + 19, 0, 0);
     return;
   }
   n.bekler = 0;
@@ -267,7 +267,7 @@ static void isimSatirGeldi(const std::string& l) { // one line of a purchase tha
   n.tek = n.uzar = false; // a renewal has none of these lines, whatever the list said
   isimYol = n;
   gunluk("isim adimi: %d, blok %d / %d", n.adim, n.blok, n.blokEn);
-  if (ana) PostMessageW(ana, WM_APP + 16, 0, 0);
+  if (ana) PostMessageW(ana, WM_APP + 19, 0, 0);
 }
 static std::atomic<bool> isimBakar{false}; // the wallet program is done with it, and the node is asked whose name it is: nothing is lost if the picture closes now
 static std::string isimAra;                // what the wallet program said, for that time (isimKilit)
@@ -305,7 +305,7 @@ static IsimOnce isimOnceBak(const std::string& ad, const KasaYeri& yer) { // who
     std::lock_guard<std::mutex> kl(isimKilit);
     isimYol.uzar = isimYol.tek = o.bizim();
   }
-  if (ana) PostMessageW(ana, WM_APP + 16, 0, 0);
+  if (ana) PostMessageW(ana, WM_APP + 19, 0, 0);
   return o;
 }
 // How a purchase ends, once the wallet program is done. The page is measured with the same sentences (self_test.h)
@@ -373,7 +373,7 @@ static void isimBekle(const std::string& ad, IsimOnce once, bool uzar, bool beli
       isimBakar = false;
     }
   } bit;
-  if (ana) PostMessageW(ana, WM_APP + 16, 0, 0);
+  if (ana) PostMessageW(ana, WM_APP + 19, 0, 0);
   int ilk = -1, bakilan = -1;
   for (const ULONGLONG son = GetTickCount64() + 1200000; calisiyor && GetTickCount64() < son; Sleep(300)) {
     if (!agVar || agBoy == bakilan) continue;
