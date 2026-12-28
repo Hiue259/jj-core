@@ -57,19 +57,41 @@ A node's folder decides which network it joins, whom it calls and who is paid fo
                                  program for users, with the mouse itself
     python -X utf8 ../tests/icon_trials.py <the finished jjnet.exe> --mouse --language tr|en   the lines of the icon: size, place, always on top, the logs, the state of the
                                  network. Only in `windows.yml`, after picture_trials.py. Its list `KNOWN` names the windows that the picture is known to cover
+    python -X utf8 ../tests/message_trials.py <the finished jjnet.exe> --mouse --language tr|en   the room of messages with a real wallet: a long conversation and the wheel,
+                                 "Reply", two accounts, messages that do not go out, how the messages stay open without the password and end, that nothing of them is left then, and
+                                 "Reply" in mail. Only in `windows.yml`
     python -X utf8 ../tests/picture_trials.py <the finished jjnet.exe> --mouse --language tr|en   the program for users beside real nodes: the rooms used, new
                                  wallets, another network, closing, starting with Windows. Only on the runners of GitHub (`windows.yml`, `release.yml`): it takes the mouse, the profile and settings of Windows
     python -X utf8 ../tests/screen_trials.py <the finished jjnet.exe> --mouse --language tr|en   the same program at 1366x768 and 1920x1080 with 100 to 150 %, and while size or
                                  scale change. Only in `windows.yml`. Its list `KNOWN` names what is known to leave the screen then: whoever mends that takes it out of the list
-    python -X utf8 shots.py <check build of jjnet.exe> <folder>   an image of every window and of the setup in both languages, to look at them together; needs Pillow, and playwright for the setup
+    python -X utf8 shots.py <check build of jjnet.exe> <folder> [part of a name]   an image of every window and of the setup in both languages, to look at them together; with the third
+                                 argument only those whose name has it. Needs Pillow, and playwright for the setup
     python -X utf8 ../tests/update_trials.py <the finished jjnet.exe> <an older one> --mouse --language tr|en   an update as its user does it: the older file makes the
                                  folder, the new one takes its place, then the older one again. Only in `windows.yml`, which builds the older file from the history
+    python -X utf8 ../tests/hard_end_trials.py <the finished jjnet.exe> --mouse --language tr|en   the picture and its node are ended in the same moment, while it mines and
+                                 around a payment, and opened again. Only in `windows.yml`, in the job of the update
 
 **A trial shows nothing on the screen of whoever uses the computer.** A check build puts no icon and no notice beside the clock and does not open as a whole picture or a setup, unless it runs
 on a runner (`CI=true`) or, for the picture, on a desktop of its own. Without `--ag-klasor` it knows no settings: those of the user are neither read nor written, and `--kendini-dene` ends with code 4. The windows of a trial stand far outside the screen and have no button in the taskbar. The program sees to that itself, whatever script starts it. What `attacks.py` starts ends with it.
 
 **Give people only what `scripts/repro-build.sh` made** (`docs/RELEASING.md`): it builds a commit, never a changed folder, and never with the trial options. A file from
 `build.bat` or a plain `cargo build` is for the one who built it.
+
+## Options
+
+`jjnet picture` is the finished program, `jj.exe` is the one from `build.bat`, and both take the same three options.
+
+    jjnet picture --demo                      a show without a node
+    jj.exe --demo
+    jjnet picture --ag 7805                   listens to the node on another port
+    jj.exe --ag 7805
+    jjnet picture --izle-adres <address>      shows the blocks that are mined for an address
+    jj.exe --izle-adres <address>
+
+- `--demo`: a show without a node. The events and the numbers are made up. It takes no value.
+- `--ag <port>`: the port of the node on this computer that the picture listens to. Without it, `jjnet picture` and `jj.exe` use the network chosen last, or port 7801 if none was chosen. `--ag 0` means no node.
+- `--izle-adres <address>`: takes a JJ address, which begins with `jj1`. The picture shows the blocks that another computer mines for this address. It only reads and asks for no key.
+  It needs a running node, because it reads the blocks from the node on this computer. The address is remembered for its network. `--izle-adres` without an address, as the last word of the command, stops the watching.
 
 ## Files
 

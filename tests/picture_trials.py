@@ -1188,15 +1188,22 @@ def talk_end(o):
 
 def texts_of(p, o, right):
     """the texts of the open conversation on one side, from the top: a click on one copies it, and between two there is a gap where a click copies nothing"""
-    seen, last = [''], 0
-    for down in range(88, talk_end(o), 10):
+    def copied(down):
         empty_clipboard()
         line_of_the_list(o, down, right)
         c.until(p, clipboard, 0.2)
-        if (t := clipboard()) != seen[-1]:
+        return clipboard()
+    seen, last, down = [''], 0, 78
+    while (down := down + 10) < talk_end(o):
+        t = copied(down)
+        if not t and seen[-1]:  # a gap, or an answer that came late: in the middle of a text that would make two of it
+            t = copied(down)
+        new = t != seen[-1]
+        if new:
             seen.append(t)
         if t:
             last = down
+            down += 30 * new  # a text of one line is about 70 high: still inside of it, and the gap below it is not passed over
         elif last and down - last > 300:
             break  # below the last one
     return [t for t in seen if t]
@@ -1732,8 +1739,18 @@ def unread_said():
     return len(re.findall(r'(?:kutu: okunmamis|inbox:) [1-9]', written()))
 
 
+class MOUSE(ctypes.Structure):  # INPUT, with the mouse's part of it
+    _fields_ = [('type', w.DWORD), ('gap', w.DWORD), ('x', w.LONG), ('y', w.LONG), ('data', w.DWORD), ('flags', w.DWORD), ('time', w.DWORD), ('gap2', w.DWORD), ('more', ctypes.c_size_t)]
+
+
+def menus_said():
+    """how many times the program has written that it opens the menu on the picture. It does so before anything else"""
+    return len(re.findall(r'(?:menu acildi: resimde|menu opened: on the picture)', written()))
+
+
 def right_click(p, h, when):
-    """on a pixel of the picture, at this moment. They move, so it is looked at until right before the click: (the moment, whether the picture was under the mouse before and after it)"""
+    """on a pixel of the picture, at this moment. They move, so it is looked at until right before the click: (the moment, whether the picture was under the mouse before and after it, how many menus
+    the program had written down before it). Press and release go in one call: nothing comes between them"""
     at = c.place(h, True)
     user.SetCursorPos(*at)
     on_it = lambda: user.WindowFromPoint(w.POINT(*at)) == h  # noqa: E731
@@ -1745,16 +1762,20 @@ def right_click(p, h, when):
     if not on_it():
         at = c.place(h, True)
         user.SetCursorPos(*at)
-    before, clock = on_it(), time.time()
-    for flag in 0x8, 0x10:
-        user.mouse_event(flag, 0, 0, 0, None)
-    return clock, before and on_it()
+    both = (MOUSE * 2)(MOUSE(flags=0x8), MOUSE(flags=0x10))  # MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP
+    menus, before, clock = menus_said(), on_it(), time.time()
+    assert user.SendInput(2, ctypes.byref(both), ctypes.sizeof(MOUSE)) == 2, ctypes.get_last_error()
+    return clock, before and on_it(), menus
 
 
-def menu_beside(p, clock, hit):
-    """the 5 s after such a click, and 4 s more once the menu is there: (seconds until it was there or None, [(seconds, whether a notice stands there)] at each change). The mouse was on the
-    picture and no menu comes: red. It was not: None, and whoever asked tries again"""
-    opened_, seen = None, []
+def menu_beside(p, clock, hit, menus, lost=[]):
+    """the 5 s after such a click, and 4 s more once the menu is there: (seconds until it was there or None, [(seconds, whether a notice stands there)] at each change). The program has written that
+    it opens the menu, and there is none: red. It has not: the click never came to it, although the picture was under the mouse (2 of 80 on Server 2022, as a notice came; where they went is not known).
+    That is said, and whoever asked tries again; the third in a row is red. The picture was not under the mouse: None too"""
+    at = w.POINT()
+    user.GetCursorPos(ctypes.byref(at))
+    under = lambda: f'under the mouse lies {whose(user.GetAncestor(user.WindowFromPoint(at), 2))}, the keyboard is with {whose(user.GetForegroundWindow())}'  # noqa: E731
+    opened_, seen, first = None, [], under()
     while (now := time.time() - clock) < (5 if opened_ is None else opened_ + 4):
         if opened_ is None and c.MENU in c.windows(p.pid):
             opened_ = round(now, 3)
@@ -1763,11 +1784,25 @@ def menu_beside(p, clock, hit):
             seen.append((round(now, 3), is_))
         time.sleep(0.01)
     if opened_ is None:
-        if not c.said(not hit, 'a right click on the picture opens the menu', f'the picture was under the mouse, and there is none after 5 s; its log: {" / ".join(written().splitlines()[-6:])}'):
+        its_log = f'its log: {" / ".join(written().splitlines()[-6:])}'
+        if menus_said() > menus:
+            c.said(False, 'a right click on the picture opens the menu', f'the program has opened it, and there is none within 5 s; {its_log}')
             shot()
             raise Red
-        print('    the pixel had gone from under the mouse: this one does not count', flush=True)
+        if hit:
+            lost.append(clock)
+            print(f'::warning title=a lost click::a right click on the picture has not come to the program, {len(lost)} in a row. Right after it: {first}. 5 s later: {under()}; {its_log}', flush=True)
+            shot()
+            if len(lost) == 3:
+                c.said(False, 'a right click on the picture comes to the program', 'three in a row did not')
+                raise Red
+        else:
+            print('    the pixel had gone from under the mouse: this one does not count', flush=True)
         esc_held()  # what the desktop has opened instead
+        return opened_, seen
+    lost.clear()
+    if not c.said(menus_said() > menus, '  and the program has written that it opens it', f'its log: {" / ".join(written().splitlines()[-6:])}'):
+        raise Red  # a click that is lost could not be told from a menu that does not open
     return opened_, seen
 
 
@@ -1811,8 +1846,8 @@ def as_the_notice_comes(p, node, mine, sender, moments=(0.15, 0.3, 0.6, 0, 0, 0)
         if not c.said(unread_said() > before, f'the message is there, the menu {after} s after it', '; '.join(failed)):
             raise Red
         t = time.time()
-        clock, hit = right_click(p, h, t + after)
-        opened_, seen = menu_beside(p, clock, hit)
+        clock, *how = right_click(p, h, t + after)
+        opened_, seen = menu_beside(p, clock, *how)
         lines = ' / '.join(written()[begun:].splitlines())
         shown, back = shown_and_taken_back(lines)
         print(f'    clicked {clock - t:.3f} s after the message, the menu was open {opened_} s later; a notice was there: {seen}; its log: {lines}', flush=True)
@@ -1844,7 +1879,7 @@ def as_the_notice_comes(p, node, mine, sender, moments=(0.15, 0.3, 0.6, 0, 0, 0)
     try:
         for after in moments:
             if not any(once(after) for _ in range(3)):
-                c.said(False, f'the menu {after} s after the message was tried', 'three times the click missed the picture, or Windows showed no notice')
+                c.said(False, f'the menu {after} s after the message was tried', 'three times the click missed the picture or was lost, or Windows showed no notice')
                 raise Red
     finally:
         print(f'KNOWN {sum(known)} of {len(known)} menus that took the notice back within 0.1 s of its coming had it beside them', flush=True)
@@ -2250,9 +2285,15 @@ BROWSERS = 'msedge.exe', 'chrome.exe', 'firefox.exe', 'iexplore.exe'
 
 
 def processes():
-    r = subprocess.run(['powershell', '-NoProfile', '-Command', "[Console]::OutputEncoding=[Text.Encoding]::UTF8;ConvertTo-Json -Compress @(Get-CimInstance Win32_Process | "
-                        'select ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine)'], capture_output=True, timeout=60, creationflags=NO_WINDOW)
-    return json.loads(r.stdout or b'[]')
+    """a list that could not be read is no empty one: whoever asks whether something is gone would hear yes"""
+    for _ in range(3):
+        r = subprocess.run(['powershell', '-NoProfile', '-Command', "[Console]::OutputEncoding=[Text.Encoding]::UTF8;ConvertTo-Json -Compress @(Get-CimInstance Win32_Process | "
+                            'select ProcessId,ParentProcessId,Name,ExecutablePath,CommandLine)'], capture_output=True, timeout=60, creationflags=NO_WINDOW)
+        found = json.loads(r.stdout or b'[]') if not r.returncode else []
+        if any(x['ProcessId'] == os.getpid() for x in found):
+            return found
+        time.sleep(1)
+    raise RuntimeError(f'the list of processes could not be read: {r.returncode}, {len(found)} of them, {r.stderr[-300:]}')
 
 
 def programs():
@@ -2752,8 +2793,8 @@ def how_often(p, node, mine, sender, times=3):
         from_outside(sender, node, mine, f'number {n}')
         step(p, f'notice {n} has come', notices_there, 90)
         came = time.time()
-        clock, hit = right_click(p, body(p), came + 0.5)
-        opened_, seen = menu_beside(p, clock, hit)
+        clock, *how = right_click(p, body(p), came + 0.5)
+        opened_, seen = menu_beside(p, clock, *how)
         if opened_ is not None:
             at_two = [is_ for t, is_ in seen if t <= opened_ + 2][-1]
             if at_two:
@@ -2773,7 +2814,7 @@ def how_often(p, node, mine, sender, times=3):
         return opened_ is not None
     for n in range(1, times + 1):
         if not any(once(n) for _ in range(3)):
-            c.said(False, f'menu {n} was opened', 'three times the click missed the picture')
+            c.said(False, f'menu {n} was opened', 'three times the click missed the picture or was lost')
             raise Red
     if not c.said(not stayed and not late, 'no notice stays beside the menu', f'of {times}, after 2 s: {stayed}; after 4 s, by its window or on the screen: {late}'):
         raise Red
