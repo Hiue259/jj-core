@@ -2232,6 +2232,27 @@ static void odaYineKur() { // the list was read once: go on with the next blocks
   if (odaYine.empty()) KillTimer(ozPencere, LISTE_SAAT);
   else SetTimer(ozPencere, LISTE_SAAT, 1000, nullptr);
 }
+static void isimSayfaYaz();
+// The list was read, and has the name of which the page says that the network has not shown it: from there on it says what the list shows, wherever that sentence stands or waits
+static void isimListede(const std::string& liste, const KasaYeri& yer) {
+  const IsimAcik a = isimSayfa.acik;
+  if (isimSayfa.hal != 2 || a.yeni.empty() || !ayniKasa(yer, a.yer) || !isimGeldi(liste, a.ad) || isimSatiri(liste, a.ad.ad).find("  (account " + std::to_string(a.yer.hesap) + ")") == std::string::npos) return;
+  isimSayfa.acik = {};
+  isimSayfa.alindi = true;
+  const std::wstring once = odaSozu(a.soz, 0), simdi = odaSozu(a.yeni, 0);
+  auto degis = [&](std::wstring& s) {
+    if (const size_t j = s.find(once); j != std::wstring::npos) s.replace(j, once.size(), simdi);
+  };
+  degis(isimSayfa.soz);
+  degis(odaDurumYazi);
+  degis(odaSonucSoz);
+  for (OdaKalan& k : odaKalan) degis(k.yazi);
+  gunluk("isim: liste gosteriyor");
+  if (!ozPencere || ozRenk != 3 || odaSonuyor || odaAciliyor) return;
+  odaYerlesim();
+  odaYenile();
+  isimSayfaYaz();
+}
 static void odaYineOku() { // LISTE_SAAT
   if (beklenen > 0 || odaIste || !IsWindowEnabled(ozPencere)) return;
   YineCevap c;
@@ -2252,6 +2273,7 @@ static void odaYineOku() { // LISTE_SAAT
         gunluk("oda listesi yine okundu: %d satir", (int)odaSatirlar.size());
         odaYenile();
       }
+      isimListede(c.l, c.yer);
     }
     odaYine.erase(std::remove_if(odaYine.begin(), odaYine.end(), [](const OdaYine& y) { return y.kac <= 0; }), odaYine.end());
     odaYineKur();
@@ -2306,6 +2328,7 @@ static void odaSonuc(const std::string& komut, const std::string& c, DWORD kod, 
         return;
       }
       odaDurumYazi = odaSonucSoz; // with those that came meanwhile
+      if (isimler && !k2) isimListede(l, simdi);
     }
     odaGorulmedi = !odaOnde();
     if (!odaGorulmedi) haberGeri(HB_SONUC, ozRenk);
@@ -3160,12 +3183,14 @@ static std::wstring odaYeni(int renk, const wchar_t* ara) { // on the right of i
 static void taslakVerilen(int renk);
 static bool isimSonucAl(std::string& c, DWORD& k) {
   OdaYine biten;
+  IsimAcik acik;
   bool belirsiz;
   {
     std::lock_guard<std::mutex> kl(isimKilit);
     c.swap(isimSonuc);
     k = isimKod;
     std::swap(biten, isimBiten);
+    std::swap(acik, isimAcik);
     belirsiz = std::exchange(isimBelirsiz, false);
   }
   if (c.empty()) return false;
@@ -3174,10 +3199,13 @@ static bool isimSonucAl(std::string& c, DWORD& k) {
   isimSayfa.hal = isimSayfa.hal && (!k || belirsiz || yol.kilitli || yol.adim == 4) ? 2 : 0; // refused before anything can have gone to the node: the form with the sentence below it, and no page
   isimSayfa.soz = odaSozu(c, k);
   isimSayfa.alindi = !k;
+  isimSayfa.acik = acik;
   isimListeTazele();
-  if (!k) {
-    if (!biten.ad.empty()) odaYineEkle(biten);
-    taslakVerilen(3);
+  if ((!k || !acik.yeni.empty()) && !biten.ad.empty()) odaYineEkle(biten);
+  if (!k) taslakVerilen(3);
+  else if (!acik.yeni.empty()) { // nobody knows whether it went out: the list is read on for it too
+    odaYineBoy = -1;
+    odaYineKur();
   }
   return true;
 }
@@ -3344,7 +3372,10 @@ static LRESULT CALLBACK ozIslem(HWND h, UINT m, WPARAM w, LPARAM l) {
       if (no != odaNo) return 0;
       if (ozRenk == 3) {
         odaIsimHata = kod != 0;
-        if (!kod) odaYineBak(c);
+        if (!kod) {
+          odaYineBak(c);
+          isimListede(c, yer);
+        }
         odaYineKur();
       }
     } else {
