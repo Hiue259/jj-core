@@ -19,7 +19,6 @@ Like picture_trials.py, whose hands and eyes it uses, it runs only on a computer
 """
 import ctypes
 import json
-import re
 import sys
 import threading
 import time
@@ -70,9 +69,9 @@ def held(p, texts):
     return sorted({x for kind in (t.HEAP, t.VARIABLES) for _, b in t.memory(p, kind) for x in texts if x.encode('utf-16-le') in b or x.encode() in b})
 
 
-def unread():
-    """how many messages, as the program has last written it"""
-    return int((re.findall(r'(?:kutu: okunmamis|inbox:) (\d+)', t.written()) or [0])[-1])
+def seen_marks():
+    """the messages that count as read, as the program keeps them: the log says only when something unread has come, not when it was read"""
+    return {x for f in t.ini.parent.glob('jj-okunan-*.txt') for x in f.read_text().splitlines() if x.startswith('0 ')}
 
 
 def talk_with(p, o, who):
@@ -190,12 +189,14 @@ def accounts(p, node, mine, sender, who):
         t.line_of_the_list(o, down)
         time.sleep(1)
         c.said(not field(o, 0), what, field(o, 0))
-    nobody_at(22, 'and nobody of the first account stands in the list')
+    first = 60  # the sentence about the text that waits stands above the list: the first row begins below it
+    nobody_at(first, 'and nobody of the first account stands in the list')
     read(p, o)
-    t.opened_talk(p, o, who, 'for the second')
+    t.line_of_the_list(o, first)
+    t.step(p, 'whoever has written to the second is there', lambda: field(o, 0) == who)
     c.said((x := (t.texts_of(p, o, 40), newest(o, 560))) == (['for the second'], ''), 'the second reads its own box: that text, and none of the first account', f'{x}')
     t.back_to_list(p, o)
-    nobody_at(126, 'and no other person')
+    nobody_at(first + 104, 'and no other person')
     t.own_form(p, o)
     t.fill(p, o, t.FIELD, mine, 'recipient')
     t.fill(p, o, t.FIELD + 1, 'from the second', 'a text of the second account')
@@ -336,19 +337,22 @@ def without_the_password(p, node, mine, sender, who):
     t.fill(p, o, t.FIELD + 1, own, 'text')
     send(p, o)
     t.step(p, 'a message of our own has gone', lambda: not field(o, 1), 90)
+    before = seen_marks()
     t.from_outside(sender, node, mine, by_itself)
     t.step(p, 'a new message comes into the open conversation by itself', lambda: newest(o) == by_itself, 90)
-    t.step(p, 'and it was seen: nothing is unread', lambda: not unread(), 40)
+    t.step(p, 'and it was seen: it counts as read', lambda: len(seen_marks() - before) == 1, 40)
     wheel(o, 5)
     older = newest(o)
     c.said(older and older != by_itself, 'an older part is read', older)
+    before, told = seen_marks(), t.unread_said()
     t.from_outside(sender, node, mine, further_down)
     stands(p, SAYS['below'])
     c.said((now := newest(o)) == older, 'and it has stayed where it was', f'{now}, before: {older}')
-    t.step(p, 'nobody has seen it: it counts as unread', lambda: unread() == 1, 40)
+    t.step(p, 'the program counts it as unread', lambda: t.unread_said() > told, 40)
+    c.said(seen_marks() == before, 'and nobody has seen it yet')
     wheel(o, -20)
     c.said((now := newest(o)) == further_down, 'the wheel leads to the new one', now)
-    t.step(p, 'and now nothing is unread any more', lambda: not unread(), 40)
+    t.step(p, 'and now it counts as read', lambda: len(seen_marks() - before) == 1, 40)
     t.fill(p, o, t.FIELD + 1, draft, 'a text that is not sent')
 
     def all_there():
