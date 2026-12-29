@@ -40,9 +40,9 @@ const AHEAD: i64 = 10 * 60_000;
 
 /// One payment. `txs`: the same payment with one fee or, after `raise`, several, the lowest first; at most one of them can enter the chain, because they have one number.
 /// `signed`: when it was made; `asked`: when the user last said that it is to go; `block`, `hash`: the block in which this program saw it, or, with `other`, another transaction of
-/// the account with its number. `closed`: when this program saw that it is over: with a block, that block stays; without one nobody knows by what its number was used
+/// the account with its number. `turn`: which was asked for later, by a count and not by a clock. `tip`: the height of the node when it was signed, if it said one. `closed`: when this program saw that it is over: with a block, that block stays; without one nobody knows by what its number was used
 #[derive(Clone, PartialEq, Debug)]
-pub(super) struct Entry { network: String, signed: i64, asked: i64, block: Option<(i64, String)>, other: bool, closed: Option<i64>, txs: Vec<Value> }
+pub(super) struct Entry { network: String, signed: i64, asked: i64, turn: i64, tip: Option<i64>, block: Option<(i64, String)>, other: bool, closed: Option<i64>, txs: Vec<Value> }
 /// What this run saw of an entry
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum State {
@@ -77,9 +77,10 @@ impl Number<'_> {
         match seq(&r).then(|| (self.again)(&self.held.l)).flatten().filter(|n| *n != self.next) { Some(n) => give(n), None => r }
     }
 }
-/// `next`: the next number of the account at the end of this look, by the node. `there`: the node showed the noted block in this look; otherwise only the file speaks of it
+/// `next`: the next number of the account at the end of this look, by the node. `there`: the node showed the noted block in this look; otherwise only the file speaks of it. `tip`: of the node, for one that
+/// is to be looked for elsewhere
 #[derive(Clone, Debug)]
-pub(super) struct Seen { pub e: Entry, pub s: State, pub next: Option<i64>, pub there: bool }
+pub(super) struct Seen { pub e: Entry, pub s: State, pub next: Option<i64>, pub there: bool, pub tip: Option<i64> }
 /// Everything but the fee and the signature: `raise` changes only these two (chain.rs, `replace_tx`)
 fn terms(t: &Value) -> Vec<(&String, &Value)> { t.as_object().into_iter().flatten().filter(|(k, _)| *k != "ucret" && *k != "imza").collect() }
 fn same(a: &Value, b: &Value) -> bool { let (x, y) = (terms(a), terms(b)); x.len() == y.len() && x.iter().all(|p| y.contains(p)) }
@@ -91,12 +92,13 @@ fn is_kept(t: &Value) -> bool { t["tur"] == "para" || t["tur"] == "devir" }
 impl Entry {
     fn read(v: &Value) -> Option<Entry> {
         let o = v.as_object()?;
-        if o.keys().any(|k| !["network", "signed", "asked", "block", "hash", "other", "closed", "txs"].contains(&k.as_str())) { return None; }
+        if o.keys().any(|k| !["network", "signed", "asked", "turn", "tip", "block", "hash", "other", "closed", "txs"].contains(&k.as_str())) { return None; }
         let time = |k: &str| full(o.get(k)).filter(|t| (0..i64::MAX / 4).contains(t));
         let block = match (o.get("block"), o.get("hash")) { (None, None) => None, (h, x) => Some((full(h).filter(|h| *h >= 0)?, x?.as_str().filter(|x| is_hash(x))?.to_string())) };
         let other = match o.get("other") { None => false, Some(x) => x.as_bool().filter(|x| *x && block.is_some())? };
         let closed = match o.get("closed") { None => None, Some(_) => Some(time("closed")?) };
-        let e = Entry { network: o.get("network")?.as_str().filter(|n| n.is_empty() || crate::join::name_ok(n))?.into(), signed: time("signed")?, asked: time("asked")?, block, other, closed, txs: o.get("txs")?.as_array()?.clone() };
+        let tip = match o.get("tip") { None => None, Some(_) => Some(time("tip")?) };
+        let e = Entry { network: o.get("network")?.as_str().filter(|n| n.is_empty() || crate::join::name_ok(n))?.into(), signed: time("signed")?, asked: time("asked")?, turn: if o.contains_key("turn") { time("turn")? } else { 0 }, tip, block, other, closed, txs: o.get("txs")?.as_array()?.clone() };
         let first = e.txs.first()?;
         let right = |t: &Value| is_kept(t) && same(first, t) && number(t) >= 0 && t["al"].as_str().map_or(false, is_address) && signed_by_sender(t)
             && t.get("ag").map_or(true, |a| a == e.network.as_str()) && if t["tur"] == "para" { full(t.get("miktar")).map_or(t["miktar"].is_u64(), |n| n > 0) } else { t["isim"].as_str().map_or(false, is_name) };
@@ -104,6 +106,8 @@ impl Entry {
     }
     fn json(&self) -> Value {
         let mut v = json!({ "network": self.network, "signed": self.signed, "asked": self.asked, "txs": self.txs });
+        if self.turn > 0 { v["turn"] = json!(self.turn); }
+        if let Some(h) = self.tip { v["tip"] = json!(h); }
         if let Some((h, hash)) = &self.block { (v["block"], v["hash"]) = (json!(h), json!(hash)); }
         if self.other { v["other"] = json!(true); }
         if let Some(t) = self.closed { v["closed"] = json!(t); }
@@ -133,10 +137,11 @@ impl Entry {
         let (t, fee, signed) = (self.tx(), self.txs.last().map_or(0, tx_fee), if self.signed == 0 { self.closed.unwrap_or_else(now_) } else { self.signed });
         if t["tur"] == "para" { (signed, "sent", full(t.get("miktar")).unwrap_or(0), fee, t["al"].as_str().and_then(write_address).unwrap_or_default()) } else { (signed, "name-given", 0, fee, format!("{}.jj", t["isim"].as_str().unwrap_or(""))) }
     }
-    /// How many blocks reach back to its signing, by the pace of this network and with a quarter more
-    pub fn far(&self, rules: &Value, now: i64) -> i64 {
+    /// How many blocks reach back from `tip` to its signing, by the pace of this network and with a quarter more, and at least to where the node was then
+    pub fn far(&self, rules: &Value, now: i64, tip: Option<i64>) -> i64 {
         let pace = full(rules.get("blockTime")).filter(|t| *t > 0).unwrap_or(crate::chain::BLOCK_TIME as i64);
-        ((now.saturating_sub(self.signed).max(0) + EARLIER) / pace * 5 / 4 + 1).min(MOST_BLOCKS)
+        let then = tip.zip(self.tip).map_or(0, |(now, then)| now - then + 1);
+        ((now.saturating_sub(self.signed).max(0) + EARLIER) / pace * 5 / 4 + 1).max(then).min(MOST_BLOCKS)
     }
     fn by_itself(&self, now: i64) -> bool { (-AHEAD..BY_ITSELF).contains(&(now - self.asked)) }
 }
@@ -174,6 +179,8 @@ type Put = fn(&Path, &[u8]) -> std::io::Result<std::io::Result<()>>;
 /// The lock, and what the file held when it was taken
 struct Open<'a> { at: &'a Path, _lock: File, l: Vec<Entry>, put: Put }
 impl Open<'_> {
+    /// of what is asked for now: later than all others
+    fn turn(&self) -> i64 { self.l.iter().map(|e| e.turn).max().unwrap_or(0) + 1 }
     /// Nothing is written that cannot be read back
     fn write(&self) -> Outcome<()> {
         let bytes = json!({ "payments": self.l.iter().map(Entry::json).collect::<Vec<_>>() }).to_string();
@@ -217,7 +224,7 @@ impl Handed {
 
     /// Hands over what is kept for these accounts and not seen by the node, ends what has ended, and says both on stderr. -> what is left, with what was seen of it.
     /// `patient`: a command that sends waits for another run; one that only shows does not. `chosen`: the user says that this one is to go now, however old it is and whatever block was noted;
-    /// it is among the answers also if it is not kept any more
+    /// it is among the answers also if it is not kept any more. Those that were paid are among them for a week (`State::Paid`)
     pub fn go_on(&self, node_: &str, rules: &Value, network: &str, accounts: &[&str], patient: bool, chosen: Option<&str>) -> Outcome<Vec<Seen>> {
         if !self.path.exists() { return Ok(Vec::new()); }
         let own = |e: &Entry| e.network == network && accounts.contains(&e.from());
@@ -225,21 +232,23 @@ impl Handed {
             None => {
                 self.once("note: another run of this wallet is using the file of kept payments; they were not looked at now.".into());
                 // the file is replaced in one step, so it can be read all the same
-                return Ok(self.load()?.into_iter().filter(own).map(|e| Seen { s: e.noted(), next: None, there: false, e }).collect());
+                return Ok(self.load()?.into_iter().filter(own).map(|e| Seen { s: e.noted(), next: None, there: false, tip: None, e }).collect());
             } } };
-        let (before, now) = (o.l.clone(), now_());
+        let (before, now, turn) = (o.l.clone(), now_(), o.turn());
+        // what is over leaves after its time, whoever's it is: that needs no node
+        for e in &mut o.l { if e.closed.is_some_and(|t| t > now + AHEAD) { e.closed = Some(now); } }
+        o.l.retain(|e| e.closed.map_or(true, |t| now - t < SHOWN_CLOSED));
         let (mut l, others): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut o.l).into_iter().partition(own);
-        if !others.is_empty() { self.once(format!("note: {} also holds {} payment(s) of another network or another wallet. They are left alone.", self.path.display(), others.len())); }
+        let open = others.iter().filter(|e| e.closed.is_none()).count();
+        if open > 0 { self.once(format!("note: {} also holds {} payment(s) of another network or another wallet. They are left alone.", self.path.display(), open)); }
         for e in &mut l {
             // written by a clock that was set back since: old for good, or it would be fresh again when that time comes
             if e.asked > now + AHEAD { e.asked = 0; }
-            if e.closed.is_some_and(|t| t > now + AHEAD) { e.closed = Some(now); }
             // when it was signed is not known then, and its block can be any one below the tip
             if e.signed > now + AHEAD { e.signed = 0; }
         }
-        l.retain(|e| e.closed.map_or(true, |t| now - t < SHOWN_CLOSED));
         // the node takes the numbers of an account one after the other. Of several with one number the last word of the user counts: the one that is chosen now, or the newest
-        l.sort_by_key(|e| (e.number(), chosen != Some(e.id().as_str()), std::cmp::Reverse(e.asked)));
+        l.sort_by_key(|e| (e.number(), chosen != Some(e.id().as_str()), std::cmp::Reverse(e.turn)));
         let mut went = false;
         let mut out: Vec<Seen> = Vec::new();
         let tip = || get_json(&format!("{}/tip", node_)).as_ref().and_then(height_of);
@@ -258,7 +267,7 @@ impl Handed {
                     if chosen || e.block.is_none() || tip().is_some_and(|t| t >= e.height()) {
                         let was = e.clone();
                         e.no_block();
-                        if chosen { e.asked = now; }
+                        if chosen { (e.asked, e.turn) = (now, turn); }
                         s = if let Some(n) = newer.as_ref().filter(|n| n.number() == e.number()) {
                             self.once(format!("GIVEN UP FOR A NEWER ONE: {}. This node does not have it, and it is not handed over by itself: {} has the same number, and you asked for that one later. Only one of the two can be paid. To hand over the earlier one all the same: send-again {}.", e.what(), n.what(), e.id()));
                             State::Away
@@ -274,8 +283,9 @@ impl Handed {
                         if chosen && s != State::Waits { (e.block, e.other) = (was.block, was.other); }
                     }
                 }
-                if e.closed.is_none() { newer = Some(e.clone()); }
-                out.push(Seen { e, s, next: None, there: false });
+                // the first one of a number is the one that goes, however many are behind it
+                if e.closed.is_none() && newer.as_ref().map_or(true, |n| n.number() != e.number()) { newer = Some(e.clone()); }
+                out.push(Seen { e, s, next: None, there: false, tip: None });
             }
             for x in &mut out[first..] {
                 x.next = next;
@@ -284,22 +294,24 @@ impl Handed {
             }
         }
         self.look(node_, rules, &mut out);
+        if out.iter().any(|x| x.s == State::Lost) { let t = tip(); for x in out.iter_mut().filter(|x| x.s == State::Lost) { x.tip = t; } }
         // `send-again <id>` says itself what became of its payment, in one line
-        for Seen { e, s, .. } in out.iter().filter(|x| chosen != Some(x.e.id().as_str())) {
+        for Seen { e, s, tip, .. } in out.iter().filter(|x| chosen != Some(x.e.id().as_str())) {
             let fresh = e.closed.map_or(true, |t| now - t < BY_ITSELF);
             match s {
                 State::May(h) => self.once(format!("MAY NOT GO: {}. Block {} has another transaction of this account with its number. That block can still be left; if it stays, this payment cannot go any more. Do not send it anew before that: both could be paid.", e.what(), h)),
                 State::Closed(h) if fresh => self.once(format!("DID NOT GO: {}. Block {} has another transaction of this account with its number, so it cannot go any more. If it is still to be paid, send it anew.", e.what(), h)),
                 State::Rival => self.once(format!("ANOTHER ONE WAITS IN PLACE OF: {}. Another transaction of this account with its number waits at the node. Once that one is in a block that stays, this payment cannot go any more. Do not send it anew before that: both could be paid.", e.what())),
-                State::Lost if fresh => self.once(format!("NOT KNOWN WHAT BECAME OF: {}. It MAY HAVE BEEN PAID: its number was used, and this node does not show by what. It is not handed over any more. Before you pay again, look for it with another node: history --blocks {} --node <address>. This node does not show it.", e.what(), e.far(rules, now))),
+                State::Lost if fresh => self.once(format!("NOT KNOWN WHAT BECAME OF: {}. It MAY HAVE BEEN PAID: its number was used, and this node does not show by what. It is not handed over any more. Before you pay again, look for it with another node: history --blocks {} --node <address>. This node does not show it.", e.what(), e.far(rules, now, *tip))),
                 _ => {}
             }
         }
         // of those that were paid the newest stay
-        let mut paid: Vec<i64> = out.iter().filter(|x| matches!(x.s, State::Paid(_))).filter_map(|x| x.e.closed).collect();
-        paid.sort_unstable_by(|a, b| b.cmp(a));
-        let (oldest, mut room) = (paid.get(MOST_PAID - 1).copied().unwrap_or(0), MOST_PAID);
-        o.l = out.iter().filter(|x| !matches!(x.s, State::Paid(_)) || x.e.closed.is_some_and(|t| t >= oldest) && { let r = room > 0; room = room.saturating_sub(1); r }).map(|x| x.e.clone()).chain(others).collect();
+        o.l = out.iter().map(|x| x.e.clone()).chain(others).collect();
+        let mut paid: Vec<(i64, usize)> = o.l.iter().enumerate().filter(|(_, e)| matches!(e.noted(), State::Paid(_))).map(|(i, e)| (-e.closed.unwrap_or(0), i)).collect();
+        paid.sort_unstable();
+        let too_many: HashSet<usize> = paid.into_iter().skip(MOST_PAID).map(|x| x.1).collect();
+        o.l = std::mem::take(&mut o.l).into_iter().enumerate().filter(|(i, _)| !too_many.contains(i)).map(|(_, e)| e).collect();
         if o.l != before {
             if let Err(e) = o.write() {
                 // what the node has taken by now is on its way, whatever became of the file
@@ -307,13 +319,16 @@ impl Handed {
                 self.once(format!("WARNING: what was seen of the kept payments could not be noted: {e}"));
             }
         }
-        out.retain(|x| !matches!(x.s, State::Paid(_)) || chosen == Some(x.e.id().as_str()));
         Ok(out)
     }
     fn next(&self, node_: &str, account: &str) -> Option<i64> { get_json(&format!("{}/seq/{}", node_, account)).and_then(|v| full(v.get("sira"))) }
     /// The payments to the same recipient with the same amount that are not in a block, may not stay out of one, or may have been paid
     pub fn equal<'a>(kept: &'a [Seen], from: &str, to: &str, amount: i64) -> Vec<&'a Seen> {
         kept.iter().filter(|x| !matches!(x.s, State::Block(_) | State::Closed(_) | State::Paid(_)) && pays(&x.e, from, to, amount)).collect()
+    }
+    /// The payment that the user names, with this recipient and amount, if it is in a block, whether that block stays or not
+    pub fn in_block<'a>(kept: &'a [Seen], id: &str, from: &str, to: &str, amount: i64) -> Option<(&'a Seen, i64)> {
+        kept.iter().filter(|x| x.e.id() == id && pays(&x.e, from, to, amount)).find_map(|x| match x.s { State::Block(h) | State::Paid(h) => Some((x, h)), _ => None })
     }
     /// Before anything is signed: a node without a block in which this program saw one of the account's numbers would give that number out again
     pub fn not_behind(kept: &[Seen], from: &str) -> Outcome<()> {
@@ -388,12 +403,16 @@ impl Handed {
         self.give(node_, network, &mut o, new, Some(old))
     }
     fn give(&self, node_: &str, network: &str, o: &mut Open, t: Value, old: Option<&Value>) -> Outcome<Value> {
-        let (before, now) = (o.l.clone(), now_());
+        let (before, now, turn) = (o.l.clone(), now_(), o.turn());
         // one that is over and has the same number (another node, or a network that was begun anew) would have the same id
         o.l.retain(|e| !(e.network == network && e.closed.is_some() && same(e.tx(), &t)));
-        let i = o.l.iter().position(|e| e.network == network && e.closed.is_none() && same(e.tx(), &t)).unwrap_or_else(|| { o.l.push(Entry { network: network.into(), signed: now, asked: now, block: None, other: false, closed: None, txs: Vec::new() }); o.l.len() - 1 });
+        let i = o.l.iter().position(|e| e.network == network && e.closed.is_none() && same(e.tx(), &t)).unwrap_or_else(|| {
+            let tip = get_json(&format!("{}/tip", node_)).as_ref().and_then(height_of).filter(|h| *h >= 0);
+            o.l.push(Entry { network: network.into(), signed: now, asked: now, turn, tip, block: None, other: false, closed: None, txs: Vec::new() });
+            o.l.len() - 1
+        });
         let e = &mut o.l[i];
-        e.asked = now;
+        (e.asked, e.turn) = (now, turn);
         e.no_block();
         if let Some(old) = old { e.add(old.clone()); }
         e.add(t.clone());
@@ -476,7 +495,7 @@ impl Handed {
             return;
         }
     }
-    /// From the tip down to the first block that is older than the signing, and at least to the noted one: there either the same transaction is found again, or the chain has another block at that
+    /// From the tip down to the first block that is older than the signing, and at least to the noted one and to where the node was at the signing (a clock can have been wrong): there either the same transaction is found again, or the chain has another block at that
     /// height. `blocks`: those that an earlier try has read
     fn walk(&self, node_: &str, c: &Chain, l: &[Seen], open: &[usize], blocks: &mut HashMap<String, Looked>) -> Vec<(usize, Where)> {
         let (mut open, mut found) = (open.to_vec(), Vec::new());
@@ -485,7 +504,7 @@ impl Handed {
         while !open.is_empty() && next >= 1 && c.tip - next < self.most {
             if !blocks.contains_key(&at) {
                 // so many as reach the noted blocks, or the time of signing by the pace of the network
-                let far = open.iter().map(|i| match &l[*i].e { e if e.block.is_some() => next - e.height() + 1, e => e.far(&c.rules, now_()) }).max().unwrap_or(1);
+                let far = open.iter().map(|i| match &l[*i].e { e if e.block.is_some() => next - e.height() + 1, e => e.far(&c.rules, now_(), Some(next)) }).max().unwrap_or(1);
                 let Ok(run) = array(node_, &format!("/blocks/{}?most={}", at, far.clamp(1, 500))) else { break };
                 let (mut hash, mut h) = (at.clone(), next);
                 for b in &run {
@@ -501,7 +520,7 @@ impl Handed {
                 let e = &l[*i].e;
                 let r = match b.txs.iter().find(|t| t["gon"] == e.from() && full(t.get("sira")) == Some(e.number()) && signed_by_sender(t)) {
                     Some(t) => Where::Block(next, at.clone(), same(t, e.tx())),
-                    None if b.time.is_some_and(|t| t < e.signed - EARLIER) && e.block.as_ref().map_or(true, |n| next <= n.0) => Where::Nowhere,
+                    None if b.time.is_some_and(|t| t < e.signed - EARLIER) && e.block.as_ref().map(|n| n.0).into_iter().chain(e.tip).all(|h| next <= h) => Where::Nowhere,
                     None => return true,
                 };
                 found.push((*i, r));
@@ -552,7 +571,7 @@ mod tests {
         let me = crate::wallet::account_from_seed([3; 32]);
         let t = crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, 0, Some("n-1"));
         let mut o = h.mine().unwrap();
-        o.l = vec![Entry { network: "n-1".into(), signed: 1, asked: 1, block, other, closed: None, txs: vec![t] }];
+        o.l = vec![Entry { network: "n-1".into(), signed: 1, asked: 1, turn: 0, tip: None, block, other, closed: None, txs: vec![t] }];
         o.write().unwrap();
         me.address.clone()
     }
@@ -629,7 +648,8 @@ mod tests {
         assert_eq!(h.go_on(&url, &json!({ "stateDepth": 5 }), "n-1", &[&me], true, Some(&t.id())).unwrap()[0].s, State::Paid(900));
         assert!(h.load().unwrap()[0].closed.is_some());
         // from now on the file is enough, whatever a node says
-        for (chosen, l) in [(None, 0), (Some(t.id()), 1)] { let l_ = h.go_on("http://127.0.0.1:1", &json!({ "stateDepth": 5 }), "n-1", &[&me], true, chosen.as_deref()).unwrap(); assert!(l_.len() == l && l_.iter().all(|x| x.s == State::Paid(900))); }
+        for chosen in [None, Some(t.id())] { let l = h.go_on("http://127.0.0.1:1", &json!({ "stateDepth": 5 }), "n-1", &[&me], true, chosen.as_deref()).unwrap(); assert!(l.len() == 1 && l[0].s == State::Paid(900)); }
+        assert!(h.said.borrow().is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
     /// A payment is in no block that is older than its signing, so nothing is looked for below
@@ -682,11 +702,86 @@ mod tests {
         assert_eq!((h.go_on(&url, &json!({}), "n-1", &[&me], true, None).unwrap()[0].s, blocks(&asks)), (State::Lost, 4));
         std::fs::remove_dir_all(dir).unwrap();
     }
+    /// The clock was ahead at the signing, was set right, and its wrong time has passed since: the height of the node at the signing is what counts
+    #[test]
+    fn a_wrong_time_that_has_passed_does_not_end_the_look() {
+        let (dir, h) = handed("passed");
+        let h = Handed { most: 1000, ..h };
+        for (tip, end) in [(None, State::Lost), (Some(699), State::Block(700))] {
+            let me = kept(&h, None, false);
+            let mut o = h.mine().unwrap();
+            // by this time the block 700 was long there; the chain has a block a minute, from 1970 on
+            (o.l[0].signed, o.l[0].tip) = (995 * 60_000, tip);
+            let t = o.l[0].tx().clone();
+            o.write().unwrap();
+            drop(o);
+            h.top.borrow_mut().clear();
+            let l = h.go_on(&node(1000, Some((700, t))).0, &json!({ "stateDepth": 500 }), "n-1", &[&me], true, None).unwrap();
+            assert_eq!(l[0].s, end, "{tip:?}");
+        }
+        // and the blocks that are named for another node reach as far
+        let mut e = h.load().unwrap()[0].clone();
+        e.signed = now_();
+        assert_eq!((e.far(&json!({ "blockTime": 60_000 }), now_(), Some(1000)), e.far(&json!({ "blockTime": 60_000 }), now_(), None)), (302, 226));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    /// A signing notes where the node is
+    #[test]
+    fn the_height_at_the_signing_is_noted() {
+        let (dir, h) = handed("noted");
+        let me = crate::wallet::account_from_seed([3; 32]);
+        let to = crate::wallet::account_from_seed([4; 32]).address;
+        let (url, _) = node(1000, Some((1, other())));
+        h.send(&url, "n-1", &me.address, &[], &Meant::default(), |n| crate::wallet::transfer_tx_(&me, &to, 5, 1, n, Some("n-1"))).unwrap();
+        assert_eq!(h.load().unwrap().iter().map(|e| (e.tip, e.turn)).collect::<Vec<_>>(), [(Some(1000), 1)]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    /// Three with one number, none of which the node takes, and clocks that say the opposite: the last word of the user is a count, and each line names the one that goes
+    #[test]
+    fn of_several_with_one_number_the_last_word_counts() {
+        let (dir, h) = handed("turns");
+        let me = crate::wallet::account_from_seed([3; 32]);
+        let new = |amount: i64, asked: i64, turn: i64| Entry { network: "n-1".into(), signed: now_(), asked, turn, tip: None, block: None, other: false, closed: None, txs: vec![crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, amount, 1, 1, Some("n-1"))] };
+        let mut o = h.mine().unwrap();
+        // the last one was asked for while the clock was hours ahead, and that time is taken for none
+        o.l = vec![new(11, now_() - 1000, 1), new(12, now_() - 5000, 2), new(13, now_() + BY_ITSELF, 3)];
+        o.write().unwrap();
+        drop(o);
+        let (url, asks) = node(1000, None);
+        let l = h.go_on(&url, &json!({}), "n-1", &[&me.address], true, None).unwrap();
+        assert_eq!(l.iter().map(|x| full(x.e.tx().get("miktar")).unwrap()).collect::<Vec<_>>(), [13, 12, 11]);
+        assert!(!asks.lock().unwrap().iter().any(|p| p == "/tx"), "the last one is too old by its time, and no other goes for it");
+        let said: Vec<String> = h.said.borrow().iter().filter(|l| l.starts_with("GIVEN UP FOR A NEWER ONE: ")).cloned().collect();
+        assert!(said.len() == 2 && said.iter().all(|l| l.contains(&format!("{} has the same number", l_of(&h, 13).what()))), "{said:?}");
+        // whoever is chosen is the last one from now on
+        let id = l_of(&h, 11).id();
+        h.go_on(&url, &json!({}), "n-1", &[&me.address], true, Some(&id)).unwrap();
+        assert_eq!(l_of(&h, 11).turn, 4);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    fn l_of(h: &Handed, amount: i64) -> Entry { h.load().unwrap().into_iter().find(|e| e.tx()["miktar"] == amount).unwrap() }
+    /// Another keystore in the same folder, or another network: what is over there leaves by the same limits, and only what is open is counted
+    #[test]
+    fn what_is_over_leaves_whoever_it_belongs_to() {
+        let (dir, h) = handed("others");
+        let me = kept(&h, None, false);
+        let stranger = crate::wallet::account_from_seed([8; 32]);
+        let old = |i: i64, closed: Option<i64>| Entry { network: "n-1".into(), signed: 1, asked: 1, turn: 0, tip: None, block: closed.map(|_| (900, at(900))), other: false, closed, txs: vec![crate::wallet::transfer_tx_(&stranger, &me, 5, 1, i, Some("n-1"))] };
+        let left = |l: Vec<Entry>| { let mut o = h.mine().unwrap(); o.l = l; o.write().unwrap(); drop(o); h.said.borrow_mut().clear(); h.go_on("http://127.0.0.1:1", &json!({}), "n-1", &[&me], true, None).unwrap(); h.load().unwrap().iter().map(Entry::number).collect::<Vec<_>>() };
+        let now = now_();
+        assert_eq!(left(vec![old(0, Some(now - SHOWN_CLOSED - 1000)), old(1, Some(now - SHOWN_CLOSED + 60_000))]), [1]);
+        assert!(h.said.borrow().is_empty(), "{:?}", h.said.borrow());
+        assert_eq!(left(vec![old(0, Some(now)), old(1, None)]), [0, 1]);
+        assert!(h.said.borrow().iter().any(|l| l.contains("also holds 1 payment(s) of another network or another wallet")), "{:?}", h.said.borrow());
+        let n = MOST_PAID as i64 + 3;
+        assert_eq!(left((0..n).map(|i| old(i, Some(now - (n - i) * 1000))).collect()), (3..n).collect::<Vec<_>>());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     /// What was handed over before the file could not be written is on its way: that is not called "nothing was sent". Where nothing went, nothing is sent after it
     #[test]
     fn a_failed_note_does_not_hide_what_went() {
         let me = crate::wallet::account_from_seed([3; 32]);
-        let new = |n: i64, asked: i64| Entry { network: "n-1".into(), signed: 1, asked, block: None, other: false, closed: None, txs: vec![crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, n, Some("n-1"))] };
+        let new = |n: i64, asked: i64| Entry { network: "n-1".into(), signed: 1, asked, turn: 0, tip: None, block: None, other: false, closed: None, txs: vec![crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, n, Some("n-1"))] };
         // the last one is chosen and in a block already: nothing goes, and `send-again` still says what became of it
         for (l, chosen, goes, fine) in [(vec![new(0, 1), new(1, now_())], false, true, true), (vec![new(0, 1), new(1, 1)], false, false, false), (vec![new(1, 1)], true, true, true), (vec![new(0, 1)], true, false, true)] {
             let (dir, h) = handed("note");
@@ -740,7 +835,7 @@ mod tests {
         let me = crate::wallet::account_from_seed([3; 32]);
         let n = MOST_PAID as i64 + 3;
         let mut o = h.mine().unwrap();
-        o.l = (0..n).map(|i| Entry { network: "n-1".into(), signed: 1, asked: 1, block: Some((900, at(900))), other: false, closed: Some(now_() - (n - i) * 1000), txs: vec![crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, i, Some("n-1"))] }).collect();
+        o.l = (0..n).map(|i| Entry { network: "n-1".into(), signed: 1, asked: 1, turn: 0, tip: None, block: Some((900, at(900))), other: false, closed: Some(now_() - (n - i) * 1000), txs: vec![crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, i, Some("n-1"))] }).collect();
         o.write().unwrap();
         drop(o);
         h.go_on("http://127.0.0.1:1", &json!({}), "n-1", &[&me.address], true, None).unwrap();
@@ -829,7 +924,7 @@ mod tests {
         o.l[0].txs = vec![crate::wallet::transfer_tx_(&crate::wallet::account_from_seed([3; 32]), &crate::wallet::account_from_seed([4; 32]).address, 5, 1, 1, Some("n-1"))];
         o.write().unwrap();
         drop(o);
-        let seen = [Seen { s: State::Away, next: Some(1), there: false, e: h.load().unwrap()[0].clone() }];
+        let seen = [Seen { s: State::Away, next: Some(1), there: false, tip: None, e: h.load().unwrap()[0].clone() }];
         let id = seen[0].e.id();
         let send = |meant: &Meant| h.send(&url, "n-1", &me, &seen, meant, |_| panic!("nothing is signed"));
         assert_eq!(send(&Meant { ids: vec![id.clone()], instead: None }), Err(CHANGED.into()));

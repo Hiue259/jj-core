@@ -294,7 +294,12 @@ fn second_payment(input: &mut Input, pick: &HashMap<String, String>, kept: &[han
         return match instead {
             // it was so when the word was named, and is not any more
             Some(i) if l.iter().any(|x| x.e.id() == *i) => Err(CHANGED.into()),
-            Some(i) => Err(format!("NOTHING TO REPLACE: no payment {} with this recipient and this amount is kept that can still go. Nothing was sent. What is kept: send-again. To make a new payment: the same command without --instead", i)),
+            // paid meanwhile: nobody is told to pay again
+            Some(i) => Err(match handed::Handed::in_block(kept, i, from, to, amount) {
+                Some((x, h)) if !x.there && x.s == State::Block(h) => format!("SEEN EARLIER: {}: was seen in block {} earlier, and this node does not show that block now. It is still kept. Nothing was sent.", x.e.what(), h),
+                Some((x, h)) => format!("ALREADY PAID: {} is in block {}. Nothing was sent.", x.e.what(), h),
+                None => format!("NOTHING TO REPLACE: no payment {} with this recipient and this amount is kept that can still go. Nothing was sent. What is kept: send-again. To make a new payment: the same command without --instead", i),
+            }),
             None => Ok(Default::default()),
         };
     };
@@ -310,7 +315,7 @@ fn second_payment(input: &mut Input, pick: &HashMap<String, String>, kept: &[han
         }
         State::May(h) => (format!("the same payment may not go: {}. Block {} has another transaction of this account with its number, and that block can still be left. Then the payment can go after all, and BOTH can be paid", what, h), format!("Wait until that block stays: the history says then that the payment did not go. {}", again)),
         State::Rival => (format!("another transaction waits in place of the same payment: {}. It has the same number, and is in no block yet. If it does not enter one, the payment can still go, and BOTH can be paid", what), format!("Wait until that one is in a block that stays: the history says then that the payment did not go. {}", again)),
-        State::Lost => (format!("the same payment may have been paid: {}. Its number was used, and this node does not show by what. A new one could be paid as well", what), format!("Look for it with another node: history --blocks {} --node <address>. This node does not show it. {}", x.e.far(rules, now_()), again)),
+        State::Lost => (format!("the same payment may have been paid: {}. Its number was used, and this node does not show by what. A new one could be paid as well", what), format!("Look for it with another node: history --blocks {} --node <address>. This node does not show it. {}", x.e.far(rules, now_(), x.tip), again)),
         State::Waits => (format!("the same payment waits already: {}. It is in no block yet. A second one is paid as well", what), "It does not have to be sent again. If you want to pay a second time, add --second-payment".into()),
         _ => (format!("not known what became of the same payment: {}. This node does not say it now. BOTH can be paid", what), "Look at the history. If you want to pay a second time, add --second-payment".into()),
     };
@@ -865,10 +870,11 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
         r.unwrap_or_else(|e| { eprintln!("WARNING: {}", e); Vec::new() })
     };
     // the same for the commands that go on with an open swap: a swap has an end by the clock, so nothing here holds it up. Without the file they go on, with a line
-    let first = || {
+    let first_ = |then: &str| {
         let r = read_keystore().and_then(|k| handed.go_on(&node_, net.rules()?, net.name()?.unwrap_or(""), &accounts_of(&k), false, None));
-        if let Err(e) = r { handed.once(format!("WARNING: {e} {}", if command == "name-register" { "The purchase goes on without it." } else { "The swaps go on without it." })); }
+        if let Err(e) = r { handed.once(format!("WARNING: {e}{then}")); }
     };
+    let first = || first_(" The swaps go on without it.");
     // to begin a swap is to send: nothing is locked yet, and no time runs
     let begin = || hand_over_first().map(|_| ());
     // the same right before something is signed that is not kept: its number, which nobody else takes as long as this is held
@@ -1067,6 +1073,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                     handed::State::Lost => return Err(format!("NOT KNOWN WHAT BECAME OF: {}: {}. It may have been paid. Nothing was sent.", what, state(s))),
                 }
             } else {
+                let kept: Vec<_> = kept.iter().filter(|x| !matches!(x.s, handed::State::Paid(_))).collect();
                 for x in &kept { println!("{}  {}: {}", x.e.id(), x.e.what(), state(x.s, x.there)); }
                 if kept.is_empty() { println!("no payment is kept: none was made, or all of them are in blocks that stay"); }
             }
@@ -1248,7 +1255,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
             let network = net.signs()?;
             let path = names::path(&keystore_path);
             let was_begun = pick.contains_key("finish") || names::of(&path, read_keystore()?["adresler"][no as usize].as_str().unwrap_or(""), network).is_ok_and(|l| l.iter().any(|b| b.name == name_));
-            let looked = if was_begun { first(); None } else { Some(hand_over_first()?) };
+            let looked = if was_begun { first_(""); None } else { Some(hand_over_first()?) };
             let kept_payments = || match &looked { Some(l) => Ok(l.clone()), None => hand_over_first() };
             let state_of = || get_json(&format!("{}/name/{}", node_, name_)).ok_or_else(unreachable_);
             let before = state_of()?;
@@ -1317,7 +1324,7 @@ fn run_for(a: Vec<String>, as_data: &post::Data) -> Outcome<()> {
                     let mut refused = None;
                     let (tip, given) = loop {
                         // minutes have gone since the start. This step has an end by the chain, so nothing stops it
-                        first();
+                        first_(" The purchase goes on without it.");
                         let said = height_said(&node_).and_then(|tip| Ok((tip, answered(&node_, &format!("/seq/{}", h.address))?.and_then(|s| full(s.get("sira"))))));
                         let mute = match said {
                             Ok((Some(tip), Some(seq))) if refused == Some(seq) => break (tip, Given::Refused("seq".into())),
