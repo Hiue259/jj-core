@@ -977,6 +977,16 @@ static int isimGunu(const std::string& satir) { // how many days the name has le
   while (i && isdigit((unsigned char)satir[i - 1])) i--;
   return j - i > 0 && j - i < 7 ? atoi(satir.c_str() + i) : -1;
 }
+static bool isimGeldi(const std::string& liste, const OdaYine& y) { // its line is there: a line without its days, or with one less, is the old one
+  const std::string s = isimSatiri(liste, y.ad);
+  return !s.empty() && (y.eski.empty() || isimGunu(s) > isimGunu(y.eski));
+}
+struct IsimAcik { // a purchase ended, and the node had not shown it by then: what is said about it, and what is said as soon as the list has the name
+  std::string soz, yeni;
+  OdaYine ad;
+  KasaYeri yer;
+};
+static IsimAcik isimAcik; // of the purchase that has ended (isimKilit)
 static void odaYineEkle(const OdaYine& y) {
   odaYine.erase(std::remove_if(odaYine.begin(), odaYine.end(), [&](const OdaYine& o) { return o.ad == y.ad; }), odaYine.end());
   odaYine.push_back(y);
@@ -984,10 +994,7 @@ static void odaYineEkle(const OdaYine& y) {
 static void odaYineBak(const std::string& liste) { // the list was read: what came or went is not waited for any more
   odaIsimListe = liste;
   odaYine.erase(std::remove_if(odaYine.begin(), odaYine.end(),
-                               [&](const OdaYine& o) {
-                                 const std::string s = isimSatiri(liste, o.ad);
-                                 return o.gider ? s.empty() : !s.empty() && (o.eski.empty() || isimGunu(s) > isimGunu(o.eski)); // a line without its days, or with one less, is the old one
-                               }),
+                               [&](const OdaYine& o) { return o.gider ? isimSatiri(liste, o.ad).empty() : isimGeldi(liste, o); }),
                 odaYine.end());
 }
 static DWORD isimKod = 0;
@@ -1208,6 +1215,7 @@ struct IsimSayfa {
   std::string ad;
   std::wstring yer, soz; // the network and the account it is for
   bool alindi = false;
+  IsimAcik acik; // its sentence says that the network has not shown the name yet (isimListede)
 };
 static IsimSayfa isimSayfa;
 static bool isimSekmesi(int renk, int sekme) {
