@@ -105,8 +105,10 @@ impl crate::swap_run::Jj for Anew<'_> {
         Some(v)
     }
     fn send(&self, tx: &Value) -> Option<Value> {
-        // also one that was signed earlier and is handed over again without a question for its number
-        if let (Some(a), Some(n)) = (tx["gon"].as_str(), crate::chain::full(tx.get("sira"))) { (self.takes)(a, n); }
+        // also one that was signed earlier and is handed over again without a question for its number. If that number is used by now, it takes none
+        if let (Some(a), Some(n)) = (tx["gon"].as_str(), crate::chain::full(tx.get("sira"))) {
+            if NodeAt(self.node_).get(&format!("/seq/{a}")).and_then(|v| crate::chain::full(v.get("sira"))).is_some_and(|next| next <= n) { (self.takes)(a, n); }
+        }
         NodeAt(self.node_).send(tx)
     }
 }
@@ -568,8 +570,12 @@ mod tests {
         assert_eq!(*said.lock().unwrap(), ["/tip", "first", "/seq/me", "takes me 4"]);
         // one that was signed earlier goes again without a question for its number
         said.lock().unwrap().clear();
+        jj.send(&serde_json::json!({ "gon": "me", "sira": 4 }));
+        assert_eq!(*said.lock().unwrap(), ["/seq/me", "takes me 4", "/tx"]);
+        // its number is used by now: it takes the number of nobody
+        said.lock().unwrap().clear();
         jj.send(&serde_json::json!({ "gon": "me", "sira": 3 }));
-        assert_eq!(said.lock().unwrap()[0], "takes me 3");
+        assert_eq!(*said.lock().unwrap(), ["/seq/me", "/tx"]);
     }
     #[test]
     fn why_a_take_is_given_up() {

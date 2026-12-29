@@ -538,6 +538,13 @@ fn a_name_that_was_begun_is_finished_without_the_file() {
             }
             let o = s.run(if finish { &["name-register", "carol", "--finish"] } else { &["name-register", "carol"] });
             assert!(o.ok && o.err.contains(says) && s.world().last_tx["tur"] == "isim", "{case} {finish}: {}{}", o.out, o.err);
+            // the name is this wallet's now. To extend it is to send, so the broken file stops it, and nobody hears that it goes on
+            if case == "broken" {
+                s.world().mine(1);
+                let given = s.given();
+                let o = s.run(&["name-register", "carol"]);
+                assert!(!o.ok && o.err.contains("WARNING: UNREADABLE FILE: ") && o.err.contains("ERROR: UNREADABLE FILE: ") && !o.err.contains("goes on without it") && s.given() == given, "{}{}", o.out, o.err);
+            }
             if case == "behind" { assert!(o.err.contains(&format!("WARNING: this node is behind: it does not have block {} yet", FUNDED + 50)), "{}", o.err); }
         }
     }
@@ -1064,6 +1071,29 @@ fn a_yes_in_a_second_run_holds_only_for_what_was_said() {
                 assert_eq!(count(&s), 2);
             }
             _ => { assert!(o.ok && o.err.contains("WARNING: the same payment waits already: "), "{}", o.err); assert_eq!(count(&s), 2); }
+        }
+    }
+    // the payment went meanwhile: that is said, and nobody is told to pay again. With another amount, or if it did not go, it is none that could be replaced
+    let paid = |s: &Setup, t: &Value, n: usize| { let mut w = s.world(); w.give(t); w.mine(n); };
+    type Then<'a> = Box<dyn Fn(&Setup, &Value) + 'a>;
+    let ends: Vec<(&str, &str, Then)> = vec![("5", "ALREADY PAID: the payment of 5,00 JJ to ", Box::new(|s, t| paid(s, t, 1))), ("5", "ALREADY PAID: the payment of 5,00 JJ to ", Box::new(|s, t| paid(s, t, 1 + DEPTH as usize))), ("7", "NOTHING TO REPLACE: ", Box::new(|s, t| paid(s, t, 1))),
+        ("5", "SEEN EARLIER: the payment of 5,00 JJ to ", Box::new(|s, t| { paid(s, t, 1); s.fine(&["balance"]); let mut w = s.world(); w.restart(FUNDED); w.mute = "/seq/"; })),
+        ("5", "NOTHING TO REPLACE: ", Box::new(|s, _| paid(s, &transfer_tx_(&s.me[0], &s.me[1].address, UNIT, MIN_FEE, 0, Some(NET)), 1 + DEPTH as usize)))];
+    for (amount, first, then) in &ends {
+        let s = Setup::new();
+        s.fine(&["send", &s.to, "5"]);
+        let t = s.world().z.pending[0].clone();
+        let id = s.fine(&["send-again"]).out[..8].to_string();
+        s.world().lose_queue();
+        then(&s, &t);
+        // the second time the file says it too
+        for _ in 0..2 {
+            let given = s.given();
+            let o = s.run(&["send", &s.to, amount, "--instead", &id]);
+            let error = o.err.lines().find(|l| l.starts_with("ERROR: ")).unwrap_or("").to_string();
+            assert!(!o.ok && error.starts_with(&format!("ERROR: {first}")) && error.contains("Nothing was sent.") && s.given() == given && s.waiting().is_empty(), "{first}: {}{}", o.out, o.err);
+            assert_eq!(error.contains("without --instead"), first.starts_with("NOTHING"), "{error}");
+            if first.starts_with("ALREADY") { assert!(error.ends_with(&format!(" is in block {}. Nothing was sent.", FUNDED + 1)), "{error}"); }
         }
     }
     // nothing of this kind is kept, a word that is none, both at once, and a command that knows no such word
