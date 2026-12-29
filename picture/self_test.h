@@ -1898,12 +1898,13 @@ static int kendiniDene(const std::wstring& yol) {
       bak("the curtain counts only while it is there, and what Windows says counts beside it", perdeli == TUT_PERDE && !arkada && mesgul == TUT_WINDOWS && !perdesiz);
       bak("a locked computer is a reason of its own", kilitli == TUT_YOK);
       sahne = baska;
-      SetWindowPos(baska, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-      const bool ustunde = tutar(baska, biz + 1, 5) == TUT_PERDE;
+      const HWND ustteki = CreateWindowExW(WS_EX_TOPMOST, L"STATIC", L"", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, nullptr, nullptr); // from the start: on Server 2022 it was red with one that was made so later
+      bak("one window of this trial stays above all others, the other one does not", (GetWindowLongPtrW(ustteki, GWL_EXSTYLE) & WS_EX_TOPMOST) && !(GetWindowLongPtrW(baska, GWL_EXSTYLE) & WS_EX_TOPMOST));
+      const bool ustunde = tutar(ustteki, biz + 1, 5) == TUT_PERDE;
       sahne = nullptr;
-      const bool perdesizUst = !tutar(baska, biz + 1, 5);
+      const bool perdesizUst = !tutar(ustteki, biz + 1, 5);
       sahne = baska;
-      SetWindowPos(baska, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+      DestroyWindow(ustteki);
       bak("a window of another program that stays above all others does not free the screen from the curtain, one that does not stay there does", ustunde && perdesizUst && !tutar(baska, biz + 1, 5));
       sahne = sahne0;
       odaHazir = hazirDi;
