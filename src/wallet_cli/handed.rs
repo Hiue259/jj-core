@@ -687,7 +687,8 @@ mod tests {
     fn a_failed_note_does_not_hide_what_went() {
         let me = crate::wallet::account_from_seed([3; 32]);
         let new = |n: i64, asked: i64| Entry { network: "n-1".into(), signed: 1, asked, block: None, other: false, closed: None, txs: vec![crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, n, Some("n-1"))] };
-        for (l, chosen, goes) in [(vec![new(0, 1), new(1, now_())], false, true), (vec![new(0, 1), new(1, 1)], false, false), (vec![new(1, 1)], true, true)] {
+        // the last one is chosen and in a block already: nothing goes, and `send-again` still says what became of it
+        for (l, chosen, goes, fine) in [(vec![new(0, 1), new(1, now_())], false, true, true), (vec![new(0, 1), new(1, 1)], false, false, false), (vec![new(1, 1)], true, true, true), (vec![new(0, 1)], true, false, true)] {
             let (dir, h) = handed("note");
             let first = l[0].tx().clone();
             let mut o = h.mine().unwrap();
@@ -701,8 +702,8 @@ mod tests {
             let r = h.go_on(&url, &json!({ "stateDepth": 5 }), "n-1", &[&me.address], true, chosen.then_some(id.as_str()));
             assert_eq!(asks.lock().unwrap().iter().any(|p| p == "/tx"), goes);
             let said = h.said.borrow().iter().any(|l| l.starts_with("WARNING: what was seen of the kept payments could not be noted: cannot write ") && l.ends_with(": full."));
-            assert_eq!((r.is_ok(), said), (goes, goes), "{r:?}");
-            assert!(goes || r.as_ref().is_err_and(|e| e.starts_with("cannot write ") && e.ends_with(": full. Nothing was sent.")), "{r:?}");
+            assert_eq!((r.is_ok(), said), (fine, fine), "{r:?}");
+            assert!(fine || r.as_ref().is_err_and(|e| e.starts_with("cannot write ") && e.ends_with(": full. Nothing was sent.")), "{r:?}");
             std::fs::remove_dir_all(dir).unwrap();
         }
     }
@@ -739,12 +740,12 @@ mod tests {
         let me = crate::wallet::account_from_seed([3; 32]);
         let n = MOST_PAID as i64 + 3;
         let mut o = h.mine().unwrap();
-        o.l = (0..n).map(|i| Entry { network: "n-1".into(), signed: 1, asked: 1, block: Some((900, at(900))), other: false, closed: Some(now_() - i * 1000), txs: vec![crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, i, Some("n-1"))] }).collect();
+        o.l = (0..n).map(|i| Entry { network: "n-1".into(), signed: 1, asked: 1, block: Some((900, at(900))), other: false, closed: Some(now_() - (n - i) * 1000), txs: vec![crate::wallet::transfer_tx_(&me, &crate::wallet::account_from_seed([4; 32]).address, 5, 1, i, Some("n-1"))] }).collect();
         o.write().unwrap();
         drop(o);
         h.go_on("http://127.0.0.1:1", &json!({}), "n-1", &[&me.address], true, None).unwrap();
         let left: Vec<i64> = h.load().unwrap().iter().map(Entry::number).collect();
-        assert_eq!(left, (0..MOST_PAID as i64).collect::<Vec<_>>());
+        assert_eq!(left, (3..n).collect::<Vec<_>>());
         std::fs::remove_dir_all(dir).unwrap();
     }
     fn other_account() -> Value { crate::wallet::transfer_tx_(&crate::wallet::account_from_seed([8; 32]), &crate::wallet::account_from_seed([5; 32]).address, 7, 1, 0, Some("n-1")) }
