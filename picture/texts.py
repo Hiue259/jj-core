@@ -152,6 +152,7 @@ ALLOW = {
     'ozPencere ozParola ozAlan ozRenk odaNo OZELLIK odaSekme odaDurumYazi odaIste odaIsteNo panelAlanEski tepsiUzerinde': 'likewise',
     'odaBekci masaBekci kapiBekci kasaBekci': 'whether the user has left the computer: a password field is then emptied, nothing else',
     'odaSonucSoz odaIsimListe odaYine isimBiten': 'what stands below the button and which name the list is read again for: shown afterwards, never signed',
+    'isimAcik': 'what is said about a purchase that has ended and which the node had not shown by then, and what is said once the list has the name: written by the thread of that purchase after the wallet program has ended (isimAlVe), so after its yes, and read only for the sentence in the room (isimSonucAl)',
     'isimSuruyor isimKilit isimSonuc isimAdi paraYolda kapanIs kapanDevir kapanGec kapanAg kapanEvet kapanYazi onaySira': 'the name that is being bought, how many questions there were, the money on its way, and the question before that is cut off',
     'yarimlar yarimYer yarimYeni yarimKilit yarimYazildi yarimOkunan yarimIstek': 'what became of an earlier purchase of the name, read for the place that is approved: it can add a warning to the question, and choose the way that locks no deposit',
     'yarimBizim isimYol isimSayfa isimBakar': 'that no notice comes about a purchase of this run, and how far a purchase is: shown afterwards',
@@ -165,7 +166,7 @@ ALLOW = {
     'ucretKapali onayKapali sorKapali': 'the room that a question has switched off, to be switched on when it ends',
     'odaHazir denemeOne': 'whether a room stands there: it gets the keys when the question is over',
     'isimSuruyor isimKilit isimSonuc isimAdi paraYolda kapanIs kapanDevir kapanGec kapanAg kapanEvet kapanYazi kapanKur': 'the name that is being bought, the money on its way, and the question before that is cut off',
-    'ana ornek calisiyor ingilizce denetim denemeKay denemeEvet denemeSure denemeDpi': 'the program: its main window, its language, and the switches of the check build',
+    'ana ornek calisiyor ingilizce denetim denemeKay denemeEvet denemeSure denemeDpi denemeEkran denemeEkran2 denemeEkranYok denemeCalisma': 'the program: its main window, its language, and the switches of the check build',
 }
 ALLOW = set(' '.join(ALLOW).split())
 # one function, one variable: read for something that is no part of what is agreed to
