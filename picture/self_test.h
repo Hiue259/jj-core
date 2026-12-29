@@ -2969,7 +2969,7 @@ static int kendiniDene(const std::wstring& yol) {
           bak("one that was clicked and stands there all the same: it goes with its icon, once", acti && !erken4 && gider2 && !yine);
           tiklandi();
           for (const ULONGLONG son = GetTickCount64() + 5000; haberBakis == 1 && GetTickCount64() < son; Sleep(2))
-            while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+            while (haberBakis == 1 && PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
           bak("a timer looks for the clicked one", haberBakis == 2 && tepsiVar);
           tiklandi();
           denemeVar = false; // as Windows does it nearly always
