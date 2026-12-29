@@ -10,7 +10,7 @@ struct IzYeri {
 struct Iz { // a part of a text that stands nowhere else, as Windows writes it and as UTF-8. Its letters are of a script that the program does not use: a few of them are enough
   std::vector<BYTE> genis, dar;
 };
-static const char* denemeAdim = ""; // what a trial does just now that could end the program: said if it does (denemeCoktu)
+static const char* denemeNerede = ""; // what a trial does just now that could end the program: said if it does (denemeCoktu)
 static std::string izBul(const Iz& iz) {
   std::vector<IzYeri> parca;
   parca.reserve(1 << 18);
@@ -18,17 +18,17 @@ static std::string izBul(const Iz& iz) {
   const DWORD adet = std::min<DWORD>(GetProcessHeaps(256, yigin), 256);
   for (DWORD i = 0; i < adet; i++) {
     ULONG katman = 0;
-    denemeAdim = "asks what a heap is";
+    denemeNerede = "asks what a heap is";
     if (yigin[i] != GetProcessHeap() && (!HeapQueryInformation(yigin[i], HeapCompatibilityInformation, &katman, sizeof katman, nullptr) || katman != 2)) continue;
-    denemeAdim = "locks a heap";
+    denemeNerede = "locks a heap";
     if (!HeapLock(yigin[i])) continue;
-    denemeAdim = "walks through a heap";
+    denemeNerede = "walks through a heap";
     PROCESS_HEAP_ENTRY e{};
     while (HeapWalk(yigin[i], &e))
       if (!(e.wFlags & (PROCESS_HEAP_REGION | PROCESS_HEAP_UNCOMMITTED_RANGE)) && parca.size() < parca.capacity()) parca.push_back({(const BYTE*)e.lpData, e.cbData, e.wFlags & PROCESS_HEAP_ENTRY_BUSY ? "in use" : "freed"});
     HeapUnlock(yigin[i]);
   }
-  denemeAdim = "looks through the memory";
+  denemeNerede = "looks through the memory";
   std::sort(parca.begin(), parca.end(), [](const IzYeri& a, const IzYeri& b) { return a.p < b.p; });
   std::map<std::string, int> bulunan;
   const size_t K = 1 << 20;
@@ -73,7 +73,7 @@ static std::string izBul(const Iz& iz) {
   }
   SecureZeroMemory(t, K + 4096);
   VirtualFree(t, 0, MEM_RELEASE);
-  denemeAdim = "";
+  denemeNerede = "";
   std::string s;
   for (const auto& b : bulunan) s += (s.empty() ? "" : "; ") + b.first + (b.second > 1 ? " x" + std::to_string(b.second) : "");
   return s;
@@ -1100,7 +1100,7 @@ static LONG WINAPI denemeCoktu(EXCEPTION_POINTERS* e) { // a crash is said in th
   };
   const EXCEPTION_RECORD& r = *e->ExceptionRecord;
   fprintf(denemeDosya, "BAD: the program crashed, %08lx, kind %llu, thread %s, while it %s, at", r.ExceptionCode, r.NumberParameters ? (unsigned long long)r.ExceptionInformation[0] : 0ULL,
-          GetWindowThreadProcessId(ozAna, nullptr) == GetCurrentThreadId() ? "of the windows" : "another", *denemeAdim ? denemeAdim : "tried something else");
+          GetWindowThreadProcessId(ozAna, nullptr) == GetCurrentThreadId() ? "of the windows" : "another", *denemeNerede ? denemeNerede : "tried something else");
   yer(r.ExceptionAddress);
   fputs(", called from", denemeDosya);
   void* d[40];
