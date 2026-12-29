@@ -191,6 +191,8 @@ fn a_node_that_is_killed_with_the_payment_in_its_queue_gets_it_again() {
     };
     let height = || get("/tip").and_then(|t| full(t.get("yukseklik"))).unwrap_or(0);
     let grow = |by: i64| { let (to, end) = (height() + by, Instant::now() + Duration::from_secs(120)); while height() < to { assert!(Instant::now() < end, "no block comes"); std::thread::sleep(Duration::from_millis(100)); } };
+    // of the wallet: the node puts a record of its own there too, some time after it has started
+    let waits = || get("/pending").unwrap().as_array().unwrap().iter().filter(|t| t["gon"] == me[0].address.as_str()).count();
     let wallet = |args: &[&str]| {
         let mut p = Command::new(env!("CARGO_BIN_EXE_jjnet")).args(args).args(["--node", &node, "--keystore"]).arg(dir.join("k.json")).env("JJ_DATA", &dir).env_remove("JJ_INPUT").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let _ = p.stdin.take().unwrap().write_all(format!("{PASSWORD}\n").as_bytes());
@@ -203,10 +205,10 @@ fn a_node_that_is_killed_with_the_payment_in_its_queue_gets_it_again() {
     drop(n);
     let n = start("0");
     assert!(wallet(&["send", &to, "5"]).out.contains("sent: 5,00 JJ"));
-    assert_eq!(get("/pending").unwrap().as_array().unwrap().len(), 1);
+    assert_eq!(waits(), 1);
     drop(n);
     let n = start("0");
-    assert_eq!(get("/pending"), Some(json!([])), "the node has lost it");
+    assert_eq!(waits(), 0, "the node has lost it");
     let o = wallet(&["history"]);
     assert!(o.out.lines().any(|l| l.starts_with("waiting  sent  -5,00 JJ") && l.contains(&to)), "{}", o.out);
     assert!(o.err.starts_with(AGAIN) && o.err.contains("not a new one") && o.err.contains(&to), "{}", o.err);
@@ -449,14 +451,15 @@ fn a_wallet_that_ends_between_the_file_and_the_node_loses_nothing() {
     s.until("the wallet hands it over", || s.given() == 1);
     assert_eq!(s.kept().len(), 1, "it is kept before a node has it");
     p.kill().unwrap();
-    assert!(!end_killed(p).contains("sent:"));
+    assert!(!end_killed(p).out.contains("sent:"));
     s.world().holds = false;
     assert!(s.waiting().is_empty());
     let o = s.fine(&["balance"]);
     assert!(o.err.starts_with(AGAIN), "{}", o.err);
     assert_eq!(s.waiting(), [FIVE]);
 }
-fn end_killed(p: Child) -> String { String::from_utf8_lossy(&p.wait_with_output().unwrap().stdout).into() }
+/// The same for one that the trial itself has killed: how it ended says nothing (a signal on Unix, a code on Windows)
+fn end_killed(p: Child) -> Out { let o = p.wait_with_output().unwrap(); Out { ok: false, out: String::from_utf8_lossy(&o.stdout).into(), err: String::from_utf8_lossy(&o.stderr).into() } }
 
 #[test]
 fn what_the_user_hears_and_what_is_kept_are_the_same() {
@@ -579,7 +582,7 @@ fn every_command_that_sends_hands_over_first() {
     for c in [&["swap-lock", &request][..], &["name-register", "carol"], &["name-transfer", "alice", &s.to], &["raise"], &["send", &s.to, "7"], &["offer-take", &s.to]] {
         s.world().lose_queue();
         // this one stays until its first step is in a block
-        let o = if c[0] == "name-register" { let mut p = s.start(c); s.until("the first step of the name", || s.waiting().len() == 2); p.kill().unwrap(); end(p) } else { s.run(c) };
+        let o = if c[0] == "name-register" { let mut p = s.start(c); s.until("the first step of the name", || s.waiting().len() == 2); p.kill().unwrap(); end_killed(p) } else { s.run(c) };
         assert!(o.err.contains(AGAIN) && (s.waiting()[0].0, s.waiting()[0].1) == (2, 5 * UNIT), "{c:?}: {}{}", o.out, o.err);
         let first: Vec<i64> = s.waiting().iter().map(|x| x.0).collect();
         assert_eq!(first, (2..2 + first.len() as i64).collect::<Vec<_>>(), "{c:?}");
@@ -634,8 +637,7 @@ fn a_number_that_was_too_high_is_read_again_once() {
             (s.world().over, s.world().given) = (over, 0);
             let mut p = s.start(args);
             s.until("two were handed over", || s.world().given >= 2 || p.try_wait().unwrap().is_some());
-            if over == 1 && kind == "isim-niyet" { let _ = p.kill(); }
-            let o = end(p);
+            let o = if over == 1 && kind == "isim-niyet" { let _ = p.kill(); end_killed(p) } else { end(p) };
             let w = s.world();
             assert_eq!((w.given, w.last_tx["tur"].as_str(), &w.last_tx["sira"]), (2, Some(kind), &json!(next + over - 1)), "{}{}", o.out, o.err);
             drop(w);
