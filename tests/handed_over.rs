@@ -335,6 +335,7 @@ fn a_payment_whose_number_was_used_stays_as_closed_for_a_week() {
     for c in [&["send", &s.to, "5"][..], &["send-again", &id]] {
         let o = s.run(c);
         assert!(!o.ok && (o.err.contains("ERROR: the same payment may not go: ") && o.err.contains("BOTH can be paid") || c[0] == "send-again" && o.err.contains("may not go: block")), "{}", o.err);
+        assert!(c[0] == "send" || o.err.lines().count() == 1, "one line: {}", o.err);
     }
     s.world().mine(DEPTH as usize - 1);
     assert!(s.fine(&["balance"]).err.starts_with("MAY NOT GO: "));
@@ -368,7 +369,7 @@ fn a_payment_whose_number_was_used_stays_as_closed_for_a_week() {
         for left in [false, true] {
             if left { s.world().restart(FUNDED); }
             let o = s.run(&["send-again", &id]);
-            assert!(!o.ok && o.err.contains("has another transaction of this account with its number. Nothing was sent."), "{}", o.err);
+            assert!(!o.ok && o.err.contains("has another transaction of this account with its number. Nothing was sent.") && o.err.lines().count() == 1, "one line: {}", o.err);
         }
         { let mut w = s.world(); w.blocks = blocks; let n = w.blocks.len(); w.restart(n); }
     }
@@ -903,6 +904,18 @@ fn the_second_step_of_a_name_hands_over_once_more() {
         s.world().mine(1);
         assert_eq!(s.mined().iter().filter(|x| x.1 == 5 * UNIT).count(), usize::from(!old));
     }
+}
+/// The first step is paid for and the second has an end by the clock: a file that has become unreadable meanwhile does not stop it, and the line says that it is the purchase that goes on
+#[test]
+fn the_second_step_of_a_name_goes_on_without_the_file() {
+    let s = Setup::new();
+    let mut p = s.start(&["name-register", "carol"]);
+    s.until("the first step", || s.waiting().len() == 1);
+    std::fs::write(s.file(), "[]").unwrap();
+    s.world().mine(3);
+    s.until("the second step", || s.world().last_tx["tur"] == "isim" || p.try_wait().unwrap().is_some());
+    let o = end(p);
+    assert!(o.ok && o.err.contains("WARNING: UNREADABLE FILE: ") && o.err.contains("The purchase goes on without it.") && !o.err.contains("The swaps go on"), "{}{}", o.out, o.err);
 }
 /// The block with the other transaction is left again: the payment is what it was before
 #[test]

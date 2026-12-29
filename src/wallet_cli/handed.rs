@@ -676,6 +676,43 @@ mod tests {
         assert!(h.said.borrow().iter().all(|l| l.starts_with("WARNING: this takes the number of the payment of 0,00000005 JJ to ")) && h.said.borrow().len() == 1, "{:?}", h.said.borrow());
         std::fs::remove_dir_all(dir).unwrap();
     }
+    /// Under the lock the rule holds by itself, whatever the command has asked before: the number of an equal payment goes only to the one that is meant in its place, and that one has to be there still
+    #[test]
+    fn a_yes_without_the_payment_in_whose_place_it_goes_signs_nothing() {
+        let (dir, h) = handed("instead");
+        let me = kept(&h, None, false);
+        let (url, asks) = node(1000, None);
+        // the node names 1 as the next number
+        let mut o = h.mine().unwrap();
+        o.l[0].txs = vec![crate::wallet::transfer_tx_(&crate::wallet::account_from_seed([3; 32]), &crate::wallet::account_from_seed([4; 32]).address, 5, 1, 1, Some("n-1"))];
+        o.write().unwrap();
+        drop(o);
+        let seen = [Seen { s: State::Away, next: Some(1), e: h.load().unwrap()[0].clone() }];
+        let id = seen[0].e.id();
+        let send = |meant: &Meant| h.send(&url, "n-1", &me, &seen, meant, |_| panic!("nothing is signed"));
+        assert_eq!(send(&Meant { ids: vec![id.clone()], instead: None }), Err(CHANGED.into()));
+        // another run has ended it since the question
+        let mut o = h.mine().unwrap();
+        o.l.clear();
+        o.write().unwrap();
+        drop(o);
+        assert_eq!(send(&Meant { ids: vec![id.clone()], instead: Some(id) }), Err(CHANGED.into()));
+        assert!(!asks.lock().unwrap().iter().any(|p| p == "/tx"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    /// The number of something that is not kept is nobody else's until it has gone
+    #[test]
+    fn a_number_is_held_until_it_is_used() {
+        let (dir, h) = handed("held");
+        let (url, _) = node(1000, None);
+        let me = crate::wallet::account_from_seed([3; 32]).address.clone();
+        let n = h.number(&url, "n-1", &me, &[]).unwrap();
+        assert_eq!(n.next, 1);
+        assert!(h.mine().is_err_and(|e| e.starts_with("BUSY: ")));
+        drop(n);
+        assert!(h.mine().is_ok());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     /// `swaps --watch 1` looks every second
     #[test]
     fn a_noted_block_is_looked_for_when_the_chain_has_grown() {

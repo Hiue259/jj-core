@@ -164,6 +164,15 @@ fn whole(coin: &'static str, sells: bool) {
     assert_eq!(s.jj(0, &buyer.address), 0);
     let terms = maker.text();
     for x in ["3,00 JJ", &format!("42 {coin}")] { assert!(terms.contains(x), "{}: {}", x, terms); }
+    if !sells {
+        // to ask for the lock begins a swap: not while the file of kept payments cannot be read. The question stays, and the seller hears nothing
+        let file = s.maker.dir.join("handed-over.json");
+        std::fs::write(&file, "{").unwrap();
+        maker.type_("yes 1");
+        until("it is refused", 30, || maker.text().matches("UNREADABLE FILE").count() > 0 || maker.text().contains("The seller is asked"));
+        assert!(!maker.text().contains("The seller is asked"), "{}", maker.text());
+        std::fs::remove_file(&file).unwrap();
+    }
     maker.type_("yes 1");
     if !sells { maker.see("The seller is asked to lock the JJ", 30); taker.see("type: yes 1", 60); taker.type_("yes 1"); }
     let (sell, buy, number) = if sells { (&maker, &mut taker, 1) } else { (&taker, &mut maker, 2) };
