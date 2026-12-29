@@ -201,7 +201,7 @@ FALLS = ': the size falls while it is open'
 KNOWN = {}  # {(the trial, the window): {a part of it that is outside of the screen: whether the mouse still has to reach its middle}}
 looked = {}  # what was found at the places of KNOWN: (what is there, what is outside, what the mouse reaches)
 # The window of the network, opened by a click on the picture, does not get the keyboard: Windows refuses it. Esc does nothing then until its user clicks in the window, and so does this trial. Seen on
-# 29.12.2026 on both servers in 19 of 150 programs just started, each time as the desktop had been clicked for the first time before, and in none of 388 other openings. A run has two such openings, so
+# 29.12.2026 on both servers in 19 of 152 programs just started, each time as the desktop had been clicked for the first time before, and in none of 390 other openings. A run has two such openings, so
 # that it did not come does not tell that it is mended, and no run says so: who mends it takes it out of this list, and then it is red
 NO_KEYBOARD = 'the window of the network has not got the keyboard'
 KNOWN_AT_TIMES = {NO_KEYBOARD}
