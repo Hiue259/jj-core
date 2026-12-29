@@ -104,7 +104,11 @@ impl crate::swap_run::Jj for Anew<'_> {
         if let Some(n) = crate::chain::full(v.get("sira")) { (self.takes)(account, n); }
         Some(v)
     }
-    fn send(&self, tx: &Value) -> Option<Value> { NodeAt(self.node_).send(tx) }
+    fn send(&self, tx: &Value) -> Option<Value> {
+        // also one that was signed earlier and is handed over again without a question for its number
+        if let (Some(a), Some(n)) = (tx["gon"].as_str(), crate::chain::full(tx.get("sira"))) { (self.takes)(a, n); }
+        NodeAt(self.node_).send(tx)
+    }
 }
 /// Everything that a swap of this wallet needs. `first`: hands over the payments that the node has lost (`handed.rs`), so that a step does not take the number of one; `begin`: the same before the JJ of a new swap are locked, and it can stop that; `number`: the same, and nobody else takes the next number as long as the answer is held; `takes`: says whose number a step takes that cannot wait. `data`: what is said goes to a program (`room`)
 pub(super) struct Desk<'a> { pub keystore: &'a Path, pub node_: &'a str, pub net: &'a Net, pub pick: &'a HashMap<String, String>, pub seed: &'a [u8; 64], pub no: u32, pub keys: &'a Keys, pub first: &'a dyn Fn(), pub begin: &'a dyn Fn() -> Outcome<()>, pub number: &'a dyn Fn() -> Outcome<super::handed::Number<'a>>, pub takes: &'a dyn Fn(&str, i64), pub data: bool }
@@ -426,13 +430,14 @@ impl Desk<'_> {
             (Step::Lock(a), Some(t)) => {
                 let chain = self.chain(&a.coin)?;
                 chain.check()?;
-                let _number = (self.number)()?;
+                // held until the lock has gone
+                let number = (self.number)()?;
                 let have = get_json(&format!("{}/balance/{}", self.node_, self.me())).and_then(|v| full(v.get("bakiye"))).ok_or("Your JJ node does not answer. Nothing was done.")?;
                 let fee = fee.ok_or("Nothing was done: the fee was not part of the terms.")?;
                 if have < a.jj.saturating_add(fee) { return Err(format!("Nothing was done: there are {} JJ at your address, and the swap needs {} and a fee of {}.", jj(have), jj(a.jj), jj(fee))); }
                 let own = t.maker() == self.me();
                 if own { self.agree(t)?; }
-                let kept = match self.with(&*chain, |w| swap_run::lock(a, self.keys, w, Some(fee))) {
+                let kept = match self.with(&*chain, |w| swap_run::lock(a, self.keys, w, Some(fee), Some(number.next))) {
                     Ok(k) => k,
                     // nothing was written, so nothing was sent: the offer is as it was
                     Err(e) => { if own && !read_swaps(self.keystore)?.iter().any(|k| k.salt.is_some() && k.ask == *a) { let mut b = Book::open(self.keystore)?; let was = b.agreed(&t.offer.offer).unwrap_or(0); b.write(&t.offer.offer, (was - t.jj()).max(0))?; } return Err(e); }
@@ -561,6 +566,10 @@ mod tests {
         assert_eq!(jj.get("/tip").unwrap()["sira"], 4);
         assert_eq!(jj.get("/seq/me").unwrap()["sira"], 4);
         assert_eq!(*said.lock().unwrap(), ["/tip", "first", "/seq/me", "takes me 4"]);
+        // one that was signed earlier goes again without a question for its number
+        said.lock().unwrap().clear();
+        jj.send(&serde_json::json!({ "gon": "me", "sira": 3 }));
+        assert_eq!(said.lock().unwrap()[0], "takes me 3");
     }
     #[test]
     fn why_a_take_is_given_up() {

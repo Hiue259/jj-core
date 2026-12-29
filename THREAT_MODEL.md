@@ -394,6 +394,7 @@ still take a small node offline.
 - The wallet believes its node about blocks. One that lies about a block and about how deep it is can bring the wallet to say `DID NOT GO` for a payment that can still go. Who sends it anew then may pay twice.
   The same holds for a node that says it refused a payment and passes it on all the same: the wallet believes the refusal and does not keep the payment. And one that names too high a number for the
   account and hides the payment brings the wallet to say `NOT KNOWN WHAT BECAME OF`: it is not handed over any more, although nothing used its number. After either, look with another node before you pay again.
+  One that shows a payment in a block of a height that the chain does not have can stop what sends later: an honest node then counts as behind. `send-again <id>`, which that refusal names, is the way out.
 - A payment that has not gone cannot be called back: every node that got it can still have it. It ends when it is in a block, or when another transaction of the account has its number.
 - **The wallet trusts its node**, for example for balances, finality and the owner of a name. Use it with a node you run. For larger
   amounts, send to a `jj1...` address that you got another way.

@@ -123,18 +123,25 @@ impl Setup {
     }
     fn wallet_at(&self, node: &str, maker: bool, args: &[&str]) -> Wallet {
         let mut c = program(if maker { &self.maker.dir } else { &self.taker.dir });
-        let mut p = c.args(args).args(["--node", node, if self.coin == "NIM-test" { "--nimiq" } else { "--xrp" }, &self.other]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap();
+        let mut p = c.args(args).args(["--node", node, if self.coin == "NIM-test" { "--nimiq" } else { "--xrp" }, &self.other]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let (text, mut out) = (Arc::new(Mutex::new(String::new())), BufReader::new(p.stdout.take().unwrap()));
         let over = Arc::new(AtomicBool::new(false));
         let (t2, o2) = (text.clone(), over.clone());
         std::thread::spawn(move || loop { let mut l = String::new(); match out.read_line(&mut l) { Ok(n) if n > 0 => t2.lock().unwrap().push_str(&l), _ => return o2.store(true, SeqCst) } });
-        let mut w = Wallet { input: p.stdin.take(), p, text, over };
+        let mut w = Wallet { input: p.stdin.take(), err: errors(&mut p), p, text, over };
         w.type_(PASSWORD);
         w
     }
 }
 /// `over`: it has ended, and `text` is all that it said
-struct Wallet { p: Child, input: Option<ChildStdin>, text: Arc<Mutex<String>>, over: Arc<AtomicBool> }
+fn errors(p: &mut Child) -> Arc<Mutex<String>> {
+    let (err, said) = (Arc::new(Mutex::new(String::new())), BufReader::new(p.stderr.take().unwrap()));
+    let e2 = err.clone();
+    std::thread::spawn(move || for l in said.lines().map_while(Result::ok) { eprintln!("{l}"); e2.lock().unwrap().push_str(&format!("{l}\n")); });
+    err
+}
+/// `err`: what it said on its other stream, which is shown too
+struct Wallet { p: Child, input: Option<ChildStdin>, text: Arc<Mutex<String>>, err: Arc<Mutex<String>>, over: Arc<AtomicBool> }
 impl Drop for Wallet { fn drop(&mut self) { let _ = self.p.kill(); let _ = self.p.wait(); } }
 impl Wallet {
     fn type_(&mut self, l: &str) { writeln!(self.input.as_ref().unwrap(), "{}", l).unwrap(); }
@@ -180,9 +187,15 @@ fn whole(coin: &'static str, sells: bool) {
     buy.see("has locked the JJ for you", 120);
     assert_eq!(s.model.lock().unwrap().has(&s.at(buyer)), 100 * s.unit(), "the JJ first: nothing was paid before the yes");
     buy.see(&format!("type: yes {number}"), 5);
+    // a payment that the node lost, more than a day old, with the number that the claim takes: the round looks at the file, and the claim goes and says whose number that was
+    let me = account(&buyer.seed, 0);
+    let old = json!({ "network": "take-test", "signed": now() - 100_000_000, "asked": now() - 100_000_000, "txs": [jj_core::wallet::transfer_tx_(&me, &seller.address, UNIT, jj_core::chain::MIN_FEE, 0, Some("take-test"))] });
+    std::fs::write(buyer.dir.join("handed-over.json"), json!({ "payments": [old] }).to_string()).unwrap();
     buy.type_(&format!("yes {number}"));
     buy.see("The swap is complete. The JJ are at", 150);
     sell.see("The swap is complete. The coins are at", 60);
+    let err = buy.err.lock().unwrap().clone();
+    assert!(err.contains("TOO OLD TO GO BY ITSELF: the payment of 1,00 JJ to ") && err.matches("WARNING: this takes the number of the payment of 1,00 JJ to ").count() == 1, "{err}");
     assert!(s.jj(0, &buyer.address) > 3 * UNIT - UNIT / 10 && s.jj(0, &buyer.address) <= 3 * UNIT);
     let got = s.model.lock().unwrap().has(&s.at(seller)) - if coin == "XRP-test" { 2 * s.unit() } else { 0 };
     assert!(got <= 42 * s.unit() && got > 42 * s.unit() - s.unit() / 10, "{}", got);
@@ -605,12 +618,12 @@ struct Room { w: Wallet, nr: i64 }
 impl Setup {
     fn data(&self, maker: bool, command: &[&str], password: bool) -> Wallet {
         let (person, node) = (if maker { &self.maker } else { &self.taker }, self.url(usize::from(!maker)));
-        let mut p = program(&person.dir).env("JJ_INPUT", "json").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().unwrap();
+        let mut p = program(&person.dir).env("JJ_INPUT", "json").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let (text, mut out) = (Arc::new(Mutex::new(String::new())), BufReader::new(p.stdout.take().unwrap()));
         let over = Arc::new(AtomicBool::new(false));
         let (t2, o2) = (text.clone(), over.clone());
         std::thread::spawn(move || loop { let mut l = String::new(); match out.read_line(&mut l) { Ok(n) if n > 0 => t2.lock().unwrap().push_str(&l), _ => return o2.store(true, SeqCst) } });
-        let mut w = Wallet { input: p.stdin.take(), p, text, over };
+        let mut w = Wallet { input: p.stdin.take(), err: errors(&mut p), p, text, over };
         let mut options = json!({ "node": node });
         options[if self.coin == "NIM-test" { "nimiq" } else { "xrp" }] = json!(self.other);
         let once = command[0] != "swap-room";
