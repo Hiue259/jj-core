@@ -568,7 +568,7 @@ def its_own_rules():
     out = work / 'self.txt'
     for language in ('tr', 'en'):  # whatever the language of this computer is
         out.unlink(missing_ok=True)
-        code, _ = picture(1, '--dil', language, '--kendini-dene', out, seconds=600)
+        code, _ = picture(1, '--dil', language, '--kendini-dene', out, seconds=900)  # about 420 s before the trials that look through the memory; this is for one that hangs
         text = out.read_text(encoding='utf-8', errors='replace') if out.exists() else 'the option does not exist'
         print(next((x for x in text.splitlines() if x.startswith('ok: it took')), 'how long it took is not known'))
         check(f'its own rules ({language})', code == 0 and text.endswith('all ok\n'), f'{code} ' + '\n'.join(x for x in text.splitlines() if not x.startswith('ok')) + ('' if text.endswith('all ok\n') else '\nthe last line it wrote: ' + (text.splitlines() or [''])[-1]))

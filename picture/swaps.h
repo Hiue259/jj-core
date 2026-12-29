@@ -736,7 +736,7 @@ static void takasCizim(Panel& P, Gdiplus::Graphics& g) {
     d = takasSorun == "node" ? D(L"JJ düğümün şu an cevap vermiyor. Kendiliğinden yeniden denenecek.")
                              : D(L"Bu tur tamamlanamadı. Kendiliğinden yeniden denenecek.");
   if ((takasG == TG_ILANLAR || takasG == TG_TAKASLAR) && !takasYaz) {
-    yaz(D(L"Kasa parolan (masa açılırken bir kez sorulur, saklanmaz)"), fK, 55, 634, 600, 22, true);
+    yaz(D(L"Kasa parolan (masa açılırken bir kez sorulur, diske yazılmaz)"), fK, 55, 634, 600, 22, true);
     panelGirdiKutu(P, g, 56, 420, 658);
   }
   if (!d.empty()) {

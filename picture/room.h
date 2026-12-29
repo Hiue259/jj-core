@@ -308,7 +308,7 @@ static std::wstring odaListeBasligi(Gdiplus::Graphics& g, const Gdiplus::Font& f
   return y;
 }
 static std::wstring odaParolaEtiketi(Gdiplus::Graphics& g, const Gdiplus::Font& f) { // above the password: how long it is of use only where there is room for that before the next label
-  std::wstring y = ozRenk == 1 ? D(L"Kasa parolası (mesajlar en çok bir saat açık kalır)") : D(L"Kasa parolası (yalnız bu pencerede kalır)");
+  std::wstring y = ozRenk == 1 ? D(L"Kasa parolası (mesajlar en çok bir saat açık kalır)") : D(L"Kasa parolası (yalnız cüzdan programına gider)");
   if (aralikliBoy(g, buyukHarf(y), f, ow(16) / 10.f) > odaHesapYeri.left - odaParolaYeri.left - ow(16)) y.erase(y.find(L" ("));
   return y;
 }
@@ -3642,6 +3642,7 @@ static void odaPencereKur() { // the window of the room ozRenk; unseen until the
     ozAlan[i] = nullptr;
     if (!o.alan[i]) continue;
     ozAlan[i] = yaziAlani(L"", WS_TABSTOP | (o.cokSatir == i ? ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN : ES_AUTOHSCROLL), O_ALAN + i, odaYazi);
+    alanIzsiz(ozAlan[i], true); // its whole size from the beginning
   }
   ozParola = yaziAlani(L"", WS_TABSTOP | ES_PASSWORD | ES_AUTOHSCROLL, O_PAROLA, odaYazi);
   SendMessageW(ozParola, EM_SETPASSWORDCHAR, 0x25CF, 0);
@@ -3677,6 +3678,7 @@ static void odaPencereKur() { // the window of the room ozRenk; unseen until the
   MoveWindow(ozCik, penW - ow(154) - ow(180), ow(54), ow(180), ow(44), FALSE);
   odaCiktiYeri = RECT{ow(154), ow(448), ow(154) + ow(600), penH - ow(112)};
   ozCikti = yaziAlani(L"", WS_VISIBLE | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 0, odaCiktiYazi);
+  alanIzsiz(ozCikti, true);
   if (!OZELLIK[renk].acilis) odaBosYaz(); // stands there with the room, not a moment later
   MoveWindow(ozCikti, odaCiktiYeri.left, odaCiktiYeri.top, odaCiktiYeri.right - odaCiktiYeri.left, odaCiktiYeri.bottom - odaCiktiYeri.top, FALSE);
   kazmaAcik = kazmaEvet = false;

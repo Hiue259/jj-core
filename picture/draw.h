@@ -214,25 +214,20 @@ struct Silinen : T {
   using T::T;
   ~Silinen() { sil(static_cast<T&>(*this)); }
 };
-// Empties a field that held something not to be kept. Windows keeps the memory of a field that is only emptied, and the letters in it: other letters are written over them first, while the field still
-// has its whole size. sessiz: its window hears nothing of it, also not that it is empty
+// Empties a field that held something not to be kept. Windows keeps the memory of a field that is only emptied, and the letters in it, also those behind the end of a text that has become shorter: other
+// letters are written over the whole of it first. That is as much as can be typed into the field; a field gets this size when it is made (room.h), and is then not moved while its text grows. Line breaks,
+// since to break one long line takes four times as long. sessiz: its window hears nothing of it, also not that it is empty
 static bool alanDolar = false; // these other letters are nobody's typing (korunan)
 static void alanIzsiz(HWND h, bool sessiz = false) {
   if (!h) return;
-  const int n = GetWindowTextLengthW(h);
+  std::wstring dolgu((size_t)std::max(GetWindowTextLengthW(h), (int)std::clamp<LRESULT>(SendMessageW(h, EM_GETLIMITTEXT, 0, 0), 1, 30000)), L' ');
+  if (GetWindowLongW(h, GWL_STYLE) & ES_MULTILINE)
+    for (size_t i = 99; i < dolgu.size(); i += 100) dolgu[i - 1] = L'\r', dolgu[i] = L'\n';
   const bool once = std::exchange(alanDolar, true);
-  if (n > 0) SetWindowTextW(h, std::wstring((size_t)n, L' ').c_str());
+  SetWindowTextW(h, dolgu.c_str());
   alanDolar = once || sessiz;
   SetWindowTextW(h, L"");
   alanDolar = once;
-  // One step more, for what lies behind the end of the text. Microsoft says of this memory "The application may not change the contents of the buffer", and that a window without DS_LOCALEDIT must not ask for
-  // it: so nothing depends on this step, and if it does nothing one day the letters are gone all the same
-  if (!(GetWindowLongW(h, GWL_STYLE) & ES_MULTILINE) || GetWindowTextLengthW(h)) return;
-  if (const HLOCAL l = (HLOCAL)SendMessageW(h, EM_GETHANDLE, 0, 0))
-    if (void* p = LocalLock(l)) {
-      SecureZeroMemory(p, LocalSize(l));
-      LocalUnlock(l);
-    }
 }
 static void alanKoy(HWND h, const wchar_t* y) { // another text, and nothing of the one before
   alanIzsiz(h);

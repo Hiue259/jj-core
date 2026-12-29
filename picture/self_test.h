@@ -1,5 +1,7 @@
 // where a text stands in the memory of this program: every piece that can be written to is looked through. The text is given unreadable (each byte ^ 0x55), so that the search does not find itself.
-// Gives the kinds of the pieces, or nothing
+// Gives the kinds of the pieces, or nothing. Other threads take and give back memory meanwhile, so nothing is read through a pointer: ReadProcessMemory on this process gives an error for a page that has
+// gone, where a pointer would fault. A heap is walked only while it is locked, and not every heap may be locked: Microsoft calls the result undefined for one that was made without a lock (HEAP_NO_SERIALIZE), and on Windows Server 2022 the
+// program ended there. Such a heap never has the low-fragmentation layer: walked are the heap of the process and those that have it. What is found in another one is "elsewhere"
 struct IzYeri {
   const BYTE* p;
   size_t n;
@@ -15,8 +17,12 @@ static std::string izBul(const Iz& iz) {
   HANDLE yigin[256];
   const DWORD adet = std::min<DWORD>(GetProcessHeaps(256, yigin), 256);
   for (DWORD i = 0; i < adet; i++) {
+    ULONG katman = 0;
+    denemeAdim = "asks what a heap is";
+    if (yigin[i] != GetProcessHeap() && (!HeapQueryInformation(yigin[i], HeapCompatibilityInformation, &katman, sizeof katman, nullptr) || katman != 2)) continue;
+    denemeAdim = "locks a heap";
+    if (!HeapLock(yigin[i])) continue;
     denemeAdim = "walks through a heap";
-    HeapLock(yigin[i]);
     PROCESS_HEAP_ENTRY e{};
     while (HeapWalk(yigin[i], &e))
       if (!(e.wFlags & (PROCESS_HEAP_REGION | PROCESS_HEAP_UNCOMMITTED_RANGE)) && parca.size() < parca.capacity()) parca.push_back({(const BYTE*)e.lpData, e.cbData, e.wFlags & PROCESS_HEAP_ENTRY_BUSY ? "in use" : "freed"});
@@ -24,18 +30,6 @@ static std::string izBul(const Iz& iz) {
   }
   denemeAdim = "looks through the memory";
   std::sort(parca.begin(), parca.end(), [](const IzYeri& a, const IzYeri& b) { return a.p < b.p; });
-  auto alan = [&](const BYTE* a) { // of a field of Windows
-    for (const HWND h : {ozAlan[0], ozAlan[1], ozAlan[2], ozCikti}) {
-      if (!h) continue;
-      if (const HLOCAL l = (HLOCAL)SendMessageW(h, EM_GETHANDLE, 0, 0)) {
-        const BYTE* const b = (const BYTE*)LocalLock(l);
-        const size_t n = LocalSize(l);
-        LocalUnlock(l);
-        if (a >= b && a < b + n) return true;
-      }
-    }
-    return false;
-  };
   std::map<std::string, int> bulunan;
   const size_t K = 1 << 20;
   BYTE* const t = (BYTE*)VirtualAlloc(nullptr, K + 4096, MEM_COMMIT, PAGE_READWRITE);
@@ -65,8 +59,7 @@ static std::string izBul(const Iz& iz) {
           else if (m.Type == MEM_MAPPED) tur = "a mapped piece";
           else {
             auto p = std::upper_bound(parca.begin(), parca.end(), y, [](const BYTE* v, const IzYeri& x) { return v < x.p; });
-            if (alan(y)) tur = "the text of a field";
-            else if (p != parca.begin() && y < (p - 1)->p + (p - 1)->n) tur = std::string("a piece ") + (p - 1)->tur + " of " + std::to_string((p - 1)->n);
+            if (p != parca.begin() && y < (p - 1)->p + (p - 1)->n) tur = std::string("a piece ") + (p - 1)->tur + " of " + std::to_string((p - 1)->n);
             else {
               ULONG_PTR alt = 0, ust = 0;
               GetCurrentThreadStackLimits(&alt, &ust);
@@ -113,6 +106,12 @@ static bool izCizim(const std::string& bulunan) { // nothing, or only freed piec
   for (size_t a = 0; a < bulunan.size(); a = bulunan.find("; ", a) == std::string::npos ? bulunan.size() : bulunan.find("; ", a) + 2)
     if (bulunan.compare(a, 13, "a piece freed")) return false;
   return true;
+}
+static __declspec(noinline) void izDerin(const std::function<void()>& is) { // called so far down on the stack that a search after it does not cover what it has left there
+  volatile BYTE* const p = (volatile BYTE*)_alloca(1 << 17);
+  p[0] = 0;
+  is();
+  p[1] = 0;
 }
 static void izYaz(HWND h, const std::wstring& y) { // typed one by one, as a user does: until its last letter stands there no old place of the field holds the whole trace
   for (const wchar_t c : y) SendMessageW(h, WM_CHAR, c, 0);
@@ -763,7 +762,8 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
           const SilenHepsi aSil(a);
           isVer(2, "mail-send", 0, a);
         }
-        const bool gorur = !izBul(iz).empty() && !izBul(konuIz).empty();
+        const std::string onceki = izBul(iz); // Windows copies a line that is typed into a field with many lines, and gives the copy back as it is: what lay there before the mail was sent is not the program's
+        const bool gorur = !onceki.empty() && !izBul(konuIz).empty(), yazildi = boy == 18 && onceki.find("a piece freed") != std::string::npos;
         const int no = odaNo;
         if (son) odaGec(1);
         if (son == 1) don(vardi, 20000);
@@ -779,7 +779,7 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
         if (son == 2) don(vardi, 20000);
         don([] { return false; }, 300);
         const std::string bulunan = izBul(iz), konusu = izBul(konuIz);
-        bak((std::string("a mail that was sent is nowhere in the memory") + nerede[son] + ", " + std::to_string(boy) + " letters" + (bulunan.empty() ? "" : ": " + bulunan) + (konusu.empty() ? "" : "; its subject: " + konusu)).c_str(), gorur && soner && bulunan.empty() && konusu.empty());
+        bak((std::string("a mail that was sent is nowhere in the memory") + nerede[son] + ", " + std::to_string(boy) + " letters" + (bulunan.empty() ? "" : ": " + bulunan) + (konusu.empty() ? "" : "; its subject: " + konusu)).c_str(), gorur && soner && (yazildi ? izCizim(bulunan) : bulunan.empty()) && konusu.empty());
         if (son) {
           odaGec(2);
           don(vardi, 20000);
@@ -800,7 +800,8 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
         odaSatirlar.push_back(std::move(r));
       }
       odaSatirAc(0);
-      const bool gorur = izBul(iz).find("the text of a field") != std::string::npos;
+      const std::string onceki = izBul(iz); // Windows copies the lines of such a field as it copies typed ones, see above
+      const bool gorur = !onceki.empty(), yazildi = onceki.find("a piece freed") != std::string::npos;
       if (acik) {
         odaSatirAc(-1);
         sil(odaSatirlar[0].metin);
@@ -811,7 +812,7 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
       }
       don([] { return false; }, 300);
       const std::string bulunan = izBul(iz);
-      bak((std::string("a mail that was read is nowhere in the memory when ") + (acik ? "another one stands there" : "its room was left") + (bulunan.empty() ? "" : ": " + bulunan)).c_str(), gorur && bulunan.empty());
+      bak((std::string("a mail that was read is nowhere in the memory when ") + (acik ? "another one stands there" : "its room was left") + (bulunan.empty() ? "" : ": " + bulunan)).c_str(), gorur && (yazildi ? izCizim(bulunan) : bulunan.empty()));
       if (acik) odaSatirAc(-1);
       else {
         odaGec(2);
@@ -826,6 +827,53 @@ static void akisDene(const std::function<void(const char*, bool)>& bak) {
       kapanBitti();
       const std::string bulunan = izBul(iz);
       bak((std::string("the texts that may go are nowhere in the memory after the question") + (bulunan.empty() ? "" : ": " + bulunan)).c_str(), gorur && bulunan.empty());
+    }
+    { // a text that is read out of its field and then not sent: a short one stood on the stack, which nothing else wipes. Looked for at once, before another call covers it
+      Iz iz;
+      SetWindowTextW(ozAlan[0], L"jj1x");
+      SetWindowTextW(ozAlan[1], L"konu");
+      SetWindowTextW(ozAlan[2], izYazi(iz, 5).c_str());
+      SetWindowTextW(ozParola, L"");
+      const std::string onceki = izBul(iz);
+      auto cevapli = [](bool c) { // else it is refused before a field is read
+        std::lock_guard<std::mutex> k(agKilit);
+        return agCevapli.exchange(c);
+      };
+      const bool cevap0 = cevapli(true);
+      izDerin([] { ozCalistir(0); });
+      cevapli(cevap0);
+      const std::string bulunan = izBul(iz);
+      bak(("a mail that waits for the password: its text is not left on the stack: " + bulunan + ", before: " + onceki + ", " + dar(odaDurumBu())).c_str(),
+          !onceki.empty() && onceki.find("stack") == std::string::npos && !bulunan.empty() && bulunan.find("stack") == std::string::npos && odaDurumBu().find(D(L"Önce kasa parolanı yaz.")) != std::wstring::npos);
+    }
+    for (int nasil = 0; nasil < 2; nasil++) { // a longer text that stood there before the one that was sent: put there, or typed over by the user
+      Iz iz[2];
+      for (int i = 0; i < 2; i++) {
+        SetWindowTextW(ozAlan[i + 1], izYazi(iz[i], 3000).c_str());
+        if (nasil) {
+          SendMessageW(ozAlan[i + 1], EM_SETSEL, 0, -1);
+          izYaz(ozAlan[i + 1], L"kisa");
+        } else SetWindowTextW(ozAlan[i + 1], L"kisa");
+      }
+      const bool gorur = !izBul(iz[0]).empty() && !izBul(iz[1]).empty();
+      gidenSil({"mail-send", "ayse", "kisa", "kisa"});
+      const std::string konusu = izBul(iz[0]), bulunan = izBul(iz[1]);
+      bak((std::string("a longer text that a mail had before it was sent is in no field any more, ") + (nasil ? "typed over: " : "another put there: ") + bulunan + "; its subject: " + konusu).c_str(),
+          gorur && alanOku(ozAlan[1]).empty() && alanOku(ozAlan[2]).empty() && bulunan.find("in use") == std::string::npos && konusu.find("in use") == std::string::npos);
+    }
+    { // a window that goes while texts stand in its fields. Looked for at once: later the memory may have been used again
+      Iz iz[3];
+      const HWND a[] = {ozAlan[1], ozAlan[2], ozCikti};
+      for (int i = 0; i < 3; i++) {
+        ShowWindow(a[i], SW_HIDE); // not painted: Windows copies what it paints, and this is about the fields themselves
+        SetWindowTextW(a[i], izYazi(iz[i], 3000).c_str());
+      }
+      bool gorur = true;
+      for (const Iz& x : iz) gorur &= !izBul(x).empty();
+      DestroyWindow(ozPencere);
+      std::string bulunan;
+      for (const Iz& x : iz) bulunan += izBul(x);
+      bak(("the fields of a room that is gone are nowhere in the memory" + (bulunan.empty() ? "" : ": " + bulunan)).c_str(), gorur && !ozPencere && bulunan.empty());
     }
   }
   { // a payment of which nobody knows whether it went. The list on the left follows the tabs of this room, and is read at each change
@@ -5647,20 +5695,20 @@ static int kendiniDene(const std::wstring& yol) {
           der(hepsi);
           bak("open messages: read again while two texts wait: the open one stands there", bir != iki && !bir.empty() && !iki.empty() && odaForm == iki && alanOku(ozAlan[1]) == "ikincisine" && formlar[{0, bir}].metin == L"birincisine");
           oturumKapat();
-          bak("open messages: closed: nothing that was read stays, the texts that were not sent do, each with its person", !mesajVar && odaSatirlar.size() == 2 && konusmaAcik() && konusma.empty() && odaForm == iki && alanOku(ozAlan[0]) == dar(iki) && alanOku(ozAlan[1]) == "ikincisine" && satirVar(mesajUyari(), D(L"Mesajlar kapandı ve buradan silindi. Yeniden okumak için kasa parolanı yaz.")) && odaDurumYazi.empty());
+          bak("open messages: closed: nothing that was read stays, the texts that were not sent do, each with its person", !mesajVar && odaSatirlar.size() == 2 && konusmaAcik() && konusma.empty() && odaForm == iki && alanOku(ozAlan[0]) == dar(iki) && alanOku(ozAlan[1]) == "ikincisine" && satirVar(mesajUyari(), D(L"Mesajlar kapandı, burada artık görünmüyor. Yeniden okumak için kasa parolanı yaz.")) && odaDurumYazi.empty());
           SetWindowTextW(ozAlan[1], L"");
           odaSatirAc(-1);
           bak("open messages: and that of the list with its own", alanOku(ozAlan[0]) == "mehmet.jj" && alanOku(ozAlan[1]) == "listeninki" && odaSatirlar.size() == 1 && odaSatirlar[0].adres == bir && odaSatirlar[0].taslak);
-          const bool kapali = satirVar(mesajUyari(), D(L"Mesajlar kapandı ve buradan silindi. Yeniden okumak için kasa parolanı yaz.")) && odaDurumYazi.empty();
+          const bool kapali = satirVar(mesajUyari(), D(L"Mesajlar kapandı, burada artık görünmüyor. Yeniden okumak için kasa parolanı yaz.")) && odaDurumYazi.empty();
           SetWindowTextW(ozHesap, L"2");
-          bak("open messages: that they were closed is said beside each form, and not of another account, whose box was never read", kapali && odaSatirlar.empty() && mesajBosNeden.empty() && alanOku(ozAlan[0]).empty() && alanOku(ozAlan[1]).empty() && gorunur(ozCikti) && yazi().find(D(L"Mesajlar kapandı ve buradan silindi. Yeniden okumak için kasa parolanı yaz.")) == std::wstring::npos && yazi().find(odaBosSoz()) != std::wstring::npos);
+          bak("open messages: that they were closed is said beside each form, and not of another account, whose box was never read", kapali && odaSatirlar.empty() && mesajBosNeden.empty() && alanOku(ozAlan[0]).empty() && alanOku(ozAlan[1]).empty() && gorunur(ozCikti) && yazi().find(D(L"Mesajlar kapandı, burada artık görünmüyor. Yeniden okumak için kasa parolanı yaz.")) == std::wstring::npos && yazi().find(odaBosSoz()) != std::wstring::npos);
           SetWindowTextW(ozHesap, L"0");
           acik();
           oturumYenile(false);
           der(hepsi);
-          const bool okundu = mesajVar && mesajBosNeden.empty() && mesajUyari().find(D(L"Mesajlar kapandı ve buradan silindi. Yeniden okumak için kasa parolanı yaz.")) == std::wstring::npos;
+          const bool okundu = mesajVar && mesajBosNeden.empty() && mesajUyari().find(D(L"Mesajlar kapandı, burada artık görünmüyor. Yeniden okumak için kasa parolanı yaz.")) == std::wstring::npos;
           oturumKapat();
-          bak("open messages: read again: that they were closed is not said any more, until they are", okundu && satirVar(mesajUyari(), D(L"Mesajlar kapandı ve buradan silindi. Yeniden okumak için kasa parolanı yaz.")));
+          bak("open messages: read again: that they were closed is not said any more, until they are", okundu && satirVar(mesajUyari(), D(L"Mesajlar kapandı, burada artık görünmüyor. Yeniden okumak için kasa parolanı yaz.")));
           acik();
           oturumYenile(false);
           der(hepsi);
