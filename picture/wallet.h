@@ -623,6 +623,8 @@ static const Ceviri HATA_CUMLE[] = {
      "Yerini alan bir işlem daha önce bir blokta görüldü: {o1}. Bu düğüm o bloğu şimdi göstermiyor. Saklanıyor; bekle, yeniden gönderme. Hiçbir şey gönderilmedi."},
     {"SEEN EARLIER: *",
      "Daha önce bir blokta görüldü: {o1}. Bu düğüm o bloğu şimdi göstermiyor. Saklanıyor; bekle, yeniden gönderme. Hiçbir şey gönderilmedi."},
+    {"ALREADY PAID: *",
+     "Zaten yapıldı: {o1}. Bir blokta. Yeniden göndermen gerekmiyor. Hiçbir şey gönderilmedi."},
     {"NOT KEPT: *",
      "Bu cüzdan böyle bir ödeme saklamıyor: ya hiç olmadı ya da biteli yedi günden çok oldu. Yeniden göndermeden önce Hareketler'e bak. Hiçbir şey gönderilmedi."},
     {"UNREADABLE FILE: *",
@@ -784,7 +786,7 @@ struct Odeme {
   std::string ne, kime, an; // amount or name · its recipient, in full · when it was signed
 };
 static bool odemeOku(const std::string& l, Odeme& o) { // it stands at the beginning of l, and more can follow
-  const size_t son = std::min({l.find(". "), l.find(": "), l.find(", and "), l.size()}); // none of these stands in one
+  const size_t son = std::min({l.find(". "), l.find(": "), l.find(", and "), l.find(" is in block "), l.size()}); // none of these stands in one
   const std::string s = l.substr(0, son && son == l.size() && l[son - 1] == '.' ? son - 1 : son);
   std::vector<std::string> y;
   o.isim = !kalipTut(s.c_str(), "the payment of * JJ to *, signed *", y);

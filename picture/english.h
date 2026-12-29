@@ -1250,6 +1250,7 @@ static const struct { const char *tr, *en; } DIL_DAR[] = {
   { ", yeni sahibi ", ", new owner " },
   { ", alıcı ", ", to " },
   { "Aynı ödeme önceki bir işlemin arkasında bekliyor: {o1}. O işlem düğümde yok; önce onu yeniden ver. Yeniden gönderme: ikisi de ödenebilir. Şimdi hiçbir şey gönderilmedi.", "The same payment waits behind an earlier transaction: {o1}. The node does not have that one; hand it over again first. Do not send this one again: both could be paid. Nothing was sent now." },
+  { "Zaten yapıldı: {o1}. Bir blokta. Yeniden göndermen gerekmiyor. Hiçbir şey gönderilmedi.", "Already done: {o1}. It is in a block. You do not have to send it again. Nothing was sent." },
   { "Saklandı: düğümde yoksa ona yeniden verilir, iki kez ödenmez.", "It is kept: if the node does not have it, it is handed over again, and is not paid twice." },
   { "UYARI: Bu gönderim gitmedi, ama bekleyenlerden silinemedi; sonra kendiliğinden gidebilir.", "WARNING: this was not sent, but it could not be removed from those that wait; it may go by itself later." },
   { "UYARI: Bekleyen ödemelerin dosyası (handed-over.json, kasanın yanında) okunamıyor. Silme: başka bir klasöre taşı ve Hareketler'e bak; içindeki bir ödeme yine de gidebilir.", "WARNING: the file of waiting payments (handed-over.json, beside the keystore) cannot be read. Do not delete it: move it to another folder and look at History; a payment in it may still go." },
