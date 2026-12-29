@@ -7665,6 +7665,116 @@ static int kendiniDene(const std::wstring& yol) {
         SetWindowTextW(ozAlan[0], genis(kendi).c_str());
         SetWindowTextW(ozAlan[1], L"taslak");
       }
+      { // of a password, of the words asked back and of the 24 words nothing is left in the memory: not in the field, not in a freed piece, not when the window is gone
+        auto bekle = [] {
+          MSG m;
+          for (const ULONGLONG son = GetTickCount64() + 60; GetTickCount64() < son; Sleep(5))
+            while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) TranslateMessage(&m), DispatchMessageW(&m);
+        };
+        Iz iz[5];
+        auto yaz = [&](HWND h, int n, bool yazarak = true) {
+          const Silinen<std::wstring> y = izYazi(iz[n], 16);
+          if (yazarak) izYaz(h, y);
+          else SetWindowTextW(h, y.c_str());
+          RedrawWindow(h, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+          return GetWindowTextLengthW(h) == 16;
+        };
+        auto yok = [&](const std::string& ad, bool durdu, int n) {
+          bekle();
+          std::string s;
+          for (int i = 0; i < n; i++)
+            if (const std::string b = izBul(iz[i]); !b.empty()) s += (s.empty() ? "" : " | ") + b;
+          bak(("wiped: " + ad + (s.empty() ? "" : ": " + s)).c_str(), durdu && s.empty());
+        };
+        // with dots: Windows keeps such letters unreadable by itself. Nothing is done here for it; this says so if it is ever different
+        auto noktali = [&](const std::string& ad, HWND h, void (*bosalt)(), void (*kapat)()) {
+          if (!h) return bak(("wiped: " + ad + " is there").c_str(), false);
+          for (const bool yazarak : {true, false}) {
+            const bool durdu = yaz(h, 0, yazarak);
+            yok(ad + (yazarak ? ", typed" : ", set") + ", with dots, while it stands there", durdu, 1);
+            bosalt();
+            yok(ad + (yazarak ? ", typed" : ", set") + ", with dots, emptied", durdu && !GetWindowTextLengthW(h), 1);
+          }
+          const bool durdu = yaz(h, 0);
+          kapat();
+          yok(ad + ", with dots, its window gone", durdu, 1);
+        };
+        noktali("the password of a room", ozParola, [] { alanBosalt(ozParola); }, [] { alanBosalt(ozParola); });
+        takasAc();
+        takasKur(TG_ILANLAR);
+        noktali("the password of the swap desk", takasA[0], [] { alanBosalt(takasA[0]); }, [] { DestroyWindow(takasPencere); });
+        kapiSiradaki = KapiIstek{};
+        kapiSiradaki.no = "1";
+        kapiSiradaki.tur = "imzala";
+        kapiPenceresiAc();
+        kapiSoylendi = true;
+        noktali("the password for a site", kapiParola, [] { SetWindowTextW(kapiParola, L""); }, [] { DestroyWindow(kapiPencere); });
+        const std::wstring kasa0 = std::exchange(denemeKasa, std::wstring(L"C:\\no\\such\\wallet.json"));
+        kasaPenceresiAc();
+        kasaAdim(3);
+        noktali("a new password", kP1, [] { alanIzsiz(kP1); }, [] { DestroyWindow(kasaPencere); });
+        // readable: the new password with "show what I typed", and the three words asked back
+        auto gorunur = [&] {
+          if (!kasaPencere) kasaPenceresiAc();
+          kasaAdim(3);
+          bool durdu = yaz(kP1, 0);
+          kasaNokta(false);
+          durdu &= yaz(kP2, 1);
+          bekle();
+          return durdu && !izBul(iz[0]).empty() && !izBul(iz[1]).empty();
+        };
+        bool durdu = gorunur();
+        ayrilisBak(WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK);
+        yok("a new password that was shown, the computer is locked", durdu && !GetWindowTextLengthW(kP1) && !GetWindowTextLengthW(kP2), 2);
+        durdu = gorunur();
+        kasaBittiGoster(L"deneme");
+        yok("a new password that was shown, the wallet is made", durdu && !GetWindowTextLengthW(kP1) && !GetWindowTextLengthW(kP2), 2);
+        durdu = gorunur();
+        DestroyWindow(kasaPencere);
+        yok("a new password that was shown, its window gone", durdu, 2);
+        for (const bool kapanir : {false, true}) {
+          if (!kasaPencere) kasaPenceresiAc();
+          kasaAdim(2);
+          durdu = true;
+          for (int i = 0; i < 3; i++) durdu &= yaz(kS[i], i);
+          bekle();
+          for (int i = 0; i < 3; i++) durdu &= !izBul(iz[i]).empty();
+          if (kapanir) DestroyWindow(kasaPencere);
+          else kasaAdim(3);
+          yok(std::string("the words asked back, ") + (kapanir ? "their window gone" : "the next step"), durdu && (kapanir || !GetWindowTextLengthW(kS[0])), 3);
+        }
+        for (const bool kapanir : {false, true}) {
+          if (!kasaPencere) kasaPenceresiAc();
+          { // three of the 24 words, the first, one in the middle and the last. They are of plain letters, as the real ones
+            kasaKelime.clear();
+            kasaKelime.reserve(400);
+            int n = 0;
+            for (int i = 0; i < 24; i++) {
+              if (i) kasaKelime += ' ';
+              const size_t bas = kasaKelime.size();
+              const bool izli = i == 0 || i == 11 || i == 23;
+              for (int k = 0; k < 8; k++) kasaKelime += izli ? (char)('a' + (int)rast(0, 25.9f)) : "abandons"[k];
+              if (!izli) continue;
+              iz[n] = Iz{};
+              for (int k = 1; k < 8; k++) {
+                const BYTE b = (BYTE)(kasaKelime[bas + k] ^ 0x55);
+                iz[n].dar.push_back(b);
+                iz[n].genis.push_back(b), iz[n].genis.push_back(0x55);
+              }
+              n++;
+            }
+          }
+          kasaAdim(1);
+          RedrawWindow(kasaPencere, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+          durdu = kasaAdimi == 1;
+          for (int i = 0; i < 3; i++) durdu &= !izBul(iz[i]).empty();
+          kasaAdim(3); // until the wallet is made they are held
+          if (kapanir) DestroyWindow(kasaPencere);
+          else kasaBittiGoster(L"deneme");
+          yok(std::string("the 24 words after they were shown, ") + (kapanir ? "their window gone" : "the wallet is made"), durdu, 3);
+        }
+        denemeKasa = kasa0;
+      }
       // the other windows
       takasAc();
       auto masa = [] { return takasA[0] && GetWindowTextLengthW(takasA[0]) > 0; };

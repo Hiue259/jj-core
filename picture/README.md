@@ -8,7 +8,8 @@ along the web to the next colour; the desktop is not shown in between.
 ## What it does and does not do
 
 - It holds no key. Everything that needs the wallet is done by `jjnet`, started for one job at a time; the password goes to it through a pipe, never on a command line,
-  and is wiped after use. Only `jjnet` opens the keystore. One job stays open:
+  and is wiped after use. Only `jjnet` opens the keystore. In the window that makes a wallet, a password that was shown, the words that are asked back and the 24 words are wiped from the program and from their
+  fields once they are not needed; a copy that Windows made of a longer text while it was typed or drawn can stay in the memory of this process until it is used again or the program ends. One job stays open:
 - Messages stay open for a while after the password was typed once in their room, an hour at most and less if nobody uses them (`session.h`, `talk.h`). First everything is read once with the
   password, since only that reaches messages under older mailbox keys; after a message that was sent with it, this happens behind the room, and the password waits for it. Whoever leaves the room or locks the computer before a reading with the password has ended ends it, whether it was asked for or goes on behind a message: its program is closed, the password goes with it, and nothing stays open. A message that is being sent goes on to its end. The process that goes on
   (`jjnet`, asked for `msg-room`) has neither the password nor the 24 words, only what it takes to read and to sign messages: it cannot pay or register a name. Its two mailbox keys
